@@ -6,6 +6,11 @@ All notable changes to agentee are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-23
+
+### Fixed
+- The AUR package (`agentee-bin`) declares the window libraries it loads at run time, so it starts on a clean Arch.
+
 ### Added
 - Releases ship a `.deb` for x86_64 and aarch64, published to apt.v0l.io, and an `agentee-bin` package for the AUR.
 
