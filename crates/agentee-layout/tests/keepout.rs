@@ -140,7 +140,7 @@ fn agentee_route_keeps_out_of_a_keepout() {
         grid: 0.1,
         ..Default::default()
     };
-    let r = agentee_core::route::route(&p.layouts[0].item, &p.boards[0].item, &opts).unwrap();
+    let r = agentee_layout::autoroute::route(&p.layouts[0].item, &p.boards[0].item, &opts).unwrap();
     let _ = std::fs::remove_dir_all(&dir);
     assert_eq!(r.routed, 1, "{:?}", r.failed);
     let tracks: Vec<Vec<[f64; 2]>> = r.tracks.iter().map(|t| t.points.clone()).collect();

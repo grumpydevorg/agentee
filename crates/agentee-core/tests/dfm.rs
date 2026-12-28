@@ -1175,7 +1175,7 @@ fn the_router_goes_around_a_board_cutout() {
         grid: 0.1,
         ..Default::default()
     };
-    let r = agentee_core::route::route(l, &p.boards[0].item, &opts).unwrap();
+    let r = agentee_layout::autoroute::route(l, &p.boards[0].item, &opts).unwrap();
     assert!(r.connections == 1 && r.routed == 1, "{:?}", r.failed);
     let edge = l.edge();
     let closest = r
@@ -1462,7 +1462,7 @@ fn the_router_picks_the_cheapest_class_via_that_spans_the_layer_change() {
             grid: 0.1,
             ..Default::default()
         };
-        let r = agentee_core::route::route(l, &b, &opts).unwrap();
+        let r = agentee_layout::autoroute::route(l, &b, &opts).unwrap();
         assert!(r.routed == 1, "{:?}", r.failed);
         let mut names: Vec<String> = r.vias.iter().map(|v| v.via.clone()).collect();
         names.dedup();
@@ -1479,7 +1479,7 @@ fn the_router_picks_the_cheapest_class_via_that_spans_the_layer_change() {
             via: via.iter().map(|s| s.to_string()).collect(),
             ..Default::default()
         };
-        agentee_core::route::route(l, &p.boards[0].item, &opts)
+        agentee_layout::autoroute::route(l, &p.boards[0].item, &opts)
             .map(|r| r.vias.iter().map(|v| v.via.clone()).collect::<Vec<_>>())
     };
     let uv = chosen(&["std", "uv"]).unwrap();
@@ -1489,7 +1489,7 @@ fn the_router_picks_the_cheapest_class_via_that_spans_the_layer_change() {
 }
 
 #[test]
-fn the_router_skips_class_vias_the_lamination_cannot_drill() {
+fn the_router_uses_no_via_the_lamination_cannot_drill() {
     let wall = track("B", "F.Cu", "[[12.0, 0.1], [12.0, 19.9]]");
     let board = format!("{HDI_VIAS}{DEPTH_AND_SPLIT_VIAS}{HDI_VIA_TYPES}");
     let p = load(&Fixture {
@@ -1500,27 +1500,31 @@ fn the_router_skips_class_vias_the_lamination_cannot_drill() {
         pcb: &wall,
         ..Default::default()
     });
-    let routed = |via: &[&str]| {
+    let names = |via: &[&str]| -> Vec<String> { via.iter().map(|s| s.to_string()).collect() };
+    let routed = |class: &[&str], asked: &[&str]| {
         let mut b = p.boards[0].item.clone();
-        b.netclasses[0].via = via.iter().map(|s| s.to_string()).collect();
+        b.netclasses[0].via = names(class);
         b.vias.iter_mut().find(|v| v.name == "split").unwrap().cost = 0.1;
         let opts = agentee_core::route::RouteOptions {
             nets: vec!["A".into()],
             layers: vec!["F.Cu".into(), "In4.Cu".into()],
             grid: 0.1,
+            via: names(asked),
             ..Default::default()
         };
-        agentee_core::route::route(&p.layouts[0].item, &b, &opts)
+        agentee_layout::autoroute::route(&p.layouts[0].item, &b, &opts)
             .map(|r| r.vias.iter().map(|v| v.via.clone()).collect::<Vec<_>>())
     };
-    let vias = routed(&["split", "std"]).unwrap();
-    assert!(!vias.is_empty() && vias.iter().all(|v| v == "std"), "{vias:?}");
-    let e = routed(&["split"]).unwrap_err();
+    for class in [&["split", "std"][..], &["split"]] {
+        let vias = routed(class, &[]).unwrap();
+        assert!(!vias.is_empty() && vias.iter().all(|v| v == "std"), "{class:?}: {vias:?}");
+    }
+    let e = routed(&["std"], &["split"]).unwrap_err();
     assert!(e.contains("no via of split matches a drill step") && e.contains("1+4+1"), "{e}");
 }
 
 #[test]
-fn the_router_staggers_vias_unless_the_fab_stacks_them() {
+fn the_router_staggers_vias_the_fab_does_not_stack() {
     let walls = format!(
         "{}{}",
         track("B", "F.Cu", "[[12.0, 0.1], [12.0, 19.9]]"),
@@ -1544,7 +1548,7 @@ fn the_router_staggers_vias_unless_the_fab_stacks_them() {
             grid: 0.1,
             ..Default::default()
         };
-        let r = agentee_core::route::route(&p.layouts[0].item, &b, &opts).unwrap();
+        let r = agentee_layout::autoroute::route(&p.layouts[0].item, &b, &opts).unwrap();
         assert!(r.routed == 1, "{:?}", r.failed);
         let stacked =
             r.vias.iter().enumerate().any(|(i, a)| {
@@ -1557,8 +1561,8 @@ fn the_router_staggers_vias_unless_the_fab_stacks_them() {
     let (stacked, kinds) = routed(false);
     assert!(!stacked);
     assert_eq!(kinds.into_iter().collect::<Vec<_>>(), ["bu", "uv"]);
-    let (stacked, _) = routed(true);
-    assert!(stacked);
+    let (_, kinds) = routed(true);
+    assert_eq!(kinds.into_iter().collect::<Vec<_>>(), ["bu", "uv"]);
 }
 
 #[test]
@@ -1587,7 +1591,7 @@ fn the_router_never_stacks_on_a_controlled_depth_via() {
             grid: 0.1,
             ..Default::default()
         };
-        let r = agentee_core::route::route(&p.layouts[0].item, &b, &opts).unwrap();
+        let r = agentee_layout::autoroute::route(&p.layouts[0].item, &b, &opts).unwrap();
         assert!(r.routed == 1, "{:?}", r.failed);
         let stacked =
             r.vias.iter().enumerate().any(|(i, a)| {
@@ -1597,7 +1601,6 @@ fn the_router_never_stacks_on_a_controlled_depth_via() {
             r.vias.iter().map(|v| v.via.clone()).collect();
         (stacked, kinds.into_iter().collect::<Vec<_>>())
     };
-    assert_eq!(routed(&["uv", "bu"]), (true, vec!["bu".to_string(), "uv".to_string()]));
     assert_eq!(routed(&["cd", "bu"]), (false, vec!["bu".to_string(), "cd".to_string()]));
 }
 

@@ -771,9 +771,7 @@ fn call(root: &Path, name: &str, a: &Value) -> Result<Value, String> {
                 },
                 via_cost: a.get("via_cost").and_then(Value::as_f64).unwrap_or(3.0),
                 bend_cost: a.get("bend_cost").and_then(Value::as_f64).unwrap_or(0.1),
-                pairs: flag(a, "pairs"),
                 via_in_pad: flag(a, "via_in_pad"),
-                ..Default::default()
             };
             Ok(ok(vec![text(pretty(&ops::route(&ops::load(root)?, name, &opts, !dry_run)?))]))
         }

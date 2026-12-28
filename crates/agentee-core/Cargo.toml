@@ -18,6 +18,7 @@ usvg = { version = "0.45", default-features = false }
 i_overlay = "9"
 
 [dev-dependencies]
+agentee-layout.workspace = true
 criterion.workspace = true
 
 [[bench]]

@@ -1,5 +1,6 @@
 use agentee_core::Project;
-use agentee_core::route::{RouteOptions, route};
+use agentee_core::route::RouteOptions;
+use agentee_layout::autoroute::route;
 use std::path::{Path, PathBuf};
 
 const HOLE: &str = r#"name = "HoleR"

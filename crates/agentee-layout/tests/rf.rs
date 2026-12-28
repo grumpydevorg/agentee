@@ -133,6 +133,6 @@ fn ground_pads_get_a_via_and_the_router_leaves_the_plane_alone() {
         .collect();
     assert!(bad.is_empty(), "{bad:?}");
     let opts = agentee_core::route::RouteOptions { nets: vec!["*".into()], ..Default::default() };
-    let r = agentee_core::route::route(&e.item, board, &opts).unwrap();
+    let r = agentee_layout::autoroute::route(&e.item, board, &opts).unwrap();
     assert!(r.tracks.iter().all(|t| t.net != "GND"), "a glob never routes a plane net");
 }

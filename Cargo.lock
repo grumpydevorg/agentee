@@ -69,6 +69,7 @@ dependencies = [
 name = "agentee-core"
 version = "0.5.1"
 dependencies = [
+ "agentee-layout",
  "criterion",
  "i_overlay",
  "serde",

@@ -2,7 +2,8 @@ use agentee_core::Project;
 use agentee_core::diag::Severity;
 use agentee_core::geom::{self, P};
 use agentee_core::neck::{NeckOptions, neck};
-use agentee_core::route::{RouteOptions, RoutedTrack, route};
+use agentee_core::route::{RouteOptions, RoutedTrack};
+use agentee_layout::autoroute::route;
 use std::path::{Path, PathBuf};
 
 const PARTS: [(&str, [f64; 2]); 4] =
@@ -119,7 +120,7 @@ fn length(points: &[P]) -> f64 {
 }
 
 #[test]
-fn the_router_necks_a_wide_class_into_small_pads() {
+fn a_routed_wide_class_is_legal_and_necks_into_small_pads() {
     let d = dir();
     let p = load(&d, "");
     let (layout, board) = (&p.layouts[0].item, &p.boards[0].item);
@@ -127,18 +128,19 @@ fn the_router_necks_a_wide_class_into_small_pads() {
         RouteOptions { nets: vec!["P".into()], layers: vec!["F.Cu".into()], ..Default::default() };
     let r = route(layout, board, &opts).unwrap();
     assert_eq!(r.routed, r.connections, "{:?}", r.failed);
-    let necks: Vec<&RoutedTrack> = r.tracks.iter().filter(|t| t.width.is_some()).collect();
-    assert_eq!(necks.len(), 2, "{:?}", r.tracks);
+    let p = load(&d, &written(&r.tracks));
+    assert!(errors(&p).is_empty(), "{:?}", errors(&p));
+    assert_eq!(rule(&p, "class-width"), 0);
+    let done = neck(&p.layouts[0].item, &p.boards[0].item, &NeckOptions::default()).unwrap();
+    assert!(done.failed.is_empty(), "{:?}", done.failed);
+    let necks: Vec<_> = done.edits.iter().flat_map(|e| &e.necks).collect();
+    assert_eq!(necks.len(), 2, "{:?}", done.necked);
     for n in &necks {
-        let w = n.width.unwrap();
+        let w = n.width;
         assert!((0.15..=0.54 + 1e-9).contains(&w), "neck width {w}");
         assert!((w * 100.0 - (w * 100.0).round()).abs() < 1e-6, "neck width {w} is not on 0.01 mm");
         assert!(length(&n.points) <= 0.5 + 1e-9, "neck {:?}", n.points);
     }
-    let p = load(&d, &written(&r.tracks));
-    assert!(errors(&p).is_empty(), "{:?}", errors(&p));
-    assert_eq!(rule(&p, "neckdown"), 2);
-    assert_eq!(rule(&p, "class-width"), 0);
 }
 
 #[test]

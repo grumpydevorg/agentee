@@ -336,12 +336,10 @@ A net class may list several vias, `via = ["std", "uvia-top", "uvia-bot"]`. A la
 first that reaches the pad's layer, and the router picks, at each layer change, the cheapest
 listed via whose layers hold both ends (`cost` times `--via-cost`, ties go to the via
 that spans fewer layers), so with `["std", "uvia-top"]` a change from F.Cu to In1.Cu takes the
-microvia and a change to In2.Cu the through via. It changes layer twice at one spot (a microvia
-on a buried via) only with `stacked_microvias`, otherwise it staggers them, and never on or under a
-controlled depth via. Where it changes layer twice at one spot and a listed via spans both
-changes, it places that one via instead, when it keeps clear of the fixed copper and of the
-copper and via holes routed in the same pass. A class via the lamination cannot drill is left
-out; a class with none left fails with the spans the lamination drills.
+microvia and a change to In2.Cu the through via. It never stacks vias, also where
+`stacked_microvias` would allow it: two layer changes in a row are staggered. A class via the
+lamination cannot drill is left out and a class with none left takes another via of the board;
+`--via` naming only such vias fails with the spans the lamination drills.
 
 ### Rules
 
@@ -1603,59 +1601,18 @@ dearer vias (four times, sixteen when no via is left), and the second route is k
 fits. Otherwise the first stands and check reports `interface-vias`, since holding every lane
 to its budget cost more connections than it saved errors.
 
-The viewer's single-connection route goes through the older grid router. The grid router
-keeps each net class's width, clearance and `layers` against every pad, track, via, hole and
-the board edge, sizes the room for each class via by its own pad, drill and layers (a microvia fits
-where a through via does not, and a microvia may sit beside a buried via on other layers), keeps new
-vias `min_hole_to_hole` from every drill whose span shares a dielectric with theirs and their holes
-`min_via_hole_to_copper` from other nets' pads, tracks and vias, keeps them off SMD pads of every
-net, its own too (the via copper may not touch one, `via-cuts-pad`, and the hole stays
-`min_hole_to_smd_pad` from it, `hole-to-smd-pad`, unless `--via-in-pad`, MCP `via_in_pad`, lets it sit
-wholly inside an SMD pad of its net with a drill of at most `max_filled_via_drill`), uses the class vias to change
-layer, the cheapest whose span holds both layers (`--via uv-top,core` or MCP `via` to choose from other
-names instead, `--via-cost` in mm of
-track, default 3, times the via's `cost`), charges `--bend-cost` mm of track for
-each 45 degree bend (default 0.1, three times that for 90), and never moves what is already there
-unless `--reroute` is given, which deletes the named nets' tracks and vias first. A connection that finds no free path rips up the routed nets
-it would cross or whose via holes it would bring within `min_hole_to_hole` of its own (holes whose
-spans share a dielectric), remembers the spot as congested, and those nets go back in the queue. The search
-steps in 45 degree directions and charges for every bend, so paths come out as straight runs with
-45 degree bends; afterwards runs are pulled tight with two-segment 45 degree doglegs and any 90
-degree corner left is chamfered where it clears. Only the stub into an off-grid pad centre may sit
-at another angle. Where the class width does not fit into an end pad (wider than the pad's smaller
-side, or too close to the neighbouring pads to keep clearance), the route necks down: the class
-width track stops short of the pad and a separate `[[tracks]]` entry with an explicit `width` runs
-straight into the pad centre, at most the class `neckdown` long and no narrower than
-`min_track_width`. Its width is the smallest of the class width, the pad's smaller side and the
-widest that keeps clearance, rounded down to 0.01 mm (or exactly `min_track_width` where rounding
-would drop under it and the unrounded width does not); the wide track starts at the first spot out
-from the pad where its full width keeps clearance (and, for a pad narrower than the track, outside
-the pad). Pads of one net that touch, like a thermal pad built from several pad entries, count as
-one wide pad. Pairs routed with `--pairs` do not neck down. A connection of a net that already has fresh copper starts from that copper. A connection
-that finds no path even through the nets it could rip up waits for the other connections of its
-net and tries once more from the copper they add. Classes route one after another, the tightest
-first (fewest allowed layers, then the widest track plus clearance), each held fixed for the
-next. Once a class is in, every net of it with vias is ripped up and routed again with vias four
-times dearer and the rest held fixed, and the new route stays when it has fewer vias (or joins
-more), pass after pass while one saves a via. Then
-each routed connection that uses vias is tried again on one layer at a time with the rest held
-fixed, and the one-layer route replaces it when it is at most 25% plus 1 mm longer. Then the
-vias of neighbouring parallel connections that change layer near each other are slid along their
-own tracks onto a common row or column on the grid, where the spot is legal and the connection
-keeps its length (pair legs held by `--pairs` and nets with several connections stay put). A net in an
-interface with `max_vias` keeps the trace (every net of the lane, through series parts) within
-it: a route with too many vias is tried again with dearer vias, then on one layer, and fails with
-the reason if neither fits. The second net of a pair is drawn toward its
-partner at the pair gap; `--pairs` tries to route both halves together as one coupled track
-first. When connections fail, the whole route runs again, up to four times in all, with the
-failed nets first in their class and their class first, and a cost on the path they would take
-through the copper of earlier classes so those classes leave it free; the run with the fewest
-failures, then the fewest vias, then the least track is written. A new via the net is joined
-without (its pads stay together through the other copper and the pours) is dropped with the
-stub that only led to it before anything is written; a via that drops a track to a pour on a
-layer the track does not reach stays. When a few connections fail, route them again together with the nets around them and
-`--reroute`, so the router can rip up and reorder the whole area, or drop to `--grid 0.025`. `--dry-run` reports without writing. Route the nets that matter by hand
-first, then let the router fill in the rest, a class at a time.
+`--via-cost` is what a layer change costs in mm of track (default 3, times the via's `cost`) and
+`--bend-cost` what each 45 degree bend costs (default 0.1). `--via-in-pad` (MCP `via_in_pad`) lets
+a via sit wholly inside an SMD pad of its net with a drill of at most `max_filled_via_drill`.
+Copper that is already there never moves unless `--reroute` is given, which deletes the named nets'
+tracks and vias first. A track ends at the centre of its pad. One that is wider than the pad runs
+in at full width as long as that keeps clearance; `agentee neck` narrows such ends afterwards.
+When a few connections fail, route them again together with the nets around them and `--reroute`,
+so the router can reorder the whole area, or drop to `--grid 0.025`. `--dry-run` reports without
+writing. Route the nets that matter by hand first, then let the router fill in the rest.
+
+In the viewer, `route net` does the same for one net, and `route connection` joins the two pads of
+one ratsnest line and leaves the rest of the net open.
 
 A net with a `[[zones]]` entry is a plane net. A glob in `--nets` never matches it, so
 `--nets '*'` routes every signal and supply that has no pour and leaves ground to the planes;
@@ -1690,7 +1647,7 @@ width) of the pad. Such an end is cut: the track keeps its width from the cut ou
 `[[tracks]]` entry with an explicit `width` runs from the old end point in the pad to the cut,
 along the old path. The neck width is the smallest of the track width, the pad's smaller side and
 the widest that keeps clearance along the neck, rounded down to 0.01 mm (or exactly
-`min_track_width` as above). The cut is the first spot, in 0.01 mm steps, where the full width
+`min_track_width` where rounding would drop under it). The cut is the first spot, in 0.01 mm steps, where the full width
 keeps clearance for the next `neckdown` plus one track width (and, for a pad narrower than the
 track, lies outside the pad); a neck is never longer than `neckdown` and never under
 `min_track_width`, otherwise the end is listed under `failed` with the reason and left alone. A

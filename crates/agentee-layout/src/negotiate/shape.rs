@@ -4,7 +4,6 @@ use super::search::{DIRS, Found, seg_cells};
 use super::soft::{Piece, Run, Soft};
 use agentee_core::geom::{self, P};
 
-const REACH_CENTRE: f64 = 0.6;
 const EXACT: f64 = 0.002;
 
 pub type Seg = (usize, P, P, f64);
@@ -551,10 +550,7 @@ impl Ctx<'_> {
             pts.truncate(k + 1);
         }
         let end = if front { pts[0] } else { *pts.last().unwrap() };
-        if geom::dist(pad.centre, end) < 1e-9
-            || geom::dist(pad.centre, end) > REACH_CENTRE
-            || !self.clear_line(l, pad.centre, end)
-        {
+        if geom::dist(pad.centre, end) < 1e-9 || !self.clear_line(l, pad.centre, end) {
             return;
         }
         if front {

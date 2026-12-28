@@ -218,7 +218,7 @@ corridor grown by one tile.
   search that starts or ends at those points: its window, its sources and how many can leave the
   pad on a track, and its targets.
 - **Search** is today's A*: backward Dijkstra for the heuristic, forward search with bend costs
-  and via hops. It moves out of `agentee-core/src/route.rs` into a module both routers share.
+  and via hops.
 - **Fewer vias**: after the hard pass every net without a zone that has vias is ripped up and
   routed again, the rest held fixed, with vias and foreign fills both four times dearer. The new
   route stays when it joins as much with fewer vias, for up to two passes.
@@ -537,8 +537,8 @@ Not built yet:
 - The viewer drawing `Db` snapshots and `--checkpoint`.
 
 `agentee route`, the MCP `route` tool, `testpoints` and the viewer's route tool run the detail
-router through `autoroute::route`, except for single connections from the viewer, which still use
-the grid router in `agentee-core`.
+router through `autoroute::route`; a single connection from the viewer goes through
+`autoroute::join_pads`, which hands the same router only the two pieces of copper to join.
 
 ## Sources
 

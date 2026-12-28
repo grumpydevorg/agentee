@@ -1,6 +1,7 @@
 use agentee_core::Project;
 use agentee_core::geom::{P, dist, point_in_polygon, polyline_polygon_distance};
-use agentee_core::route::{RouteOptions, route};
+use agentee_core::route::RouteOptions;
+use agentee_layout::autoroute::route;
 use std::path::{Path, PathBuf};
 
 const BIG: &str = r#"name = "Big"
@@ -142,7 +143,7 @@ fn routed_ends_finish_on_pad_centres() {
     }
     ended.sort();
     ended.dedup();
-    assert_eq!(ended.len(), 4, "{ended:?}");
+    assert_eq!(ended.len(), 5, "every pad is joined, both barrels of F1.1 too: {ended:?}");
 }
 
 #[test]

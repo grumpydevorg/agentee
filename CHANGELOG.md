@@ -12,6 +12,8 @@ All notable changes to agentee are listed here. The format follows
 ### Changed
 - `edit pcb untrack X,Y X,Y` refuses a span that has tracks on more than one layer instead of cutting all of them.
 - `fab` refuses a layout when its board, its schematic, or a symbol or footprint it uses has errors, not only the layout itself.
+- `route connection` in `agentee view` uses the same router as `agentee route`. It is faster, and it staggers microvias also where the fab stacks them.
+- `route --via` naming only vias the lamination cannot drill is an error.
 - `check` reports two boards, schematics or layouts of the same name as an error, since only the first is ever used.
 - `agentee view` runs one job at a time and takes no edits while the placer or the layout engine works out a new layout.
 
@@ -20,6 +22,7 @@ All notable changes to agentee are listed here. The format follows
 - A layout engine or placer result no longer hides a change made to the file while it ran.
 - A crash in the router, placer or layout engine no longer leaves the editor paused.
 - `load the file` with a file that does not parse shows the error instead of closing the window.
+- `route` ends its tracks at the centre of large pads again, not just inside their edge.
 - `route` with only some nets named goes around pads across an isolation barrier instead of dropping the track.
 
 ## [0.5.1] - 2026-12-23

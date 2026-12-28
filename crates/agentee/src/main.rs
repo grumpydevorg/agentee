@@ -331,7 +331,7 @@ enum Cmd {
         /// Cost of a 45 degree bend in mm of track, three times that for 90
         #[arg(long, default_value_t = 0.1)]
         bend_cost: f64,
-        /// Route differential pairs as coupled pairs where they fit
+        /// Does nothing, pairs are always routed coupled where they fit
         #[arg(long)]
         pairs: bool,
         /// Allow vias fully inside SMD pads (filled and capped), default keep them off every pad
@@ -1304,7 +1304,7 @@ fn run(cli: Cli) -> Result<bool, String> {
             via,
             via_cost,
             bend_cost,
-            pairs,
+            pairs: _,
             via_in_pad,
             reroute,
             dry_run,
@@ -1321,9 +1321,7 @@ fn run(cli: Cli) -> Result<bool, String> {
                 via,
                 via_cost,
                 bend_cost,
-                pairs,
                 via_in_pad,
-                ..Default::default()
             };
             let r = ops::route(&p, &name, &opts, !dry_run)?;
             let ok = r["failed"].as_array().is_some_and(|f| f.is_empty());

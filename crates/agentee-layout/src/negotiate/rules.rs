@@ -163,6 +163,13 @@ impl Rules {
                 in_pad: opts.via_in_pad && v.drill.to_mm() <= r.max_filled_via_drill.to_mm() + 1e-6,
             });
         }
+        if !opts.via.is_empty() && !vias.iter().any(|v| opts.via.contains(&v.name)) {
+            return Err(format!(
+                "no via of {} matches a drill step of the lamination; {}",
+                opts.via.join(", "),
+                board.stackup.lamination_summary()
+            ));
+        }
         if vias.len() > 32 {
             vias.truncate(32);
         }
