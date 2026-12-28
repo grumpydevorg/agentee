@@ -1123,6 +1123,8 @@ pub fn route(
         .filter(|n| opts.nets.iter().any(|g| agentee_core::layout::glob(g, n)))
         .collect();
     let header = format!("agentee route {}", opts.nets.join(" "));
+    let mut written = write;
+    let mut worse = Vec::new();
     let result = match old {
         OldCopper::Keep => {
             let result = agentee_layout::autoroute::route(layout, &board.item, opts)?;
@@ -1131,37 +1133,58 @@ pub fn route(
             }
             result
         }
-        OldCopper::Replace => {
+        OldCopper::Replace | OldCopper::ReplaceAnyway => {
             let path = &entry.path;
             let read =
                 || std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()));
             let before = read()?;
             let bare = without_copper(&before, &names)?;
-            let open = p.layout_inputs(i)?.resolve(&bare)?.item;
+            let inputs = p.layout_inputs(i)?;
+            let open = inputs.resolve(&bare)?.item;
             let result = agentee_layout::autoroute::route(&open, &board.item, opts)?;
-            if write {
+            let after = bare + &route_text(&header, &result);
+            let routed = inputs.resolve(&after)?.item;
+            if routed.unrouted() > layout.unrouted() {
+                worse = layout
+                    .nets
+                    .iter()
+                    .zip(&routed.nets)
+                    .filter(|(was, is)| is.unrouted > was.unrouted)
+                    .map(|(was, is)| {
+                        json!({ "net": is.name, "open_before": was.unrouted, "open_after": is.unrouted })
+                    })
+                    .collect();
+                written &= old == OldCopper::ReplaceAnyway;
+            }
+            if written {
                 if read()? != before {
                     return Err(format!(
                         "{} changed while its nets were routed; nothing is written",
                         path.display()
                     ));
                 }
-                std::fs::write(path, bare + &route_text(&header, &result))
-                    .map_err(|e| format!("{}: {e}", path.display()))?;
+                std::fs::write(path, after).map_err(|e| format!("{}: {e}", path.display()))?;
             }
             result
         }
     };
-    Ok(json!({
+    let mut report = json!({
         "layout": entry.name,
-        "written": write,
+        "written": written,
         "left_to_planes": left_to_planes,
         "connections": result.connections,
         "routed": result.routed,
         "tracks": result.tracks.len(),
         "vias": result.vias.len(),
         "failed": result.failed,
-    }))
+        "worse": worse,
+    });
+    if write && !written {
+        report["not_written"] = json!(
+            "the board would have more open connections than now, see `worse`; `--allow-worse` writes it anyway"
+        );
+    }
+    Ok(report)
 }
 
 pub fn tie(p: &Project, name: &str, nets: &[String], write: bool) -> Result<Value, String> {

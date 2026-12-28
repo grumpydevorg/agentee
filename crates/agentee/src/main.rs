@@ -338,9 +338,13 @@ enum Cmd {
         /// Allow vias fully inside SMD pads (filled and capped), default keep them off every pad
         #[arg(long)]
         via_in_pad: bool,
-        /// Remove the existing tracks and vias of these nets first and route them again
+        /// Replace the existing tracks and vias of these nets. Writes nothing when the board would
+        /// have more open connections than before
         #[arg(long)]
         reroute: bool,
+        /// With --reroute, write the board also when it has more open connections than before
+        #[arg(long, requires = "reroute")]
+        allow_worse: bool,
         /// Report without writing the file
         #[arg(long)]
         dry_run: bool,
@@ -1308,10 +1312,15 @@ fn run(cli: Cli) -> Result<bool, String> {
             pairs: _,
             via_in_pad,
             reroute,
+            allow_worse,
             dry_run,
         } => {
             let p = ops::load(&project)?;
-            let old = if reroute { OldCopper::Replace } else { OldCopper::Keep };
+            let old = match (reroute, allow_worse) {
+                (false, _) => OldCopper::Keep,
+                (true, false) => OldCopper::Replace,
+                (true, true) => OldCopper::ReplaceAnyway,
+            };
             let opts = agentee_core::route::RouteOptions {
                 nets,
                 layers,
@@ -1322,7 +1331,8 @@ fn run(cli: Cli) -> Result<bool, String> {
                 via_in_pad,
             };
             let r = ops::route(&p, &name, &opts, old, !dry_run)?;
-            let ok = r["failed"].as_array().is_some_and(|f| f.is_empty());
+            let ok = r["failed"].as_array().is_some_and(|f| f.is_empty())
+                && r.get("not_written").is_none();
             print_json(&r);
             Ok(ok)
         }

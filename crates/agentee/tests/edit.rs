@@ -1022,6 +1022,25 @@ fn a_reroute_that_fails_leaves_the_file_alone() {
 }
 
 #[test]
+fn a_reroute_writes_a_worse_board_only_when_told_to() {
+    let d = lna_copy("rerouteworse");
+    let before = sch(&d, "lna.pcb.toml");
+    let worse = ["route", "lna", "--nets", "*", "--reroute", "--layers", "F.Cu"];
+    let (out, err, ok) = run(&d, &worse);
+    let report: serde_json::Value =
+        serde_json::from_str(&out).unwrap_or_else(|e| panic!("{e}: {err}"));
+    assert!(!ok && report["written"] == false && report["not_written"].is_string(), "{out}");
+    let nets = report["worse"].as_array().unwrap();
+    assert!(!nets.is_empty(), "{out}");
+    assert!(nets.iter().all(|n| n["open_after"].as_u64() > n["open_before"].as_u64()), "{out}");
+    assert!(sch(&d, "lna.pcb.toml") == before, "the file changed");
+    let (out, ..) = run(&d, &[&worse[..], &["--allow-worse"]].concat());
+    let report: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert!(report["written"] == true && report.get("not_written").is_none(), "{out}");
+    assert!(sch(&d, "lna.pcb.toml") != before, "the file did not change");
+}
+
+#[test]
 fn a_reroute_replaces_the_nets_it_routes_and_no_plane_net() {
     let d = lna_copy("rerouteplane");
     let nets = |of_plane: bool| -> Vec<String> {

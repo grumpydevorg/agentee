@@ -48,7 +48,9 @@ pub fn wanted_nets(layout: &Layout, patterns: &[String]) -> Vec<usize> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OldCopper {
     Keep,
+    /// Only for a board with no more open connections than before.
     Replace,
+    ReplaceAnyway,
 }
 
 #[derive(Clone, Debug, Serialize)]

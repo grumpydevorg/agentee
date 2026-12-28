@@ -10,6 +10,7 @@ All notable changes to agentee are listed here. The format follows
 - `edit pcb untrack` takes `--layer`.
 
 ### Changed
+- `route --reroute` writes nothing when the board would have more open connections than before, and lists the nets under `worse`. `--allow-worse` writes it anyway.
 - `route` reports the nets a glob left to their pour as `left_to_planes`, and `--dry-run` with `--reroute` routes without the old copper.
 - `edit pcb untrack X,Y X,Y` refuses a span that has tracks on more than one layer instead of cutting all of them.
 - `fab` refuses a layout when its board, its schematic, or a symbol or footprint it uses has errors, not only the layout itself.

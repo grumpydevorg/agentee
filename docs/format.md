@@ -1609,9 +1609,12 @@ to its budget cost more connections than it saved errors.
 a via sit wholly inside an SMD pad of its net with a drill of at most `max_filled_via_drill`.
 Copper that is already there never moves unless `--reroute` is given, which replaces the tracks and
 vias of the nets it routes. The file changes once, when the router is done, so an error leaves it
-as it was. A track ends at the centre of its pad, or just inside a long pad it enters
-from the end, so the pad does not count as track length. A track wider than its pad runs
-in at full width as long as that keeps clearance; `agentee neck` narrows such ends afterwards.
+as it was. A board that would have more open connections than before is not written either: the
+report has `not_written`, and `worse` lists the nets, which may be a plane net whose pour the new
+tracks cut. `--allow-worse` writes it anyway, to finish with `agentee tie` or by hand. A track
+ends at the centre of its pad, or just inside a long pad it enters from the end, so the pad does
+not count as track length. A track wider than its pad runs in at full width as long as that keeps
+clearance; `agentee neck` narrows such ends afterwards.
 When a few connections fail, route them again together with the nets around them and `--reroute`,
 so the router can reorder the whole area, or drop to `--grid 0.025`. `--dry-run` reports without
 writing. Route the nets that matter by hand first, then let the router fill in the rest.
