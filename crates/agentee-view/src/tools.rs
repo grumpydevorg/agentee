@@ -1,5 +1,7 @@
 use crate::canvas::View;
-use crate::edit::{Draft, Drag, Editor, Sel, Tool, drag_part, drag_track, drag_via, near};
+use crate::edit::{
+    Draft, Drag, Editor, SaveError, Sel, Tool, drag_part, drag_track, drag_via, near,
+};
 use crate::paint::{Layers, Xf};
 use crate::pcb::copper_color;
 use agentee_core::geom::{self, P};
@@ -462,7 +464,7 @@ impl Canvas<'_> {
             ed.undo(&ctx);
         }
         if key(cmd, Key::S)
-            && let Err(e) = ed.save()
+            && let Err(SaveError::Io(e)) = ed.save()
         {
             ed.error = Some(e);
         }
@@ -704,25 +706,26 @@ pub fn toolbar(ui: &mut Ui, project: &Project, i: usize, ed: &mut Editor) {
     });
     divider(ui);
     let busy = crate::engine::running(ed);
-    let undo = Btn::new("undo").outline(VALUE).enabled(ed.can_undo());
+    let undo = Btn::new("undo").outline(VALUE).enabled(ed.can_undo() && !busy);
     if ui.add(undo).on_hover_text("ctrl+Z").clicked() {
         ed.undo(&ctx);
     }
-    let redo = Btn::new("redo").outline(VALUE).enabled(ed.can_redo());
+    let redo = Btn::new("redo").outline(VALUE).enabled(ed.can_redo() && !busy);
     if ui.add(redo).on_hover_text("ctrl+shift+Z").clicked() {
         ed.redo(&ctx);
     }
-    let save = Btn::new("save").enabled(ed.dirty);
-    let save = if ed.dirty { save.solid(READOUT) } else { save.outline(VALUE) };
+    let can_save = ed.dirty() && !ed.conflict();
+    let save = Btn::new("save").enabled(can_save);
+    let save = if can_save { save.solid(READOUT) } else { save.outline(VALUE) };
     if ui.add(save).on_hover_text("write the edits to the layout file, ctrl+S").clicked()
-        && let Err(e) = ed.save()
+        && let Err(SaveError::Io(e)) = ed.save()
     {
         ed.error = Some(e);
     }
-    if ui.add(Btn::new("revert").outline(VALUE).enabled(ed.dirty)).clicked() {
-        ed.revert(&ctx);
+    if ui.add(Btn::new("revert").outline(VALUE).enabled(ed.dirty() && !busy)).clicked() {
+        ed.revert();
     }
-    let reset = Btn::new("reset").outline(FAULT).enabled(!busy);
+    let reset = Btn::new("reset").outline(FAULT).enabled(ed.idle());
     if ui
         .add(reset)
         .on_hover_text("clear routing, rules, zones or labels, or place the parts again")
@@ -743,10 +746,9 @@ pub fn toolbar(ui: &mut Ui, project: &Project, i: usize, ed: &mut Editor) {
 }
 
 pub fn conflict(ui: &mut Ui, ed: &mut Editor) {
-    if ed.conflict.is_none() {
+    if !ed.conflict() {
         return;
     }
-    let ctx = ui.ctx().clone();
     ui.horizontal(|ui| {
         ui.add_space(8.0);
         status(ui, false, "the layout changed on disk while you have unsaved edits");
@@ -754,7 +756,7 @@ pub fn conflict(ui: &mut Ui, ed: &mut Editor) {
             ed.keep_mine();
         }
         if ui.add(Btn::new("load the file").outline(FAULT)).clicked() {
-            ed.take_theirs(&ctx);
+            ed.take_theirs();
         }
     });
 }
@@ -804,7 +806,7 @@ pub fn selection(ui: &mut Ui, project: &Project, i: usize, ed: &mut Editor) {
                 reading(ui, "length", format!("{} mm", trim(geom::dist(a, b), 2)));
                 let plane = agentee_core::tie::plane_nets(ed.layout(project, i)).contains(&n);
                 ui.horizontal(|ui| {
-                    let idle = !ed.routing();
+                    let idle = ed.idle();
                     if plane {
                         if ui
                             .add(Btn::new("tie pads to the plane").outline(VALUE))

@@ -1,5 +1,5 @@
 use agentee_core::project::{ItemRef, Project};
-use agentee_view::edit::{Sel, Tool};
+use agentee_view::edit::{SaveError, Sel, Tool};
 use agentee_view::pages::{PageState, page};
 use egui::{Event, Key, Modifiers, PointerButton, Pos2, RawInput, Rect, Vec2};
 use std::path::{Path, PathBuf};
@@ -158,13 +158,13 @@ fn dragging_a_part_moves_it_and_saves_on_ctrl_s() {
     h.drag(pad, [pad[0] + 1.0, pad[1] - 2.0]);
     assert_eq!(h.ed().sel, Some(Sel::Part("C1".into())));
     h.settle();
-    assert!(h.ed().dirty);
+    assert!(h.ed().dirty());
     assert_eq!(h.file(), before, "nothing is written before save");
     let shown = h.ed().layout(&h.project, 0).parts.iter().find(|p| p.reference == "C1").unwrap();
     let at = shown.at.to_mm();
     assert!((at[0] - 9.5).abs() < 0.03 && (at[1] - 10.0).abs() < 0.03, "{at:?}");
     h.key(Key::S, Modifiers::COMMAND);
-    assert!(!h.ed().dirty);
+    assert!(!h.ed().dirty());
     let saved = Project::load(&dir).unwrap();
     let moved = part_at(&saved, "C1");
     assert_eq!(moved, at);
@@ -186,7 +186,7 @@ fn undo_and_redo_walk_the_edits() {
     h.key(Key::Z, Modifiers::COMMAND);
     h.settle();
     assert_eq!(turned(&h), 0.0);
-    assert!(!h.ed().dirty);
+    assert!(!h.ed().dirty());
     h.key(Key::Z, Modifiers::COMMAND | Modifiers::SHIFT);
     h.settle();
     assert_eq!(turned(&h), 90.0);
@@ -243,7 +243,7 @@ fn deleting_a_track_and_undoing_restores_the_file_text() {
     h.key(Key::Z, Modifiers::COMMAND);
     h.settle();
     assert_eq!(h.ed().layout(&h.project, 0).tracks.len(), n);
-    assert!(!h.ed().dirty);
+    assert!(!h.ed().dirty());
 }
 
 #[test]
@@ -259,9 +259,205 @@ fn a_file_change_under_unsaved_edits_is_a_conflict() {
     h.project = Project::load(&dir).unwrap();
     let ctx = h.ctx.clone();
     h.st.sync(&ctx, &h.project);
-    assert!(h.ed().conflict.is_some());
-    h.ed_mut().take_theirs(&ctx);
-    assert!(!h.ed().dirty && h.ed().conflict.is_none());
+    assert!(h.ed().conflict());
+    assert!(matches!(h.ed_mut().save(), Err(SaveError::Conflict)));
+    assert!(h.file().contains("at = [18.9, 12.0]"), "saved over an open conflict");
+    h.ed_mut().take_theirs();
+    assert!(!h.ed().dirty() && !h.ed().conflict());
+    assert!(h.ed().text().contains("at = [18.9, 12.0]"));
+}
+
+#[test]
+fn saving_never_overwrites_a_change_the_watcher_has_not_reported() {
+    let dir = lna();
+    let mut h = Harness::new(&dir);
+    h.ed_mut().sel = Some(Sel::Part("C1".into()));
+    h.key(Key::R, Modifiers::NONE);
+    h.settle();
+    let mine = h.ed().text();
+    let theirs = format!("# theirs\n{}", h.file());
+    std::fs::write(&h.path, &theirs).unwrap();
+    assert!(matches!(h.ed_mut().save(), Err(SaveError::Conflict)));
+    assert_eq!(h.file(), theirs);
+    assert_eq!(h.ed().text(), mine);
+    assert!(h.st.save_all().is_err(), "quitting would have dropped one of the two");
+    h.ed_mut().keep_mine();
+    h.ed_mut().save().unwrap();
+    assert_eq!(h.file(), mine);
+}
+
+#[test]
+fn loading_a_broken_file_keeps_the_conflict_open() {
+    let dir = lna();
+    let mut h = Harness::new(&dir);
+    h.ed_mut().sel = Some(Sel::Part("C1".into()));
+    h.key(Key::R, Modifiers::NONE);
+    h.settle();
+    let mine = h.ed().text();
+    std::fs::write(&h.path, "name = \"half wri").unwrap();
+    assert!(h.ed_mut().save().is_err());
+    h.ed_mut().take_theirs();
+    assert!(h.ed().conflict() && h.ed().error.is_some());
+    assert_eq!(h.ed().text(), mine);
+}
+
+#[test]
+fn an_engine_result_raises_a_conflict_with_a_file_that_changed_meanwhile() {
+    let dir = example("hdi");
+    let mut h = Harness::new(&dir);
+    let ctx = h.ctx.clone();
+    let project = Project::load(&dir).unwrap();
+    agentee_view::engine::start(h.ed_mut(), &ctx, &project, 0, None, None, None);
+    let theirs = format!("# theirs\n{}", h.file());
+    std::fs::write(&h.path, &theirs).unwrap();
+    h.project = Project::load(&dir).unwrap();
+    h.st.sync(&ctx, &h.project);
+    assert!(h.ed().text().starts_with("# theirs"));
+    h.settle();
+    assert!(h.ed().text().contains("# plan route"), "the result is kept");
+    assert!(h.ed().conflict(), "their change went without a word");
+    h.reload();
+    assert!(h.ed().conflict(), "the next reload settled it");
+    assert!(h.ed_mut().save().is_err());
+    assert_eq!(h.file(), theirs);
+    h.ed_mut().take_theirs();
+    assert_eq!(h.ed().text(), theirs);
+}
+
+impl Harness {
+    fn reload(&mut self) {
+        self.project = Project::load(self.path.parent().unwrap()).unwrap();
+        let ctx = self.ctx.clone();
+        self.st.sync(&ctx, &self.project);
+    }
+
+    fn edited(dir: &Path) -> Harness {
+        let mut h = Harness::new(dir);
+        h.ed_mut().sel = Some(Sel::Part("C1".into()));
+        h.key(Key::R, Modifiers::NONE);
+        h.settle();
+        assert!(h.ed().dirty());
+        h
+    }
+}
+
+#[test]
+fn only_the_user_settles_a_conflict() {
+    let mut h = Harness::edited(&lna());
+    let theirs = format!("# theirs\n{}", h.file());
+    std::fs::write(&h.path, &theirs).unwrap();
+    h.reload();
+    for key in [Modifiers::NONE, Modifiers::COMMAND] {
+        h.key(if key == Modifiers::NONE { Key::R } else { Key::Z }, key);
+        h.settle();
+        assert!(h.ed().conflict(), "an edit or undo settled it");
+    }
+    h.key(Key::Z, Modifiers::COMMAND);
+    h.settle();
+    assert!(h.ed().conflict(), "undo to the old file text settled it");
+    h.reload();
+    assert!(h.ed().conflict() && h.st.save_all().is_err());
+    assert_eq!(h.file(), theirs);
+}
+
+#[test]
+fn a_conflict_ends_when_the_file_is_what_it_was_or_what_i_have() {
+    let mut h = Harness::edited(&lna());
+    let (base, mine) = (h.file(), h.ed().text());
+    std::fs::write(&h.path, format!("# theirs\n{base}")).unwrap();
+    h.reload();
+    assert!(h.ed().conflict());
+    std::fs::write(&h.path, &base).unwrap();
+    h.reload();
+    assert!(!h.ed().conflict() && h.ed().dirty());
+    std::fs::write(&h.path, &mine).unwrap();
+    h.reload();
+    assert!(!h.ed().conflict() && !h.ed().dirty());
+    assert_eq!(h.ed().text(), mine);
+}
+
+#[test]
+fn keeping_mine_holds_only_against_the_version_it_was_said_of() {
+    let mut h = Harness::edited(&lna());
+    h.ed_mut().keep_mine();
+    assert!(h.ed().dirty(), "without a conflict it changes nothing");
+    let base = h.file();
+    std::fs::write(&h.path, format!("# one\n{base}")).unwrap();
+    h.reload();
+    h.ed_mut().keep_mine();
+    let two = format!("# two\n{base}");
+    std::fs::write(&h.path, &two).unwrap();
+    assert!(matches!(h.ed_mut().save(), Err(SaveError::Conflict)));
+    assert_eq!(h.file(), two);
+}
+
+#[test]
+fn edits_can_be_saved_when_their_file_has_left_the_project() {
+    for broken in [&b"name = \"half wri"[..], &[0xff, 0xfe, 0x00]] {
+        let mut h = Harness::edited(&lna());
+        let mine = h.ed().text();
+        std::fs::write(&h.path, broken).unwrap();
+        h.reload();
+        assert_eq!((h.project.layouts.len(), h.st.dirty()), (0, 1));
+        assert!(h.st.save_all().is_err() && h.ed().conflict(), "the quit dialog can ask");
+        h.ed_mut().keep_mine();
+        h.st.save_all().unwrap();
+        assert_eq!(h.file(), mine);
+    }
+    let mut h = Harness::edited(&lna());
+    let mine = h.ed().text();
+    std::fs::write(&h.path, format!("# theirs\n{}", h.file())).unwrap();
+    h.reload();
+    std::fs::remove_file(&h.path).unwrap();
+    h.reload();
+    h.st.save_all().unwrap();
+    assert_eq!(h.file(), mine);
+}
+
+#[test]
+fn nothing_edits_a_layout_that_is_about_to_be_replaced() {
+    let dir = example("hdi");
+    let mut h = Harness::new(&dir);
+    let ctx = h.ctx.clone();
+    let project = Project::load(&dir).unwrap();
+    h.ed_mut().engine_set(&ctx, &project, 0, "detail", "rounds", Some(12.into()));
+    let before = h.ed().text();
+    agentee_view::engine::start(h.ed_mut(), &ctx, &project, 0, None, None, None);
+    h.ed_mut().engine_set(&ctx, &project, 0, "detail", "rounds", Some(9.into()));
+    assert_eq!(h.ed_mut().note.take().as_deref(), Some(agentee_view::engine::BUSY));
+    h.ed_mut().undo(&ctx);
+    h.ed_mut().revert();
+    assert_eq!(h.ed().text(), before);
+    h.ed_mut().save().unwrap();
+    h.settle();
+    assert!(h.ed().text().contains("rounds = 12") && h.ed().text().contains("# plan route"));
+    assert!(!h.ed().conflict(), "saving during the run is not somebody else's change");
+}
+
+#[test]
+fn a_task_wakes_the_window_once_its_outcome_can_be_read() {
+    use agentee_view::task::{Step, Task};
+    use std::time::Duration;
+    let woken = |ctx: &egui::Context| {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let tx = std::sync::Mutex::new(tx);
+        ctx.set_request_repaint_callback(move |_| {
+            let _ = tx.lock().unwrap().send(());
+        });
+        rx
+    };
+    for k in 0..100 {
+        let ctx = egui::Context::default();
+        let wake = woken(&ctx);
+        let fine = k % 4 != 0;
+        let task = Task::spawn(&ctx, move || if fine { k } else { panic!("asked for") });
+        wake.recv_timeout(Duration::from_secs(5)).expect("the window sleeps on");
+        match task.poll() {
+            Step::Done(v) => assert!(fine && v == k),
+            Step::Died => assert!(!fine),
+            Step::Running(_) => panic!("woke before the outcome, run {k}"),
+        }
+    }
 }
 
 #[test]
@@ -356,7 +552,7 @@ fn the_engine_runs_into_the_editor_and_waits_for_save() {
     agentee_view::engine::start(h.ed_mut(), &ctx, &project, 0, None, None, None);
     assert!(agentee_view::engine::running(h.ed()));
     h.settle();
-    assert!(h.ed().dirty);
+    assert!(h.ed().dirty());
     assert_eq!(h.file(), before);
     let text = h.ed().text();
     assert!(text.contains("[engine.detail]\nrounds = 12"), "{text}");
@@ -386,7 +582,7 @@ fn reset_clears_routing_and_places_again_in_one_undo() {
     assert!(h.ed().layout(&h.project, 0).vias.is_empty());
     h.key(Key::Z, Modifiers::COMMAND);
     h.settle();
-    assert!(!h.ed().dirty);
+    assert!(!h.ed().dirty());
 }
 
 #[test]

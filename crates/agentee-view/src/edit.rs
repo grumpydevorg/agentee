@@ -1,10 +1,12 @@
+use crate::engine::Work;
+use crate::task::{Step, Task};
 use agentee_core::geom::{self, P, Transform};
 use agentee_core::layout::{Layout, Track, Via, ViaSource};
 use agentee_core::project::{Entry, LayoutInputs, Project};
 use agentee_core::route::RouteResult;
 use agentee_core::units::{Length, Point};
 use std::path::PathBuf;
-use std::sync::{Arc, mpsc};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 use toml_edit::{Array, ArrayOfTables, DocumentMut, Item, Table, TableLike, Value};
 
@@ -46,9 +48,47 @@ pub struct Draft {
     pub diagonal_first: bool,
 }
 
+/// How the document stands against its file. A conflict carries the other version, so it cannot
+/// be raised without one, and saving has to deal with it.
+#[derive(Debug, Default)]
+enum Saved {
+    #[default]
+    Clean,
+    Edited,
+    Conflict {
+        theirs: String,
+    },
+}
+
+#[derive(Debug)]
+pub enum SaveError {
+    Conflict,
+    Io(String),
+}
+
+impl std::fmt::Display for SaveError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            SaveError::Conflict => {
+                f.write_str("changed on disk, choose `keep mine` or `load the file` first")
+            }
+            SaveError::Io(e) => f.write_str(e),
+        }
+    }
+}
+
+/// What a background job started from. Its result replaces the whole document, so it has to be
+/// applied against this, see `Editor::replace_since`.
+pub(crate) struct Base {
+    pub text: String,
+    disk: String,
+}
+
 pub struct Editor {
     pub path: PathBuf,
+    /// The file as last read or written: what `doc` was edited from.
     disk: String,
+    saved: Saved,
     doc: DocumentMut,
     undo: Vec<String>,
     redo: Vec<String>,
@@ -56,11 +96,9 @@ pub struct Editor {
     inputs: Option<Arc<LayoutInputs>>,
     shown: Option<Entry<Layout>>,
     seq: u64,
-    job: Option<(u64, mpsc::Receiver<Resolved>)>,
-    route_job: Option<mpsc::Receiver<Result<RouteResult, String>>>,
-    pub dirty: bool,
+    job: Option<(u64, Task<Resolved>)>,
+    pub(crate) work: Work,
     pub error: Option<String>,
-    pub conflict: Option<String>,
     pub sel: Option<Sel>,
     pub tool: Tool,
     pub drag: Option<Drag>,
@@ -81,6 +119,7 @@ impl Editor {
         Ok(Editor {
             path,
             disk,
+            saved: Saved::Clean,
             doc,
             undo: Vec::new(),
             redo: Vec::new(),
@@ -89,10 +128,8 @@ impl Editor {
             shown: None,
             seq: 0,
             job: None,
-            route_job: None,
-            dirty: false,
+            work: Work::default(),
             error: None,
-            conflict: None,
             sel: None,
             tool: Tool::View,
             drag: None,
@@ -122,7 +159,36 @@ impl Editor {
     }
 
     pub fn routing(&self) -> bool {
-        self.route_job.is_some()
+        self.work.routing()
+    }
+
+    pub fn idle(&self) -> bool {
+        self.work.idle()
+    }
+
+    /// True, with a note, while a job runs that will replace the document: an edit made now would
+    /// go with the old one.
+    fn paused(&mut self) -> bool {
+        let paused = self.work.replaces();
+        if paused {
+            self.note = Some(crate::engine::BUSY.into());
+        }
+        paused
+    }
+
+    pub fn dirty(&self) -> bool {
+        !matches!(self.saved, Saved::Clean)
+    }
+
+    pub fn conflict(&self) -> bool {
+        matches!(self.saved, Saved::Conflict { .. })
+    }
+
+    /// Edits never settle a conflict, only the user does.
+    fn mark(&mut self, edited: bool) {
+        if !self.conflict() {
+            self.saved = if edited { Saved::Edited } else { Saved::Clean };
+        }
     }
 
     pub fn can_undo(&self) -> bool {
@@ -163,12 +229,15 @@ impl Editor {
         key: Option<&str>,
         edit: impl FnOnce(&mut DocumentMut) -> Result<(), String>,
         patch: impl FnOnce(&mut Layout, &LayoutInputs),
-    ) {
+    ) -> bool {
+        if self.paused() {
+            return false;
+        }
         let inputs = match self.inputs(project, i) {
             Ok(x) => x,
             Err(e) => {
                 self.error = Some(e);
-                return;
+                return false;
             }
         };
         let merged = match (&self.merge, key) {
@@ -181,7 +250,7 @@ impl Editor {
                 self.doc = b.parse().expect("the document parsed before");
             }
             self.note = Some(e);
-            return;
+            return false;
         }
         if let Some(b) = before {
             self.undo.push(b);
@@ -191,11 +260,12 @@ impl Editor {
         self.note = None;
         patch(self.shown_mut(project, i), &inputs);
         self.schedule(ctx);
+        true
     }
 
     fn schedule(&mut self, ctx: &egui::Context) {
         self.seq += 1;
-        self.dirty = true;
+        self.mark(true);
         if self.job.is_none() {
             let text = self.doc.to_string();
             self.spawn(ctx, text);
@@ -203,52 +273,30 @@ impl Editor {
     }
 
     fn spawn(&mut self, ctx: &egui::Context, text: String) {
-        self.dirty = text != self.disk;
+        self.mark(text != self.disk);
         let Some(inputs) = self.inputs.clone() else { return };
-        let (tx, rx) = mpsc::channel();
-        let ctx = ctx.clone();
-        std::thread::spawn(move || {
-            let _ = tx.send(inputs.resolve(&text));
-            ctx.request_repaint();
-        });
-        self.job = Some((self.seq, rx));
+        self.job = Some((self.seq, Task::spawn(ctx, move || inputs.resolve(&text))));
     }
 
     pub fn poll(&mut self, ctx: &egui::Context, project: &Project, i: usize) {
         crate::engine::poll(self, ctx, project, i);
-        if let Some(rx) = &self.route_job
-            && let Ok(r) = rx.try_recv()
-        {
-            self.route_job = None;
-            match r {
-                Ok(r) => self.apply_route(ctx, project, i, r),
-                Err(e) => self.note = Some(e),
-            }
-        }
         if self.drag.is_some() {
             return;
         }
-        let Some((seq, rx)) = &self.job else { return };
-        let seq = *seq;
-        match rx.try_recv() {
-            Ok(r) => {
-                self.job = None;
-                if seq != self.seq {
-                    let text = self.doc.to_string();
-                    self.spawn(ctx, text);
-                    return;
-                }
-                match r {
-                    Ok(e) => {
-                        self.shown = Some(e);
-                        self.error = None;
-                        self.keep_selection();
-                    }
-                    Err(e) => self.error = Some(e),
-                }
+        let Some((seq, task)) = self.job.take() else { return };
+        match task.poll() {
+            Step::Running(task) => self.job = Some((seq, task)),
+            Step::Done(_) | Step::Died if seq != self.seq => {
+                let text = self.doc.to_string();
+                self.spawn(ctx, text);
             }
-            Err(mpsc::TryRecvError::Empty) => {}
-            Err(mpsc::TryRecvError::Disconnected) => self.job = None,
+            Step::Done(Ok(e)) => {
+                self.shown = Some(e);
+                self.error = None;
+                self.keep_selection();
+            }
+            Step::Done(Err(e)) => self.error = Some(e),
+            Step::Died => self.error = Some("the check of the last edit crashed".into()),
         }
     }
 
@@ -269,6 +317,9 @@ impl Editor {
     }
 
     pub fn undo(&mut self, ctx: &egui::Context) {
+        if self.paused() {
+            return;
+        }
         if let Some(t) = self.undo.pop() {
             self.redo.push(self.doc.to_string());
             self.restore(ctx, &t);
@@ -276,6 +327,9 @@ impl Editor {
     }
 
     pub fn redo(&mut self, ctx: &egui::Context) {
+        if self.paused() {
+            return;
+        }
         if let Some(t) = self.redo.pop() {
             self.undo.push(self.doc.to_string());
             self.restore(ctx, &t);
@@ -290,43 +344,83 @@ impl Editor {
         self.note = None;
         if text == self.disk && self.inputs.is_none() {
             self.shown = None;
-            self.dirty = false;
+            self.mark(false);
             return;
         }
         self.schedule(ctx);
     }
 
-    pub fn save(&mut self) -> Result<(), String> {
+    /// The file as it is now, None once it is gone. Bytes that are not text still count as a
+    /// change, so they are replaced instead of failing.
+    fn on_disk(&self) -> std::io::Result<Option<String>> {
+        match agentee_core::vfs::read(&self.path) {
+            Ok(b) => Ok(Some(String::from_utf8_lossy(&b).into_owned())),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Writes the document, unless the file is no longer the one it was edited from. The file
+    /// itself decides that, since the watcher reports a change only after a delay.
+    pub fn save(&mut self) -> Result<(), SaveError> {
+        if !self.dirty() {
+            return Ok(());
+        }
+        let io = |e: std::io::Error| SaveError::Io(format!("{}: {e}", self.path.display()));
         let text = self.doc.to_string();
-        agentee_core::vfs::write(&self.path, &text)
-            .map_err(|e| format!("{}: {e}", self.path.display()))?;
+        if let Some(theirs) = self.on_disk().map_err(io)?
+            && theirs != self.disk
+            && theirs != text
+        {
+            self.saved = Saved::Conflict { theirs };
+            return Err(SaveError::Conflict);
+        }
+        agentee_core::vfs::write(&self.path, &text).map_err(io)?;
         self.disk = text;
-        self.dirty = false;
-        self.conflict = None;
+        self.saved = Saved::Clean;
         Ok(())
     }
 
-    pub fn revert(&mut self, ctx: &egui::Context) {
-        if !self.dirty {
+    /// Drops the edits for what is in the file. Undo brings them back.
+    pub fn revert(&mut self) {
+        if self.paused() {
             return;
         }
+        let text = match &self.saved {
+            Saved::Clean => return,
+            Saved::Edited => self.disk.clone(),
+            Saved::Conflict { theirs } => theirs.clone(),
+        };
+        let doc = match text.parse() {
+            Ok(d) => d,
+            Err(e) => {
+                self.error = Some(format!("{e}"));
+                return;
+            }
+        };
         self.undo.push(self.doc.to_string());
         self.redo.clear();
-        let disk = self.disk.clone();
-        self.restore(ctx, &disk);
+        self.doc = doc;
+        self.disk = text;
+        self.saved = Saved::Clean;
+        self.merge = None;
+        self.draft = None;
+        self.drag = None;
+        self.note = None;
+        self.error = None;
         self.shown = None;
-        self.dirty = false;
         self.job = None;
         self.seq += 1;
     }
 
     pub fn sync(&mut self, ctx: &egui::Context, project: &Project, i: usize) {
-        let Ok(now) = agentee_core::vfs::read_to_string(&self.path) else { return };
+        let Ok(Some(now)) = self.on_disk() else { return };
         if self.inputs.is_some() {
             self.inputs = project.layout_inputs(i).ok().map(Arc::new);
         }
         if now == self.disk {
-            if self.dirty {
+            if self.dirty() {
+                self.saved = Saved::Edited;
                 self.schedule(ctx);
             } else {
                 self.shown = None;
@@ -334,8 +428,15 @@ impl Editor {
             }
             return;
         }
-        if self.dirty {
-            self.conflict = Some(now);
+        if self.dirty() && now == self.text() {
+            self.disk = now;
+            self.saved = Saved::Clean;
+            self.shown = None;
+            self.job = None;
+            return;
+        }
+        if self.dirty() {
+            self.saved = Saved::Conflict { theirs: now };
             return;
         }
         match now.parse() {
@@ -353,28 +454,54 @@ impl Editor {
     }
 
     pub fn keep_mine(&mut self) {
-        if let Some(t) = self.conflict.take() {
-            self.disk = t;
+        if let Saved::Conflict { theirs } = &mut self.saved {
+            self.disk = std::mem::take(theirs);
+            self.saved = Saved::Edited;
         }
     }
 
-    pub fn take_theirs(&mut self, ctx: &egui::Context) {
-        let Some(t) = self.conflict.take() else { return };
-        self.undo.push(self.doc.to_string());
-        self.disk = t.clone();
-        self.restore(ctx, &t);
-        self.dirty = false;
-        self.shown = None;
-        self.job = None;
-        self.seq += 1;
+    pub fn take_theirs(&mut self) {
+        if self.conflict() {
+            self.revert();
+        }
     }
 
     pub fn text(&self) -> String {
         self.doc.to_string()
     }
 
-    pub fn replace_text(&mut self, ctx: &egui::Context, project: &Project, i: usize, text: &str) {
-        self.commit(
+    pub(crate) fn base(&self) -> Base {
+        Base { text: self.text(), disk: self.disk.clone() }
+    }
+
+    /// `replace_text` for a result worked out from `base`. If the file changed since and that
+    /// version was loaded, the result knows nothing of it, so the two are in conflict.
+    pub(crate) fn replace_since(
+        &mut self,
+        ctx: &egui::Context,
+        project: &Project,
+        i: usize,
+        base: Base,
+        text: &str,
+    ) {
+        let theirs =
+            (self.disk != base.disk && self.text() != base.text).then(|| self.disk.clone());
+        if self.replace_text(ctx, project, i, text)
+            && let Some(theirs) = theirs
+        {
+            self.disk = base.disk;
+            self.saved = Saved::Conflict { theirs };
+        }
+    }
+
+    pub fn replace_text(
+        &mut self,
+        ctx: &egui::Context,
+        project: &Project,
+        i: usize,
+        text: &str,
+    ) -> bool {
+        let replaced = self.commit(
             ctx,
             project,
             i,
@@ -387,6 +514,7 @@ impl Editor {
         );
         self.sel = None;
         self.draft = None;
+        replaced
     }
 
     pub fn engine_get(&self, section: &str, key: &str) -> Option<&Item> {
@@ -438,14 +566,12 @@ impl Editor {
             connection,
             ..Default::default()
         };
-        let (tx, rx) = mpsc::channel();
-        let ctx = ctx.clone();
-        std::thread::spawn(move || {
-            let _ = tx.send(agentee_layout::autoroute::route(&layout, &inputs.board, &opts));
-            ctx.request_repaint();
+        let started = self.work.route(|| {
+            Task::spawn(ctx, move || {
+                agentee_layout::autoroute::route(&layout, &inputs.board, &opts)
+            })
         });
-        self.route_job = Some(rx);
-        self.note = None;
+        self.note = started.err();
     }
 
     pub fn tie_planes(
@@ -478,7 +604,13 @@ impl Editor {
         }
     }
 
-    fn apply_route(&mut self, ctx: &egui::Context, project: &Project, i: usize, r: RouteResult) {
+    pub(crate) fn apply_route(
+        &mut self,
+        ctx: &egui::Context,
+        project: &Project,
+        i: usize,
+        r: RouteResult,
+    ) {
         self.note = r.failed.first().map(|f| format!("{}: {}", f.net, f.reason));
         if r.tracks.is_empty() && r.vias.is_empty() {
             self.note.get_or_insert_with(|| "the router found nothing to add".into());

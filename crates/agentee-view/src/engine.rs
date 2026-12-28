@@ -1,6 +1,8 @@
-use crate::edit::Editor;
+use crate::edit::{Base, Editor};
+use crate::task::{Step, Task, died};
 use agentee_core::engine::{PHASES, default_phases};
 use agentee_core::project::Project;
+use agentee_core::route::RouteResult;
 use agentee_core::units::{Length, trim};
 use agentee_layout::pinswap::PinSwap;
 use agentee_layout::score::Score;
@@ -13,19 +15,71 @@ use std::sync::{Arc, mpsc};
 use std::time::Instant;
 use toml_edit::{Item, Value};
 
-enum Msg {
+pub const BUSY: &str = "wait for the running job to finish";
+
+/// The one job that may change the document. Its inside is private and only `begin` fills it, so
+/// no job can start over another.
+#[derive(Default)]
+pub(crate) struct Work(Kind);
+
+#[derive(Default)]
+enum Kind {
+    #[default]
+    Idle,
+    Route(Task<Result<RouteResult, String>>),
+    Place(Placing),
+    Engine(Box<Job>),
+}
+
+impl Work {
+    pub(crate) fn idle(&self) -> bool {
+        matches!(self.0, Kind::Idle)
+    }
+
+    pub(crate) fn routing(&self) -> bool {
+        matches!(self.0, Kind::Route(_))
+    }
+
+    /// The result will take the place of the whole document. A route only adds to it.
+    pub(crate) fn replaces(&self) -> bool {
+        matches!(self.0, Kind::Place(_) | Kind::Engine(_))
+    }
+
+    fn begin(&mut self, job: impl FnOnce() -> Kind) -> Result<(), String> {
+        if !self.idle() {
+            return Err(BUSY.into());
+        }
+        self.0 = job();
+        Ok(())
+    }
+
+    pub(crate) fn route(
+        &mut self,
+        spawn: impl FnOnce() -> Task<Result<RouteResult, String>>,
+    ) -> Result<(), String> {
+        self.begin(|| Kind::Route(spawn()))
+    }
+}
+
+enum Progress {
     Start(String),
     Done(PhaseReport),
-    Finished(Box<Result<RunReport, String>>),
+}
+
+struct Placing {
+    task: Task<Result<String, String>>,
+    started: Instant,
+    base: Base,
 }
 
 struct Job {
-    rx: mpsc::Receiver<Msg>,
+    task: Task<Result<RunReport, String>>,
+    progress: mpsc::Receiver<Progress>,
     stop: Arc<AtomicBool>,
     started: Instant,
     phase: Option<(String, Instant)>,
     done: Vec<PhaseReport>,
-    base: String,
+    base: Base,
 }
 
 struct Last {
@@ -35,20 +89,23 @@ struct Last {
     seconds: f32,
 }
 
-type Swapped = (String, Result<PinSwap, String>);
-type TextJob = (String, Instant, mpsc::Receiver<Result<String, String>>);
+/// The pin swap of one part, from the search to the written schematic.
+#[derive(Default)]
+enum Swap {
+    #[default]
+    None,
+    Searching(String, Task<Result<PinSwap, String>>),
+    Found(String, Result<PinSwap, String>),
+    Written(String, String),
+}
 
 #[derive(Default)]
 pub struct Panel {
     pub from: Option<String>,
     pub to: Option<String>,
-    job: Option<Job>,
     last: Option<Last>,
     error: Option<String>,
-    swap_job: Option<mpsc::Receiver<Swapped>>,
-    swap: Option<Swapped>,
-    swap_note: Option<String>,
-    text_job: Option<TextJob>,
+    swap: Swap,
     pub reset: Option<ResetForm>,
 }
 
@@ -91,11 +148,17 @@ const KNOBS: &[(&str, &str, Knob, &str)] = &[
     ("detail", "fences", Knob::Flag(true), "keep foreign nets out of BGA fields"),
 ];
 
+const TICK: std::time::Duration = std::time::Duration::from_millis(250);
+
 pub fn running(ed: &Editor) -> bool {
-    ed.engine.job.is_some() || ed.engine.text_job.is_some()
+    ed.work.replaces()
 }
 
 pub fn reset(ed: &mut Editor, ctx: &egui::Context, project: &Project, i: usize, form: ResetForm) {
+    if !ed.idle() {
+        ed.engine.error = Some(BUSY.into());
+        return;
+    }
     let text = match agentee_layout::start::reset(&ed.text(), &form.what) {
         Ok(t) => t,
         Err(e) => {
@@ -114,16 +177,15 @@ pub fn reset(ed: &mut Editor, ctx: &egui::Context, project: &Project, i: usize, 
             return;
         }
     };
-    let (tx, rx) = mpsc::channel();
-    let wake = ctx.clone();
-    std::thread::spawn(move || {
-        let opts = agentee_core::place::PlaceOptions { seed: form.seed, ..Default::default() };
-        let r = agentee_layout::start::place_text(&inputs, &text, &opts).map(|(t, _)| t);
-        let _ = tx.send(r);
-        wake.request_repaint();
+    let base = ed.base();
+    let started = ed.work.begin(|| {
+        let task = Task::spawn(ctx, move || {
+            let opts = agentee_core::place::PlaceOptions { seed: form.seed, ..Default::default() };
+            agentee_layout::start::place_text(&inputs, &text, &opts).map(|(t, _)| t)
+        });
+        Kind::Place(Placing { task, started: Instant::now(), base })
     });
-    ed.engine.error = None;
-    ed.engine.text_job = Some(("placing".into(), Instant::now(), rx));
+    ed.engine.error = started.err();
 }
 
 pub fn reset_dialog(ui: &mut Ui, project: &Project, i: usize, ed: &mut Editor) {
@@ -181,82 +243,95 @@ pub fn start(
             return;
         }
     };
-    let text = ed.text();
-    let (tx, rx) = mpsc::channel();
-    let stop = Arc::new(AtomicBool::new(false));
-    let halt = stop.clone();
-    let wake = ctx.clone();
-    let base = text.clone();
-    std::thread::spawn(move || {
-        let send = |m: Msg| {
-            let _ = tx.send(m);
-            wake.request_repaint();
-        };
-        let watch = |e: Event| match e {
-            Event::Start(n) => send(Msg::Start(n.to_string())),
-            Event::Done(r) => send(Msg::Done(r.clone())),
-        };
-        let run = Run { from, to, only, watch: Some(&watch), stop: Some(&halt) };
-        send(Msg::Finished(Box::new(agentee_layout::run_text(&inputs, &text, &run))));
+    let base = ed.base();
+    let started = ed.work.begin(|| {
+        let text = base.text.clone();
+        let (tx, progress) = mpsc::channel();
+        let stop = Arc::new(AtomicBool::new(false));
+        let halt = stop.clone();
+        let wake = ctx.clone();
+        let task = Task::spawn(ctx, move || {
+            let watch = |e: Event| {
+                let _ = tx.send(match e {
+                    Event::Start(n) => Progress::Start(n.to_string()),
+                    Event::Done(r) => Progress::Done(r.clone()),
+                });
+                wake.request_repaint();
+            };
+            let run = Run { from, to, only, watch: Some(&watch), stop: Some(&halt) };
+            agentee_layout::run_text(&inputs, &text, &run)
+        });
+        Kind::Engine(Box::new(Job {
+            task,
+            progress,
+            stop,
+            started: Instant::now(),
+            phase: None,
+            done: Vec::new(),
+            base,
+        }))
     });
-    ed.engine.error = None;
-    ed.engine.job =
-        Some(Job { rx, stop, started: Instant::now(), phase: None, done: Vec::new(), base });
+    ed.engine.error = started.err();
 }
 
 pub fn poll(ed: &mut Editor, ctx: &egui::Context, project: &Project, i: usize) {
-    if let Some((_, _, rx)) = &ed.engine.text_job {
-        match rx.try_recv() {
-            Ok(r) => {
-                ed.engine.text_job = None;
-                match r {
-                    Ok(t) => ed.replace_text(ctx, project, i, &t),
-                    Err(e) => ed.engine.error = Some(e),
+    ed.engine.swap = match std::mem::take(&mut ed.engine.swap) {
+        Swap::Searching(part, task) => match task.poll() {
+            Step::Running(task) => Swap::Searching(part, task),
+            Step::Done(r) => Swap::Found(part, r),
+            Step::Died => Swap::Found(part, Err(died("pin swap"))),
+        },
+        other => other,
+    };
+    // Taking the job leaves the editor idle, so every way out of here but `Running` frees it.
+    match std::mem::take(&mut ed.work).0 {
+        Kind::Idle => {}
+        Kind::Route(task) => match task.poll() {
+            Step::Running(task) => ed.work = Work(Kind::Route(task)),
+            Step::Done(Ok(r)) => ed.apply_route(ctx, project, i, r),
+            Step::Done(Err(e)) => ed.note = Some(e),
+            Step::Died => ed.note = Some(died("router")),
+        },
+        Kind::Place(Placing { task, started, base }) => match task.poll() {
+            Step::Running(task) => {
+                ed.work = Work(Kind::Place(Placing { task, started, base }));
+                ctx.request_repaint_after(TICK);
+            }
+            Step::Done(Ok(t)) => ed.replace_since(ctx, project, i, base, &t),
+            Step::Done(Err(e)) => ed.engine.error = Some(e),
+            Step::Died => ed.engine.error = Some(died("placer")),
+        },
+        Kind::Engine(job) => {
+            let mut job = *job;
+            while let Ok(m) = job.progress.try_recv() {
+                match m {
+                    Progress::Start(n) => job.phase = Some((n, Instant::now())),
+                    Progress::Done(r) => {
+                        job.phase = None;
+                        job.done.push(r);
+                    }
                 }
             }
-            Err(mpsc::TryRecvError::Empty) => {
-                ctx.request_repaint_after(std::time::Duration::from_millis(250));
-            }
-            Err(mpsc::TryRecvError::Disconnected) => ed.engine.text_job = None,
-        }
-    }
-    if let Some(rx) = &ed.engine.swap_job
-        && let Ok(r) = rx.try_recv()
-    {
-        ed.engine.swap_job = None;
-        ed.engine.swap = Some(r);
-    }
-    let mut finished = None;
-    if let Some(job) = &mut ed.engine.job {
-        while let Ok(m) = job.rx.try_recv() {
-            match m {
-                Msg::Start(n) => job.phase = Some((n, Instant::now())),
-                Msg::Done(r) => {
-                    job.phase = None;
-                    job.done.push(r);
+            match job.task.poll() {
+                Step::Running(task) => {
+                    ed.work = Work(Kind::Engine(Box::new(Job { task, ..job })));
+                    ctx.request_repaint_after(TICK);
                 }
-                Msg::Finished(r) => finished = Some(*r),
+                Step::Done(Ok(r)) => {
+                    if r.text != job.base.text {
+                        ed.replace_since(ctx, project, i, job.base, &r.text);
+                    }
+                    ed.engine.last = Some(Last {
+                        phases: r.phases,
+                        score: r.score,
+                        skipped: r.skipped,
+                        seconds: job.started.elapsed().as_secs_f32(),
+                    });
+                }
+                Step::Done(Err(e)) => ed.engine.error = Some(e),
+                Step::Died => ed.engine.error = Some(died("layout engine")),
             }
         }
-        if finished.is_none() {
-            ctx.request_repaint_after(std::time::Duration::from_millis(250));
-        }
-    }
-    let Some(r) = finished else { return };
-    let Some(job) = ed.engine.job.take() else { return };
-    match r {
-        Ok(r) => {
-            if r.text != job.base {
-                ed.replace_text(ctx, project, i, &r.text);
-            }
-            ed.engine.last = Some(Last {
-                phases: r.phases,
-                score: r.score,
-                skipped: r.skipped,
-                seconds: job.started.elapsed().as_secs_f32(),
-            });
-        }
-        Err(e) => ed.engine.error = Some(e),
     }
 }
 
@@ -264,6 +339,7 @@ pub fn panel(ui: &mut Ui, project: &Project, i: usize, ed: &mut Editor) {
     let ctx = ui.ctx().clone();
     let configured = ed.layout(project, i).engine.phases();
     let busy = running(ed);
+    let idle = ed.idle();
     card_frame(ui, busy, |ui| {
         let mut from = ed.engine.from.clone().unwrap_or_else(|| configured[0].clone());
         let mut to = ed.engine.to.clone().unwrap_or_else(|| configured.last().cloned().unwrap());
@@ -284,17 +360,16 @@ pub fn panel(ui: &mut Ui, project: &Project, i: usize, ed: &mut Editor) {
         ed.engine.to = Some(to.clone());
         ui.horizontal(|ui| {
             if ui
-                .add(Key::new("run").solid(READOUT).enabled(!busy))
+                .add(Key::new("run").solid(READOUT).enabled(idle))
                 .on_hover_text("the phases from..to, the result lands in the editor unsaved")
                 .clicked()
             {
                 start(ed, &ctx, project, i, Some(from.clone()), Some(to.clone()), None);
             }
-            if ui.add(Key::new(format!("run {from} only")).outline(VALUE).enabled(!busy)).clicked()
-            {
+            if ui.add(Key::new(format!("run {from} only")).outline(VALUE).enabled(idle)).clicked() {
                 start(ed, &ctx, project, i, None, None, Some(from.clone()));
             }
-            if let Some(job) = &ed.engine.job
+            if let Kind::Engine(job) = &ed.work.0
                 && ui
                     .add(Key::new("stop").outline(FAULT))
                     .on_hover_text("stops after the phase that is running")
@@ -314,7 +389,7 @@ pub fn panel(ui: &mut Ui, project: &Project, i: usize, ed: &mut Editor) {
                 ed.tie_planes(&ctx, project, i, &[]);
             }
         });
-        if let Some(job) = &ed.engine.job {
+        if let Kind::Engine(job) = &ed.work.0 {
             let now = match &job.phase {
                 Some((p, t)) => format!("{p}  {:.0} s", t.elapsed().as_secs_f32()),
                 None => "starting".into(),
@@ -328,11 +403,9 @@ pub fn panel(ui: &mut Ui, project: &Project, i: usize, ed: &mut Editor) {
             );
             phase_table(ui, &job.done);
         }
-        if let Some((what, t, _)) = &ed.engine.text_job {
-            readouts(
-                ui,
-                &[(what.as_str(), format!("{:.0} s", t.elapsed().as_secs_f32()), READOUT)],
-            );
+        if let Kind::Place(p) = &ed.work.0 {
+            let t = format!("{:.0} s", p.started.elapsed().as_secs_f32());
+            readouts(ui, &[("placing", t, READOUT)]);
         }
         if let Some(e) = &ed.engine.error {
             status(ui, false, e);
@@ -534,7 +607,8 @@ pub fn pinswap(ui: &mut Ui, project: &Project, i: usize, ed: &mut Editor, part: 
     let ctx = ui.ctx().clone();
     ui.add_space(4.0);
     ui.horizontal(|ui| {
-        let busy = ed.engine.swap_job.is_some() || running(ed);
+        let searching = matches!(ed.engine.swap, Swap::Searching(..));
+        let busy = searching || running(ed);
         if ui
             .add(Key::new("pinswap").outline(VALUE).enabled(!busy))
             .on_hover_text("reassign swappable I/O of this chip to untangle the ratsnest")
@@ -542,17 +616,14 @@ pub fn pinswap(ui: &mut Ui, project: &Project, i: usize, ed: &mut Editor, part: 
         {
             start_swap(ed, project, i, part, &ctx);
         }
-        if ed.engine.swap_job.is_some() {
+        if searching {
             lamp(ui, "searching", true, false);
         }
     });
-    let Some((who, r)) = &ed.engine.swap else { return };
-    if who != part {
-        return;
-    }
-    match r {
-        Err(e) => status(ui, false, e),
-        Ok(s) => {
+    match &ed.engine.swap {
+        Swap::Written(who, n) if who == part => note(ui, n, LEGEND),
+        Swap::Found(who, Err(e)) if who == part => status(ui, false, e),
+        Swap::Found(who, Ok(s)) if who == part => {
             readouts(
                 ui,
                 &[
@@ -564,14 +635,11 @@ pub fn pinswap(ui: &mut Ui, project: &Project, i: usize, ed: &mut Editor, part: 
             if !s.swaps.is_empty()
                 && ui.add(Key::new("write to the schematic").solid(READOUT)).clicked()
             {
-                let swaps = s.swaps.clone();
-                ed.engine.swap_note = Some(write_swaps(project, part, &swaps));
-                ed.engine.swap = None;
+                let written = write_swaps(project, part, &s.swaps);
+                ed.engine.swap = Swap::Written(part.to_string(), written);
             }
         }
-    }
-    if let Some(n) = &ed.engine.swap_note {
-        note(ui, n, LEGEND);
+        _ => {}
     }
 }
 
@@ -579,17 +647,16 @@ fn start_swap(ed: &mut Editor, project: &Project, i: usize, part: &str, ctx: &eg
     let inputs = match ed.inputs(project, i) {
         Ok(x) => x,
         Err(e) => {
-            ed.engine.swap = Some((part.to_string(), Err(e)));
+            ed.engine.swap = Swap::Found(part.to_string(), Err(e));
             return;
         }
     };
     let layout = ed.layout(project, i).clone();
     let text = ed.text();
+    let who = part.to_string();
     let part = part.to_string();
-    let (tx, rx) = mpsc::channel();
-    let wake = ctx.clone();
-    std::thread::spawn(move || {
-        let r = agentee_core::project::parse::<agentee_core::layout::LayoutFile>(&text)
+    let task = Task::spawn(ctx, move || {
+        agentee_core::project::parse::<agentee_core::layout::LayoutFile>(&text)
             .map_err(|(at, m)| format!("{at}: {m}"))
             .and_then(|file| {
                 agentee_layout::pinswap::run(
@@ -600,13 +667,9 @@ fn start_swap(ed: &mut Editor, project: &Project, i: usize, part: &str, ctx: &eg
                     &part,
                     1,
                 )
-            });
-        let _ = tx.send((part, r));
-        wake.request_repaint();
+            })
     });
-    ed.engine.swap_job = Some(rx);
-    ed.engine.swap = None;
-    ed.engine.swap_note = None;
+    ed.engine.swap = Swap::Searching(who, task);
 }
 
 fn write_swaps(project: &Project, part: &str, swaps: &[agentee_layout::pinswap::Swap]) -> String {
@@ -622,4 +685,81 @@ fn write_swaps(project: &Project, part: &str, swaps: &[agentee_layout::pinswap::
         }
     }
     format!("{} swaps written into {written} schematic files", swaps.len())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn lna() -> (egui::Context, Project, Editor) {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/lna");
+        let p = Project::load(&dir).unwrap();
+        let e = Editor::open(&p, 0).unwrap();
+        (egui::Context::default(), p, e)
+    }
+
+    fn crash<T: Send + 'static>(ctx: &egui::Context) -> Task<T> {
+        Task::spawn(ctx, || panic!("a crash the test asked for"))
+    }
+
+    fn wait(e: &mut Editor, ctx: &egui::Context, p: &Project) {
+        let start = Instant::now();
+        while !e.idle() {
+            assert!(start.elapsed().as_secs() < 20, "the job never let go of the editor");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            poll(e, ctx, p, 0);
+        }
+    }
+
+    #[test]
+    fn a_crashed_job_gives_the_editor_back_and_says_so() {
+        let (ctx, p, mut e) = lna();
+        let before = e.text();
+
+        e.work = Work(Kind::Route(crash(&ctx)));
+        wait(&mut e, &ctx, &p);
+        assert!(e.note.take().is_some_and(|n| n.contains("router crashed")));
+
+        let base = e.base();
+        e.work = Work(Kind::Place(Placing { task: crash(&ctx), started: Instant::now(), base }));
+        wait(&mut e, &ctx, &p);
+        assert!(e.engine.error.take().is_some_and(|n| n.contains("placer crashed")));
+
+        e.work = Work(Kind::Engine(Box::new(Job {
+            task: crash(&ctx),
+            progress: mpsc::channel().1,
+            stop: Default::default(),
+            started: Instant::now(),
+            phase: None,
+            done: Vec::new(),
+            base: e.base(),
+        })));
+        wait(&mut e, &ctx, &p);
+        assert!(e.engine.error.take().is_some_and(|n| n.contains("layout engine crashed")));
+
+        e.engine.swap = Swap::Searching("U1".into(), crash(&ctx));
+        while matches!(e.engine.swap, Swap::Searching(..)) {
+            poll(&mut e, &ctx, &p, 0);
+        }
+        assert!(matches!(&e.engine.swap, Swap::Found(_, Err(m)) if m.contains("crashed")));
+
+        assert_eq!(e.text(), before);
+        assert!(!e.dirty());
+    }
+
+    #[test]
+    fn a_second_job_waits_its_turn() {
+        let (ctx, p, mut e) = lna();
+        let (release, hold) = mpsc::channel::<()>();
+        e.work = Work(Kind::Route(Task::spawn(&ctx, move || {
+            let _ = hold.recv();
+            Err("released".into())
+        })));
+        start(&mut e, &ctx, &p, 0, None, None, None);
+        assert!(e.routing() && !running(&e), "the route was replaced by the engine");
+        assert_eq!(e.engine.error.as_deref(), Some(BUSY));
+        drop(release);
+        wait(&mut e, &ctx, &p);
+        assert_eq!(e.note.as_deref(), Some("released"));
+    }
 }

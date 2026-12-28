@@ -6,6 +6,15 @@ All notable changes to agentee are listed here. The format follows
 
 ## [Unreleased]
 
+### Changed
+- `agentee view` runs one job at a time and takes no edits while the placer or the layout engine works out a new layout.
+
+### Fixed
+- Saving in `agentee view` no longer overwrites a layout file that changed on disk; it asks which version to keep.
+- A layout engine or placer result no longer hides a change made to the file while it ran.
+- A crash in the router, placer or layout engine no longer leaves the editor paused.
+- `load the file` with a file that does not parse shows the error instead of closing the window.
+
 ## [0.5.1] - 2026-12-23
 
 ### Fixed

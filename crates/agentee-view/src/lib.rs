@@ -20,6 +20,7 @@ pub mod raster;
 pub mod revision;
 pub mod sheet;
 pub mod simrun;
+pub mod task;
 pub mod testplan;
 pub mod tools;
 pub mod wave;

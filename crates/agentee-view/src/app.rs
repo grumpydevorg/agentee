@@ -787,6 +787,13 @@ impl App {
                     format!("{} layouts have edits that are not saved.", self.st.dirty()),
                     VALUE,
                 );
+                // Also reached when the layout has left the project and no page can show it.
+                for (path, ed) in self.st.editors.iter_mut().filter(|(_, e)| e.conflict()) {
+                    ui.push_id(path, |ui| {
+                        note(ui, path.display().to_string(), LEGEND);
+                        crate::tools::conflict(ui, ed);
+                    });
+                }
                 footer(ui, |ui| {
                     let verb = match self.leaving {
                         Some(Leave::Open(_) | Leave::Revision(_) | Leave::WorkingCopy) => "open",

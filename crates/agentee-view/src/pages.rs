@@ -1,4 +1,5 @@
 use crate::canvas::{View, cursor_readout};
+use crate::edit::SaveError;
 use crate::paint::{self, Layers, SymbolStyle, Xf};
 use crate::{pcb, sheet};
 use agentee_core::board::{Board, LayerKind, Outline};
@@ -89,11 +90,17 @@ impl Default for PageState {
 
 impl PageState {
     pub fn dirty(&self) -> usize {
-        self.editors.values().filter(|e| e.dirty).count()
+        self.editors.values().filter(|e| e.dirty()).count()
     }
 
     pub fn save_all(&mut self) -> Result<(), String> {
-        self.editors.values_mut().filter(|e| e.dirty).try_for_each(|e| e.save())
+        self.editors.values_mut().filter(|e| e.dirty()).try_for_each(|e| match e.save() {
+            Err(SaveError::Conflict) => {
+                Err(format!("{}: {}", e.path.display(), SaveError::Conflict))
+            }
+            Err(SaveError::Io(why)) => Err(why),
+            Ok(()) => Ok(()),
+        })
     }
 
     pub fn sync(&mut self, ctx: &egui::Context, project: &Project) {
@@ -103,7 +110,7 @@ impl PageState {
                     ed.sync(ctx, project, i);
                     true
                 }
-                None => ed.dirty,
+                None => ed.dirty(),
             }
         });
     }
