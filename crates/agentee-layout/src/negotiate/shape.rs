@@ -4,6 +4,7 @@ use super::search::{DIRS, Found, seg_cells};
 use super::soft::{Piece, Run, Soft};
 use agentee_core::geom::{self, P};
 
+const REACH_CENTRE: f64 = 0.6;
 const EXACT: f64 = 0.002;
 
 pub type Seg = (usize, P, P, f64);
@@ -550,7 +551,23 @@ impl Ctx<'_> {
             pts.truncate(k + 1);
         }
         let end = if front { pts[0] } else { *pts.last().unwrap() };
-        if geom::dist(pad.centre, end) < 1e-9 || !self.clear_line(l, pad.centre, end) {
+        // To the centre from anywhere on a square pad, but not down the length of a long one, where
+        // copper the pad already has would count as track length.
+        let far = geom::dist(pad.centre, end);
+        let near = |d: f64| {
+            d <= REACH_CENTRE
+                || d <= geom::min_extent(&pad.outline) * std::f64::consts::FRAC_1_SQRT_2
+        };
+        // The middle of a U or L shaped pad may lie off its copper.
+        let n = pad.outline.len();
+        let on_pad = || {
+            inside(pad.centre)
+                && !(0..n).any(|k| {
+                    let (a, b) = (pad.outline[k], pad.outline[(k + 1) % n]);
+                    geom::segments_intersect(pad.centre, end, a, b)
+                })
+        };
+        if far < 1e-9 || !near(far) || !on_pad() || !self.clear_line(l, pad.centre, end) {
             return;
         }
         if front {

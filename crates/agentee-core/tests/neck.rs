@@ -3,7 +3,7 @@ use agentee_core::diag::Severity;
 use agentee_core::geom::{self, P};
 use agentee_core::neck::{NeckOptions, neck};
 use agentee_core::route::{RouteOptions, RoutedTrack};
-use agentee_layout::autoroute::route;
+use agentee_layout::autoroute::{join_pads, route};
 use std::path::{Path, PathBuf};
 
 const PARTS: [(&str, [f64; 2]); 4] =
@@ -117,6 +117,28 @@ fn written(tracks: &[RoutedTrack]) -> String {
 
 fn length(points: &[P]) -> f64 {
     points.windows(2).map(|w| geom::dist(w[0], w[1])).sum()
+}
+
+#[test]
+fn joining_two_pads_of_a_wide_class_necks_into_both() {
+    let d = dir();
+    let p = load(&d, "");
+    let (layout, board) = (&p.layouts[0].item, &p.boards[0].item);
+    let net = layout.nets.iter().position(|n| n.name == "P").unwrap();
+    let pad = |part: &str, number: &str| {
+        let part = layout.parts.iter().find(|q| q.reference == part).unwrap();
+        agentee_core::testpoint::pad_center(part.pads.iter().find(|q| q.number == number).unwrap())
+    };
+    let r = join_pads(layout, board, net, (pad("R1", "2"), pad("R2", "1"))).unwrap();
+    assert!(r.failed.is_empty(), "{:?}", r.failed);
+    let necks: Vec<&RoutedTrack> = r.tracks.iter().filter(|t| t.width.is_some()).collect();
+    assert_eq!(necks.len(), 2, "{:?}", r.tracks);
+    assert!(necks.iter().all(|n| n.width.unwrap() <= 0.54 + 1e-9), "{necks:?}");
+    let p = load(&d, &written(&r.tracks));
+    assert!(errors(&p).is_empty(), "{:?}", errors(&p));
+    assert_eq!(rule(&p, "unrouted"), 0);
+    assert_eq!(rule(&p, "neckdown"), 2);
+    assert_eq!(rule(&p, "class-width"), 0);
 }
 
 #[test]

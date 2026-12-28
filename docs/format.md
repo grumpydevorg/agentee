@@ -336,10 +336,11 @@ A net class may list several vias, `via = ["std", "uvia-top", "uvia-bot"]`. A la
 first that reaches the pad's layer, and the router picks, at each layer change, the cheapest
 listed via whose layers hold both ends (`cost` times `--via-cost`, ties go to the via
 that spans fewer layers), so with `["std", "uvia-top"]` a change from F.Cu to In1.Cu takes the
-microvia and a change to In2.Cu the through via. It never stacks vias, also where
+microvia and a change to In2.Cu the through via. The board's other vias are there for the changes
+the listed ones do not make, at a higher cost. It never stacks vias, also where
 `stacked_microvias` would allow it: two layer changes in a row are staggered. A class via the
-lamination cannot drill is left out and a class with none left takes another via of the board;
-`--via` naming only such vias fails with the spans the lamination drills.
+lamination cannot drill is left out; a class with none left, or `--via` naming only such vias,
+fails with the spans the lamination drills.
 
 ### Rules
 
@@ -1352,8 +1353,8 @@ segments of one net that lie on top of each other on a layer (parallel, overlapp
 than a track width) are an error, since the copper is doubled; a bend sharper than 90 degrees is
 flagged as an acid trap.
 A track may neck down below its class width, to no less than the fab minimum, for up to 0.5 mm
-(the class `neckdown`) where it meets a small pad; the router draws such necks itself (see
-Autorouting). Drilled holes, vias and plated pads alike, must
+(the class `neckdown`) where it meets a small pad; the router draws one where the full width has no
+clearance, and `agentee neck` draws the rest. Drilled holes, vias and plated pads alike, must
 keep the board's `min_hole_to_hole` apart; check counts the pairs that do not and names the first.
 Two vias of one net at the same spot are an error too: the fab would drill the hole twice.
 Mask openings are the pad outlines, with no expansion, and vias are tented. Two openings of
@@ -1605,14 +1606,15 @@ to its budget cost more connections than it saved errors.
 `--bend-cost` what each 45 degree bend costs (default 0.1). `--via-in-pad` (MCP `via_in_pad`) lets
 a via sit wholly inside an SMD pad of its net with a drill of at most `max_filled_via_drill`.
 Copper that is already there never moves unless `--reroute` is given, which deletes the named nets'
-tracks and vias first. A track ends at the centre of its pad. One that is wider than the pad runs
+tracks and vias first. A track ends at the centre of its pad, or just inside a long pad it enters
+from the end, so the pad does not count as track length. A track wider than its pad runs
 in at full width as long as that keeps clearance; `agentee neck` narrows such ends afterwards.
 When a few connections fail, route them again together with the nets around them and `--reroute`,
 so the router can reorder the whole area, or drop to `--grid 0.025`. `--dry-run` reports without
 writing. Route the nets that matter by hand first, then let the router fill in the rest.
 
 In the viewer, `route net` does the same for one net, and `route connection` joins the two pads of
-one ratsnest line and leaves the rest of the net open.
+one ratsnest line, leaves the rest of the net open, and necks the new tracks like `agentee neck`.
 
 A net with a `[[zones]]` entry is a plane net. A glob in `--nets` never matches it, so
 `--nets '*'` routes every signal and supply that has no pour and leaves ground to the planes;

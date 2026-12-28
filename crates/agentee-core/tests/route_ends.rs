@@ -1,7 +1,7 @@
 use agentee_core::Project;
 use agentee_core::geom::{P, dist, point_in_polygon, polyline_polygon_distance};
 use agentee_core::route::RouteOptions;
-use agentee_layout::autoroute::route;
+use agentee_layout::autoroute::{join_pads, route};
 use std::path::{Path, PathBuf};
 
 const BIG: &str = r#"name = "Big"
@@ -211,6 +211,89 @@ fn routes_keep_off_an_inner_plane_of_another_net() {
     let on = |l: &str| r.tracks.iter().filter(|t| t.layer == l).count();
     assert_eq!(on("In1.Cu"), 0, "{:?}", r.tracks);
     assert!(on("In2.Cu") > 0, "{:?}", r.tracks);
+}
+
+/// A part with the given pads at [10, 10] and a resistor 15 mm to its right.
+fn beside_a_resistor(name: &str, pads: &str, pins: &str) -> Project {
+    let dir = std::env::temp_dir().join(format!("agentee-route-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("symbols")).unwrap();
+    std::fs::create_dir_all(dir.join("footprints")).unwrap();
+    let lna = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/lna");
+    for f in ["symbols/R.sym.toml", "footprints/R_0402_1005Metric.fp.toml"] {
+        std::fs::copy(lna.join(f), dir.join(f)).unwrap();
+    }
+    let part = format!("name = \"Part\"\nmount = \"smd\"\n{pads}");
+    std::fs::write(dir.join("footprints/Part.fp.toml"), part).unwrap();
+    std::fs::write(
+        dir.join("t.board.toml"),
+        "name = \"t\"\nfab = \"jlcpcb\"\n[outline]\nsize = [30, 20]\n[stackup]\n\
+         preset = \"jlcpcb-2l-1.6mm\"\n[[vias]]\nname = \"std\"\ndrill = \"0.3mm\"\n\
+         diameter = \"0.6mm\"\n[[netclasses]]\nname = \"Default\"\ntrack_width = \"0.25mm\"\n\
+         clearance = \"0.15mm\"\nvia = \"std\"\n",
+    )
+    .unwrap();
+    let mut sch = String::from("name = \"t\"\nboard = \"t\"\n");
+    let mut pcb = String::from("name = \"t\"\nboard = \"t\"\nschematic = \"t\"\n");
+    for (r, fp, x) in [("U1", "Part", 10.0), ("R1", "R_0402_1005Metric", 25.0)] {
+        sch += &format!(
+            "\n[[parts]]\nref = \"{r}\"\nsymbol = \"R\"\nvalue = \"x\"\nfootprint = \"{fp}\"\nat = [{x}, 20.32]\n"
+        );
+        pcb += &format!(
+            "\n[[footprints]]\nref = \"{r}\"\nat = [{x}, 10.0]\nlabel = {{ hide = true }}\n"
+        );
+    }
+    sch += &format!("\n[[nets]]\nname = \"N\"\nclass = \"Default\"\npins = [{pins}]\n");
+    std::fs::write(dir.join("t.sch.toml"), sch).unwrap();
+    std::fs::write(dir.join("t.pcb.toml"), pcb).unwrap();
+    let p = Project::load(&dir).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    p
+}
+
+#[test]
+fn a_track_stays_on_the_copper_of_a_u_shaped_pad() {
+    let u = r#"
+[[pads]]
+number = "1"
+kind = "smd"
+shape = "custom"
+at = [0.0, 0.0]
+size = [0.0, 0.0]
+layers = ["F.Cu", "F.Mask"]
+points = [[-3, -3], [3, -3], [3, 3], [1.5, 3], [1.5, -1.5], [-1.5, -1.5], [-1.5, 3], [-3, 3]]
+"#;
+    let p = beside_a_resistor("u", u, "\"U1.1\", \"R1.1\"");
+    let (layout, board) = (&p.layouts[0].item, &p.boards[0].item);
+    let opts =
+        RouteOptions { nets: vec!["N".into()], layers: vec!["F.Cu".into()], ..Default::default() };
+    let r = route(layout, board, &opts).unwrap();
+    assert_eq!((r.connections, r.routed), (1, 1), "{:?}", r.failed);
+    let pads: Vec<&Vec<P>> =
+        layout.parts.iter().flat_map(|q| &q.pads).flat_map(|q| &q.outlines).collect();
+    for t in &r.tracks {
+        for end in [t.points[0], *t.points.last().unwrap()] {
+            assert!(pads.iter().any(|o| point_in_polygon(end, o)), "{end:?} is on no pad");
+        }
+    }
+}
+
+#[test]
+fn pads_on_both_sides_of_one_spot_are_joined() {
+    let pad = |number: &str, layer: &str| {
+        format!(
+            "\n[[pads]]\nnumber = \"{number}\"\nkind = \"smd\"\nshape = \"rect\"\n\
+             at = [0.0, 0.0]\nsize = [1.0, 1.0]\nlayers = [\"{layer}.Cu\", \"{layer}.Mask\"]\n"
+        )
+    };
+    let pads = pad("1", "F") + &pad("2", "B");
+    let p = beside_a_resistor("sides", &pads, "\"U1.1\", \"U1.2\"");
+    let (layout, board) = (&p.layouts[0].item, &p.boards[0].item);
+    assert_eq!(layout.ratsnest.len(), 1, "{:?}", layout.ratsnest);
+    let (a, b, net) = layout.ratsnest[0];
+    assert!(dist(a, b) < 1e-6);
+    let r = join_pads(layout, board, net, (a, b)).unwrap();
+    assert_eq!((r.connections, r.routed, r.vias.len()), (1, 1, 1), "{:?}", r.failed);
 }
 
 const DUP: &str = r#"name = "Dup"

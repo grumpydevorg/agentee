@@ -1515,12 +1515,12 @@ fn the_router_uses_no_via_the_lamination_cannot_drill() {
         agentee_layout::autoroute::route(&p.layouts[0].item, &b, &opts)
             .map(|r| r.vias.iter().map(|v| v.via.clone()).collect::<Vec<_>>())
     };
-    for class in [&["split", "std"][..], &["split"]] {
-        let vias = routed(class, &[]).unwrap();
-        assert!(!vias.is_empty() && vias.iter().all(|v| v == "std"), "{class:?}: {vias:?}");
+    let vias = routed(&["split", "std"], &[]).unwrap();
+    assert!(!vias.is_empty() && vias.iter().all(|v| v == "std"), "{vias:?}");
+    for (class, asked) in [(&["split"], &[][..]), (&["std"], &["split"])] {
+        let e = routed(class, asked).unwrap_err();
+        assert!(e.contains("no via of split matches a drill step") && e.contains("1+4+1"), "{e}");
     }
-    let e = routed(&["std"], &["split"]).unwrap_err();
-    assert!(e.contains("no via of split matches a drill step") && e.contains("1+4+1"), "{e}");
 }
 
 #[test]

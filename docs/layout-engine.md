@@ -310,7 +310,7 @@ necks up to 6 mm long, and reopens the base rail where a rail cut its vias off. 
 join are left to routing. On `examples/sdr` In3 gets 39 rail regions and the 3V3 base stays whole.
 
 Global routes every net except ground, power nets only between the islands the planes leave.
-Detail routes with the core grid router; global's corridors are a cost (off-corridor cells cost
+Detail routes with the negotiated router; global's corridors are a cost (off-corridor cells cost
 4x) and bound each search's box. `[engine.detail] corridors = false` turns them off. On
 `examples/sdr` floorplan to detail takes about 60 s and routes 272 of 361 connections.
 

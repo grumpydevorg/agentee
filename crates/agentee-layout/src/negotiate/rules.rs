@@ -163,13 +163,6 @@ impl Rules {
                 in_pad: opts.via_in_pad && v.drill.to_mm() <= r.max_filled_via_drill.to_mm() + 1e-6,
             });
         }
-        if !opts.via.is_empty() && !vias.iter().any(|v| opts.via.contains(&v.name)) {
-            return Err(format!(
-                "no via of {} matches a drill step of the lamination; {}",
-                opts.via.join(", "),
-                board.stackup.lamination_summary()
-            ));
-        }
         if vias.len() > 32 {
             vias.truncate(32);
         }
@@ -301,6 +294,14 @@ impl Rules {
             };
             let mut net_vias: Vec<usize> =
                 names.iter().filter_map(|v| rules.vias.iter().position(|o| &o.name == v)).collect();
+            if net_vias.is_empty() && board.vias.iter().any(|v| names.contains(&v.name)) {
+                return Err(format!(
+                    "{}: no via of {} matches a drill step of the lamination; {}",
+                    net.name,
+                    names.join(", "),
+                    board.stackup.lamination_summary()
+                ));
+            }
             if net_vias.is_empty() && !rules.vias.is_empty() && !chosen {
                 net_vias.push(0);
             }

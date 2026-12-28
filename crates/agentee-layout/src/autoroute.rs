@@ -1,8 +1,9 @@
 use crate::negotiate;
 use agentee_core::board::Board;
 use agentee_core::geom::P;
-use agentee_core::layout::{Layout, glob};
-use agentee_core::route::{self, RouteOptions, RouteResult};
+use agentee_core::layout::{Layout, Track, Via, glob};
+use agentee_core::neck::{NeckOptions, neck};
+use agentee_core::route::{self, RouteOptions, RouteResult, RoutedTrack};
 
 fn targets(layout: &Layout, nets: &[String]) -> Vec<String> {
     let planes = agentee_core::tie::plane_nets(layout);
@@ -20,6 +21,44 @@ fn held(layout: &Layout, board: &Board, r: RouteResult) -> RouteResult {
     route::drop_spare_vias(layout, board, route::hold_to_rules(layout, board, r))
 }
 
+/// Narrows the new tracks of `net` where they enter a pad that is too small for them.
+fn necked(
+    layout: &Layout,
+    board: &Board,
+    net: usize,
+    mut r: RouteResult,
+) -> Result<RouteResult, String> {
+    let name = &layout.nets[net].name;
+    let mut with = layout.clone();
+    for t in &mut with.tracks {
+        t.source = usize::MAX;
+    }
+    with.tracks.extend(r.tracks.iter().enumerate().map(|(source, t)| Track {
+        source,
+        net,
+        layer: t.layer.clone(),
+        width: t.width.unwrap_or(layout.nets[net].width),
+        points: t.points.clone(),
+    }));
+    with.vias.extend(r.vias.iter().filter_map(|v| {
+        let spec = board.vias.iter().find(|s| s.name == v.via)?;
+        Some(Via::of(spec, net, v.at, &layout.copper))
+    }));
+    let opts = NeckOptions { nets: vec![name.clone()], ..Default::default() };
+    for e in neck(&with, board, &opts)?.edits {
+        let Some(t) = r.tracks.get_mut(e.track) else { continue };
+        t.points = e.points;
+        let layer = t.layer.clone();
+        r.tracks.extend(e.necks.into_iter().map(|n| RoutedTrack {
+            net: name.clone(),
+            layer: layer.clone(),
+            width: Some(n.width),
+            points: n.points,
+        }));
+    }
+    Ok(r)
+}
+
 /// Joins the two pads at the ends of a ratsnest line and leaves the rest of the net open.
 pub fn join_pads(
     layout: &Layout,
@@ -27,7 +66,7 @@ pub fn join_pads(
     net: usize,
     ends: (P, P),
 ) -> Result<RouteResult, String> {
-    Ok(held(layout, board, negotiate::join_pads(layout, board, net, ends)?))
+    necked(layout, board, net, held(layout, board, negotiate::join_pads(layout, board, net, ends)?))
 }
 
 pub fn route(layout: &Layout, board: &Board, opts: &RouteOptions) -> Result<RouteResult, String> {

@@ -204,8 +204,9 @@ impl NetCopper {
     /// Only the two pieces of copper that hold the pads centred on `a` and `b`, so that joining
     /// this copper makes that one connection. None if they are not two separate pieces.
     pub fn between(&self, layout: &Layout, islands: &Islands, a: P, b: P) -> Option<NetCopper> {
-        let piece = |at: P| {
-            let i = self.items.iter().position(|it| {
+        // Several where pads on both sides of the board share the spot.
+        let pieces = |at: P| {
+            let here = move |it: &Item| {
                 let Item::Pad { shapes, .. } = it else { return false };
                 let (lo, hi) = shapes.iter().map(Shape::bounds).fold(
                     ([f64::MAX; 2], [f64::MIN; 2]),
@@ -214,13 +215,11 @@ impl NetCopper {
                     },
                 );
                 geom::dist([(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0], at) < 1e-6
-            })?;
-            Some(self.group[i])
+            };
+            self.items.iter().zip(&self.group).filter(move |(it, _)| here(it)).map(|(_, &g)| g)
         };
-        let (from, to) = (piece(a)?, piece(b)?);
-        if from == to {
-            return None;
-        }
+        let (from, to) =
+            pieces(a).find_map(|from| Some((from, pieces(b).find(|&to| to != from)?)))?;
         let kept = (0..self.solid).filter(|&i| self.group[i] == from || self.group[i] == to);
         let (items, part_of): (Vec<Item>, Vec<Option<usize>>) =
             kept.map(|i| (self.items[i].clone(), self.part_of[i])).unzip();

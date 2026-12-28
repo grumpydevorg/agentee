@@ -203,7 +203,6 @@ fn tools() -> Value {
                 "via": { "type": "string", "description": "comma separated [[vias]] names from the board to choose from, default the class vias" },
                 "via_cost": { "type": "number", "default": 3.0 },
                 "bend_cost": { "type": "number", "default": 0.1, "description": "mm of track per 45 degree bend, three times that for 90" },
-                "pairs": { "type": "boolean" },
                 "via_in_pad": { "type": "boolean", "description": "allow vias fully inside SMD pads (filled and capped); by default vias keep off every SMD pad" },
                 "reroute": { "type": "boolean", "description": "remove these nets' tracks and vias first" },
                 "dry_run": { "type": "boolean" },
