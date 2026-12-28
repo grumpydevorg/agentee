@@ -1,4 +1,4 @@
-use super::grid::Grid;
+use super::grid::{Grid, Who};
 use super::rules::{Bucket, Need, NetRule, Rules, um};
 use super::search::{BLOCKED, Query, Source, Window};
 use super::shape::{Seg, simplify};
@@ -8,7 +8,6 @@ use agentee_core::board::Board;
 use agentee_core::geom::{self, P};
 use agentee_core::layout::Layout;
 
-pub const NOBODY: u16 = u16::MAX;
 const BREAKOUTS: [f64; 4] = [1.5, 0.75, 3.0, 6.0];
 const TRIES: usize = 40;
 
@@ -339,6 +338,7 @@ fn centreline_inner(
     }
     let grid = env.grid;
     let rule = &pr.rule;
+    let who = Who::Pair(pr.p as u16, pr.n as u16);
     let lo = [ap[0].min(an[0]).min(bp[0]).min(bn[0]), ap[1].min(an[1]).min(bp[1]).min(bn[1])];
     let hi = [ap[0].max(an[0]).max(bp[0]).max(bn[0]), ap[1].max(an[1]).max(bp[1]).max(bn[1])];
     let none = std::collections::HashSet::new();
@@ -362,7 +362,7 @@ fn centreline_inner(
                         let at = grid.center(x, y);
                         let d = geom::dist(at, c);
                         let i3 = grid.idx(l, x, y);
-                        if d > r || !grid.track_ok(i3, NOBODY, rule.need[l]) {
+                        if d > r || !grid.track_ok(i3, who, rule.need[l]) {
                             continue;
                         }
                         if hard
@@ -393,7 +393,7 @@ fn centreline_inner(
             soft: env.soft,
             rules: env.rules,
             rule,
-            net: NOBODY,
+            who,
             window: win,
             sources,
             targets,

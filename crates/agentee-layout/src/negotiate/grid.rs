@@ -28,9 +28,40 @@ impl Near {
         }
     }
 
+    /// The nearest copper that is not the asker's own. The pads of a pair count for the line
+    /// between its two tracks, which must not run over them.
     #[inline]
-    pub fn foreign(&self, net: u16) -> u16 {
-        if self.net == net { self.b } else { self.a }
+    fn foreign(&self, who: Who) -> u16 {
+        if who == Who::Net(self.net) { self.b } else { self.a }
+    }
+}
+
+/// Whose copper asks for room: one net's, or that of a pair on the line between its two tracks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Who {
+    Net(u16),
+    Pair(u16, u16),
+}
+
+impl Who {
+    pub fn has(self, net: u16) -> bool {
+        match self {
+            Who::Net(n) => n == net,
+            Who::Pair(p, n) => p == net || n == net,
+        }
+    }
+
+    fn all_in(self, nets: &[u16]) -> bool {
+        match self {
+            Who::Net(n) => nets.contains(&n),
+            Who::Pair(p, n) => nets.contains(&p) && nets.contains(&n),
+        }
+    }
+}
+
+impl From<u16> for Who {
+    fn from(net: u16) -> Who {
+        Who::Net(net)
     }
 }
 
@@ -185,6 +216,7 @@ struct Obstacle {
 
 struct KeepMap {
     dist: Vec<u16>,
+    shape: Shape,
     nets: Vec<u16>,
 }
 
@@ -292,6 +324,9 @@ impl Grid {
             if !o.edge && !o.fixed {
                 d = d.min(v);
             }
+        }
+        for k in self.keeps.iter().filter(|k| k.dist[i] != u16::MAX && !k.nets.contains(&net)) {
+            q = q.min(k.shape.dist(p));
         }
         (d, q.max(0.0))
     }
@@ -519,12 +554,14 @@ impl Grid {
             let mut dist = vec![u16::MAX; nl * w * h];
             let layers: Vec<usize> = k.layers.iter().filter_map(|c| layer_of(c)).collect();
             let plane = w * h;
-            grid.near(&Shape::Poly(k.outline.clone()), rules.reach, |x, y, d| {
+            let shape = Shape::Poly(k.outline.clone());
+            grid.near(&shape, rules.reach, |x, y, d| {
                 for &l in &layers {
                     dist[l * plane + y * w + x] = um(d);
                 }
             });
-            grid.keeps.push(KeepMap { dist, nets: k.nets.iter().map(|&n| n as u16).collect() });
+            let nets = k.nets.iter().map(|&n| n as u16).collect();
+            grid.keeps.push(KeepMap { dist, shape, nets });
         }
         for f in fences {
             grid.fence_nets.push(f.nets.iter().map(|&n| n as u16).collect());
@@ -602,55 +639,60 @@ impl Grid {
     }
 
     #[inline]
-    pub fn fence_ok(&self, c2: usize, net: u16) -> bool {
+    pub fn fence_ok(&self, c2: usize, who: impl Into<Who>) -> bool {
         let f = self.fence[c2];
-        f == 0 || self.fence_nets[f as usize - 1].contains(&net)
+        f == 0 || who.into().all_in(&self.fence_nets[f as usize - 1])
     }
 
+    /// How far copper of `who` may reach from a cell: up to other copper less its clearance, the
+    /// isolation gap to other domains, and the keepouts that do not list it. `exact` gives the
+    /// same at any point.
     #[inline]
-    pub fn keep_ok(&self, i: usize, net: u16, q: u16) -> bool {
-        self.keeps.iter().all(|k| k.nets.contains(&net) || k.dist[i] > q)
-    }
-
-    #[inline]
-    pub fn track_ok(&self, i: usize, net: u16, need: Need) -> bool {
-        self.d[i].foreign(net) > need.d
-            && self.q[i].foreign(net) > need.q
-            && self.fence_ok(i % self.plane(), net)
-            && self.keep_ok(i, net, need.q)
-            && self.iso_ok(i, net, need.q)
-    }
-
-    /// Room left at a cell once the isolation gap to every other domain is taken off.
-    #[inline]
-    fn iso_room(&self, i: usize, net: u16) -> u16 {
-        if self.iso.is_empty() {
-            return u16::MAX;
+    fn room(&self, i: usize, who: Who) -> u16 {
+        let mut room = self.q[i].foreign(who);
+        if !self.iso.is_empty() {
+            // The nets of a pair are in one domain.
+            let (Who::Net(n) | Who::Pair(n, _)) = who;
+            if let Some(&r) = self.domain(n).and_then(|d| self.iso[d].get(i)) {
+                room = room.min(r);
+            }
         }
-        self.domain(net).and_then(|d| self.iso[d].get(i)).copied().unwrap_or(u16::MAX)
+        for k in &self.keeps {
+            if k.dist[i] < room && !who.all_in(&k.nets) {
+                room = k.dist[i];
+            }
+        }
+        room
     }
 
     #[inline]
-    fn iso_ok(&self, i: usize, net: u16, q: u16) -> bool {
-        let room = self.iso_room(i, net);
-        room == u16::MAX || room > q
+    pub fn track_ok(&self, i: usize, who: impl Into<Who>, need: Need) -> bool {
+        let who = who.into();
+        self.d[i].foreign(who) > need.d
+            && self.fence_ok(i % self.plane(), who)
+            && self.room(i, who) > need.q
     }
 
     #[inline]
-    pub fn via_ok(&self, c2: usize, layers: &[usize], k: usize, net: u16, need: Need) -> bool {
+    pub fn via_ok(
+        &self,
+        c2: usize,
+        layers: &[usize],
+        k: usize,
+        who: impl Into<Who>,
+        need: Need,
+    ) -> bool {
+        let who = who.into();
         if self.via_block[c2] & (1 << k) != 0
             || self.hole[c2] <= need.hole
-            || !self.fence_ok(c2, net)
+            || !self.fence_ok(c2, who)
         {
             return false;
         }
         let plane = self.plane();
         layers.iter().all(|&l| {
             let i = l * plane + c2;
-            self.d[i].foreign(net) > need.d
-                && self.q[i].foreign(net) > need.q
-                && self.keep_ok(i, net, need.q)
-                && self.iso_ok(i, net, need.q)
+            self.d[i].foreign(who) > need.d && self.room(i, who) > need.q
         })
     }
 
@@ -668,7 +710,7 @@ impl Grid {
     }
 
     pub fn clearance_at(&self, i: usize, net: u16) -> (f64, f64) {
-        let q = self.q[i].foreign(net).min(self.iso_room(i, net));
-        (self.d[i].foreign(net) as f64 / 1000.0, q as f64 / 1000.0)
+        let who = Who::Net(net);
+        (self.d[i].foreign(who) as f64 / 1000.0, self.room(i, who) as f64 / 1000.0)
     }
 }

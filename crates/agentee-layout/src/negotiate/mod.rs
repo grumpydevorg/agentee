@@ -2648,7 +2648,7 @@ fn search_piece(
             soft: env.soft,
             rules: env.rules,
             rule,
-            net,
+            who: net.into(),
             window: win,
             sources,
             targets,

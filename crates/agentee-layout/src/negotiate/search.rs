@@ -73,7 +73,7 @@ pub struct Query<'a> {
     pub soft: &'a Soft,
     pub rules: &'a Rules,
     pub rule: &'a NetRule,
-    pub net: u16,
+    pub who: super::grid::Who,
     pub window: Window,
     pub sources: Vec<Source>,
     pub targets: Vec<(usize, u32)>,
@@ -405,7 +405,7 @@ impl Query<'_> {
         let cong = self.congestion();
         let hard = self.hard;
         let rule = self.rule;
-        let net = self.net;
+        let who = self.who;
         for &c in self.own {
             if let Some(k) = local(c as usize) {
                 set_flag(flags, epoch, k, MINE);
@@ -417,7 +417,7 @@ impl Query<'_> {
             let i3 = grid.idx(l, x, y);
             let near_pad = self.entering.is_none_or(|m| m[(y - w.y0) * ww + (x - w.x0)]);
             let need = if near_pad { rule.need[l] } else { rule.band_need[l] };
-            if !grid.track_ok(i3, net, need) {
+            if !grid.track_ok(i3, who, need) {
                 return false;
             }
             let fl = flag(flags, epoch, at(l, x, y));
@@ -526,8 +526,8 @@ impl Query<'_> {
                     let zn = self.zone[l * plane + c2];
                     let rn = self.reserve.get(l * plane + c2).copied().unwrap_or(u16::MAX);
                     let zone =
-                        if zn != u16::MAX && zn != net { self.zone_cost as f32 } else { 0.0 }
-                            + if rn != u16::MAX && rn != net { self.reserve_cost } else { 0.0 };
+                        if zn != u16::MAX && !who.has(zn) { self.zone_cost as f32 } else { 0.0 }
+                            + if rn != u16::MAX && !who.has(rn) { self.reserve_cost } else { 0.0 };
                     let j = l * area + j2;
                     let lean = self.lean(j);
                     let step = len
@@ -569,7 +569,7 @@ impl Query<'_> {
                     if !o.joins(l, l2) {
                         continue;
                     }
-                    if !grid.via_ok(c2, &o.layers, vk, net, rule.via_need[vi]) {
+                    if !grid.via_ok(c2, &o.layers, vk, who, rule.via_need[vi]) {
                         continue;
                     }
                     let vb = rule.via_bucket[vi];
