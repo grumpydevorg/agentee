@@ -1103,6 +1103,93 @@ fn removing_the_first_pin_leaves_the_list_tidy() {
     assert!(text.contains("no_connect = [\"R2.2\"]"), "{text}");
 }
 
+fn lna_copy(tag: &str) -> PathBuf {
+    let lna = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/lna");
+    let d = dir(tag);
+    for sub in ["", "symbols", "footprints"] {
+        for f in std::fs::read_dir(lna.join(sub)).unwrap().map(|e| e.unwrap().path()) {
+            if f.is_file() {
+                std::fs::copy(&f, d.join(sub).join(f.file_name().unwrap())).unwrap();
+            }
+        }
+    }
+    d
+}
+
+#[test]
+fn a_reroute_that_fails_leaves_the_file_alone() {
+    let d = lna_copy("reroutefails");
+    let before = sch(&d, "lna.pcb.toml");
+    let (out, err, ok) = run(&d, &["route", "lna", "--nets", "*", "--reroute", "--via", "typo"]);
+    assert!(!ok && err.contains("`typo` is not a via"), "{out}{err}");
+    assert!(sch(&d, "lna.pcb.toml") == before, "the file changed");
+}
+
+#[test]
+fn a_reroute_writes_a_worse_board_only_when_told_to() {
+    let d = lna_copy("rerouteworse");
+    let before = sch(&d, "lna.pcb.toml");
+    let worse = ["route", "lna", "--nets", "*", "--reroute", "--layers", "F.Cu"];
+    let (out, err, ok) = run(&d, &worse);
+    let report: serde_json::Value =
+        serde_json::from_str(&out).unwrap_or_else(|e| panic!("{e}: {err}"));
+    assert!(!ok && report["written"] == false && report["not_written"].is_string(), "{out}");
+    let nets = report["worse"].as_array().unwrap();
+    assert!(!nets.is_empty(), "{out}");
+    assert!(nets.iter().all(|n| n["open_after"].as_u64() > n["open_before"].as_u64()), "{out}");
+    assert!(sch(&d, "lna.pcb.toml") == before, "the file changed");
+    let (out, ..) = run(&d, &[&worse[..], &["--allow-worse"]].concat());
+    let report: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert!(report["written"] == true && report.get("not_written").is_none(), "{out}");
+    assert!(sch(&d, "lna.pcb.toml") != before, "the file did not change");
+}
+
+#[test]
+fn a_reroute_does_not_trade_one_open_net_for_another() {
+    let d = lna_copy("reroutetrade");
+    let mut doc: toml_edit::DocumentMut = sch(&d, "lna.pcb.toml").parse().unwrap();
+    let tracks = doc["tracks"].as_array_of_tables_mut().unwrap();
+    tracks.retain(|t| t.get("net").and_then(|v| v.as_str()) != Some("LED_A"));
+    let before = doc.to_string();
+    std::fs::write(d.join("lna.pcb.toml"), &before).unwrap();
+    let args = ["route", "lna", "--nets", "*", "--reroute", "--layers", "F.Cu"];
+    let (out, err, ok) = run(&d, &args);
+    let report: serde_json::Value =
+        serde_json::from_str(&out).unwrap_or_else(|e| panic!("{e}: {err}"));
+    let worse: Vec<&str> =
+        report["worse"].as_array().unwrap().iter().filter_map(|n| n["net"].as_str()).collect();
+    assert!(!ok && report["written"] == false, "{out}");
+    assert_eq!(worse, ["VCC"], "LED_A was open and is joined now");
+    assert!(sch(&d, "lna.pcb.toml") == before, "the file changed");
+}
+
+#[test]
+fn a_reroute_replaces_the_nets_it_routes_and_no_plane_net() {
+    let d = lna_copy("rerouteplane");
+    let stray =
+        "\n[[tracks]]\nnet = \"RENAMED\"\nlayer = \"F.Cu\"\npoints = [[1.0, 1.0], [2.0, 1.0]]\n";
+    std::fs::write(d.join("lna.pcb.toml"), sch(&d, "lna.pcb.toml") + stray).unwrap();
+    let nets = |of_plane: bool| -> Vec<String> {
+        let text = sch(&d, "lna.pcb.toml");
+        let doc: toml_edit::DocumentMut = text.parse().unwrap();
+        ["tracks", "vias"]
+            .iter()
+            .filter_map(|k| doc.get(k)?.as_array_of_tables())
+            .flat_map(|a| a.iter())
+            .map(|t| t.to_string())
+            .filter(|t| t.contains("net = \"GND\"") == of_plane)
+            .collect()
+    };
+    let ground = nets(true);
+    assert!(!ground.is_empty());
+    let (out, err, ok) = run(&d, &["route", "lna", "--nets", "*", "--reroute"]);
+    assert!(ok, "{out}{err}");
+    let report: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert!(report["routed"].as_u64() > Some(0) && report["routed"] == report["connections"]);
+    assert_eq!(nets(true), ground);
+    assert!(!nets(false).iter().any(|t| t.contains("RENAMED")), "copper of a net that is gone");
+}
+
 #[test]
 fn remove_net_takes_the_word_net() {
     let d = dir("removenet");

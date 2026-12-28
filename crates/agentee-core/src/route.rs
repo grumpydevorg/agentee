@@ -59,6 +59,17 @@ impl Default for RouteOptions {
     }
 }
 
+pub fn wanted_nets(layout: &Layout, patterns: &[String]) -> Vec<usize> {
+    let planes = crate::tie::plane_nets(layout);
+    (0..layout.nets.len())
+        .filter(|&n| {
+            let name = &layout.nets[n].name;
+            patterns.iter().any(|g| g == name)
+                || (!planes.contains(&n) && patterns.iter().any(|g| glob(g, name)))
+        })
+        .collect()
+}
+
 #[derive(Clone, Debug, Serialize)]
 pub struct RoutedTrack {
     pub net: String,
@@ -1007,14 +1018,7 @@ fn route_once(
     if routing.is_empty() {
         routing = (0..copper.len()).collect();
     }
-    let planes = crate::tie::plane_nets(layout);
-    let targets: Vec<usize> = (0..layout.nets.len())
-        .filter(|&n| {
-            let name = &layout.nets[n].name;
-            opts.nets.iter().any(|g| g == name)
-                || (!planes.contains(&n) && opts.nets.iter().any(|g| glob(g, name)))
-        })
-        .collect();
+    let targets = wanted_nets(layout, &opts.nets);
     if targets.is_empty() {
         return Err("no net matches".into());
     }
