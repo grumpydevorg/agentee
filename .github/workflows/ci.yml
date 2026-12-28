@@ -32,3 +32,4 @@ jobs:
           components: rustfmt
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --workspace --release --locked -- --ignored
+      - run: AGENTEE_PLACE_SEEDS=1-10 cargo test --workspace --release --locked place_rules
