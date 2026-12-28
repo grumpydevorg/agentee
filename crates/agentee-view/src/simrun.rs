@@ -1,12 +1,12 @@
+use crate::task::{Step, Task};
 use agentee_core::project::Project;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 struct Run {
-    handle: JoinHandle<Result<(), String>>,
+    task: Task<Result<(), String>>,
     cancel: Arc<AtomicBool>,
     started: Instant,
 }
@@ -18,16 +18,16 @@ pub struct Runs {
 }
 
 impl Runs {
-    pub fn start(&mut self, project: &Project, name: &str) {
+    pub fn start(&mut self, ctx: &egui::Context, project: &Project, name: &str) {
         self.failed.remove(name);
         let cancel = Arc::new(AtomicBool::new(false));
         let (p, sim, flag) = (project.clone(), name.to_string(), cancel.clone());
-        let handle = std::thread::spawn(move || {
+        let task = Task::spawn(ctx, move || {
             agentee_sim::runner::with_cancel(flag, || {
                 agentee_sim::runner::run(&p, &sim, false, &mut |_, _, _| {}).map(|_| ())
             })
         });
-        self.running.insert(name.to_string(), Run { handle, cancel, started: Instant::now() });
+        self.running.insert(name.to_string(), Run { task, cancel, started: Instant::now() });
     }
 
     pub fn stop(&mut self, name: &str, pid: Option<u32>) {
@@ -44,23 +44,19 @@ impl Runs {
     }
 
     pub fn poll(&mut self) {
-        let done: Vec<String> = self
-            .running
-            .iter()
-            .filter(|(_, r)| r.handle.is_finished())
-            .map(|(n, _)| n.clone())
-            .collect();
-        for name in done {
-            let Some(run) = self.running.remove(&name) else { continue };
+        for (name, run) in std::mem::take(&mut self.running) {
             let stopped = run.cancel.load(Ordering::Relaxed);
-            match run.handle.join() {
-                Ok(Err(e)) if !stopped => {
+            match run.task.poll() {
+                Step::Running(task) => {
+                    self.running.insert(name, Run { task, ..run });
+                }
+                Step::Done(Err(e)) if !stopped => {
                     self.failed.insert(name, e);
                 }
-                Err(_) => {
-                    self.failed.insert(name, "the run panicked".into());
+                Step::Done(_) => {}
+                Step::Died => {
+                    self.failed.insert(name, "the run crashed".into());
                 }
-                _ => {}
             }
         }
     }
@@ -79,5 +75,24 @@ impl Runs {
 
     pub fn failure(&self, name: &str) -> Option<&str> {
         self.failed.get(name).map(String::as_str)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::task::testing::{crash, until};
+
+    #[test]
+    fn a_crashed_run_is_a_failed_one() {
+        let ctx = egui::Context::default();
+        let mut runs = Runs::default();
+        let (cancel, started) = (Arc::new(AtomicBool::new(false)), Instant::now());
+        runs.running.insert("s".into(), Run { task: crash(&ctx), cancel, started });
+        until(|| {
+            runs.poll();
+            !runs.any()
+        });
+        assert_eq!(runs.failure("s"), Some("the run crashed"));
     }
 }

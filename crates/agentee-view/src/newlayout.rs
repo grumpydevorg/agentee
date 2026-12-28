@@ -1,8 +1,8 @@
+use crate::task::{Step, Task};
 use agentee_core::project::Project;
 use egui::Ui;
 use egui_bench::prelude::*;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc;
 use std::time::Instant;
 
 pub struct Form {
@@ -11,8 +11,12 @@ pub struct Form {
     pub schematic: String,
     pub place: bool,
     pub seed: u64,
-    pub error: Option<String>,
-    job: Option<(Instant, mpsc::Receiver<Result<String, String>>)>,
+    state: State,
+}
+
+enum State {
+    Filling { failed: Option<String> },
+    Placing { since: Instant, task: Task<Result<String, String>> },
 }
 
 pub enum Outcome {
@@ -30,11 +34,27 @@ impl Form {
             .map(|k| if k == 1 { schematic.clone() } else { format!("{schematic}-{k}") })
             .find(|n| !n.is_empty() && !taken(n))
             .unwrap_or_else(|| "layout".into());
-        Form { name, board, schematic, place: true, seed: 1, error: None, job: None }
+        let state = State::Filling { failed: None };
+        Form { name, board, schematic, place: true, seed: 1, state }
     }
 
-    pub fn busy(&self) -> bool {
-        self.job.is_some()
+    /// Gives the name of the layout once it is written.
+    fn poll(&mut self) -> Option<String> {
+        let state = std::mem::replace(&mut self.state, State::Filling { failed: None });
+        let failed = match state {
+            State::Placing { since, task } => match task.poll() {
+                Step::Running(task) => {
+                    self.state = State::Placing { since, task };
+                    return None;
+                }
+                Step::Done(Ok(name)) => return Some(name),
+                Step::Done(Err(e)) => Some(e),
+                Step::Died => Some("making the layout crashed and wrote nothing".into()),
+            },
+            State::Filling { failed } => failed,
+        };
+        self.state = State::Filling { failed };
+        None
     }
 }
 
@@ -82,14 +102,8 @@ pub fn create(
 }
 
 pub fn show(ctx: &egui::Context, project: &Project, root: &Path, f: &mut Form) -> Outcome {
-    if let Some((_, rx)) = &f.job
-        && let Ok(r) = rx.try_recv()
-    {
-        f.job = None;
-        match r {
-            Ok(name) => return Outcome::Created(name),
-            Err(e) => f.error = Some(e),
-        }
+    if let Some(name) = f.poll() {
+        return Outcome::Created(name);
     }
     let mut out = Outcome::Open;
     egui::Modal::new(egui::Id::unique("new-layout"))
@@ -97,7 +111,7 @@ pub fn show(ctx: &egui::Context, project: &Project, root: &Path, f: &mut Form) -
         .show(ctx, |ui: &mut Ui| {
             ui.set_width(380.0);
             modal_title(ui, "new layout");
-            let busy = f.job.is_some();
+            let busy = matches!(f.state, State::Placing { .. });
             ui.add_enabled_ui(!busy, |ui| {
                 row(ui, "name", |ui| {
                     field(ui, &mut f.name, "name");
@@ -125,37 +139,32 @@ pub fn show(ctx: &egui::Context, project: &Project, root: &Path, f: &mut Form) -
                     });
                 }
             });
-            if let Some((t, _)) = &f.job {
-                readouts(
-                    ui,
-                    &[("placing", format!("{:.0} s", t.elapsed().as_secs_f32()), READOUT)],
-                );
-                ctx.request_repaint_after(std::time::Duration::from_millis(250));
-            }
-            if let Some(e) = &f.error {
-                status(ui, false, e);
+            match &f.state {
+                State::Placing { since, .. } => {
+                    readouts(
+                        ui,
+                        &[("placing", format!("{:.0} s", since.elapsed().as_secs_f32()), READOUT)],
+                    );
+                    ctx.request_repaint_after(std::time::Duration::from_millis(250));
+                }
+                State::Filling { failed: Some(e) } => status(ui, false, e),
+                State::Filling { failed: None } => {}
             }
             footer(ui, |ui| {
                 if ui
                     .add(Key::new("create").solid(READOUT).min_width(100.0).enabled(!busy))
                     .clicked()
                 {
-                    match create(project, root, f) {
+                    f.state = match create(project, root, f) {
                         Ok((path, text, inputs)) => {
-                            f.error = None;
-                            let (tx, rx) = mpsc::channel();
-                            let wake = ctx.clone();
-                            let name = f.name.trim().to_string();
-                            let seed = f.seed;
-                            std::thread::spawn(move || {
-                                let r = write(&path, &text, inputs.as_ref(), seed).map(|_| name);
-                                let _ = tx.send(r);
-                                wake.request_repaint();
+                            let (name, seed) = (f.name.trim().to_string(), f.seed);
+                            let task = Task::spawn(ctx, move || {
+                                write(&path, &text, inputs.as_ref(), seed).map(|_| name)
                             });
-                            f.job = Some((Instant::now(), rx));
+                            State::Placing { since: Instant::now(), task }
                         }
-                        Err(e) => f.error = Some(e),
-                    }
+                        Err(e) => State::Filling { failed: Some(e) },
+                    };
                 }
                 if ui
                     .add(Key::new("cancel").outline(VALUE).min_width(100.0).enabled(!busy))
@@ -182,4 +191,22 @@ pub fn write(
         None => text.to_string(),
     };
     agentee_core::vfs::write(path, text).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::task::testing::{crash, until};
+
+    #[test]
+    fn a_crashed_placer_gives_the_form_back_and_says_so() {
+        let ctx = egui::Context::default();
+        let mut f = Form::new(&Project::default());
+        f.state = State::Placing { since: Instant::now(), task: crash(&ctx) };
+        until(|| {
+            assert!(f.poll().is_none(), "nothing was created");
+            matches!(f.state, State::Filling { .. })
+        });
+        assert!(matches!(&f.state, State::Filling { failed: Some(e) } if e.contains("crashed")));
+    }
 }

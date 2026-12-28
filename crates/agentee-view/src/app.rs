@@ -1,4 +1,5 @@
 use crate::pages::{PageState, page};
+use crate::task::{Step, Task};
 use agentee_core::Severity;
 use agentee_core::project::{ItemRef, Kind, Project};
 use egui::{Pos2, Rect, Sense, Stroke, Ui, Vec2};
@@ -168,7 +169,7 @@ pub struct App {
     events: Option<Receiver<()>>,
     _watcher: Option<notify::RecommendedWatcher>,
     dirty: Option<Instant>,
-    loading: Option<Receiver<Result<Project, String>>>,
+    loading: Option<Task<Result<Project, String>>>,
     loaded: Instant,
     progress: std::collections::HashMap<String, agentee_core::sim::SimProgress>,
     polled: Instant,
@@ -407,6 +408,7 @@ impl App {
         match loaded {
             Ok(p) => {
                 self.project = p;
+                self.loaded = Instant::now();
                 self.error = None;
                 self.st.sync(&self.ctx, &self.project);
                 if let Some(n) = self.pending_select.clone()
@@ -418,17 +420,12 @@ impl App {
             }
             Err(e) => self.error = Some(e),
         }
-        self.loaded = Instant::now();
     }
 
     fn reload_in_background(&mut self, ctx: &egui::Context) {
-        let (tx, rx) = channel();
-        let (path, ctx) = (self.path.clone(), ctx.clone());
-        std::thread::spawn(move || {
-            let _ = tx.send(Project::load(&path).map_err(|e| e.to_string()));
-            ctx.request_repaint();
-        });
-        self.loading = Some(rx);
+        let path = self.path.clone();
+        self.loading =
+            Some(Task::spawn(ctx, move || Project::load(&path).map_err(|e| e.to_string())));
     }
 
     fn select(&mut self, r: ItemRef) {
@@ -470,14 +467,17 @@ impl App {
                 self.dirty = Some(Instant::now());
             }
         }
-        if let Some(rx) = &self.loading {
-            match rx.try_recv() {
-                Ok(loaded) => {
-                    self.loading = None;
-                    self.apply(loaded);
+        if let Some(task) = self.loading.take() {
+            match task.poll() {
+                Step::Running(task) => {
+                    self.loading = Some(task);
+                    return;
                 }
-                Err(std::sync::mpsc::TryRecvError::Empty) => return,
-                Err(std::sync::mpsc::TryRecvError::Disconnected) => self.loading = None,
+                Step::Done(loaded) => self.apply(loaded),
+                Step::Died => {
+                    let e = "reading the project crashed; it is shown as it was before the change";
+                    self.apply(Err(e.into()));
+                }
             }
         }
         if let Some(t) = self.dirty {
@@ -980,4 +980,26 @@ pub fn run(
         opts,
         Box::new(move |cc| Ok(Box::new(App::new(cc, path, select, view_3d, assemble)))),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::task::testing::{crash, until};
+
+    #[test]
+    fn a_crash_while_reading_the_project_is_shown() {
+        let ctx = egui::Context::default();
+        let cc = eframe::CreationContext::_new_kittest(ctx.clone());
+        let lna = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/lna");
+        let mut app = App::new(&cc, lna, None, false, false);
+        assert!(app.error.is_none() && !app.project.layouts.is_empty());
+        app.loading = Some(crash(&ctx));
+        until(|| {
+            app.poll(&ctx);
+            app.loading.is_none()
+        });
+        assert!(app.error.as_ref().is_some_and(|e| e.contains("crashed")));
+        assert!(!app.project.layouts.is_empty());
+    }
 }

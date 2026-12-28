@@ -45,3 +45,21 @@ impl<T: Send + 'static> Task<T> {
 pub fn died(what: &str) -> String {
     format!("the {what} crashed and changed nothing")
 }
+
+#[cfg(test)]
+pub mod testing {
+    use super::Task;
+    use std::time::{Duration, Instant};
+
+    pub fn crash<T: Send + 'static>(ctx: &egui::Context) -> Task<T> {
+        Task::spawn(ctx, || panic!("a crash the test asked for"))
+    }
+
+    pub fn until(mut settled: impl FnMut() -> bool) {
+        let t = Instant::now();
+        while !settled() {
+            assert!(t.elapsed() < Duration::from_secs(20), "the job never settled");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+}

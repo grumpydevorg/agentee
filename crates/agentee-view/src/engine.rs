@@ -697,15 +697,13 @@ fn write_swaps(project: &Project, part: &str, swaps: &[agentee_layout::pinswap::
 mod tests {
     use super::*;
 
+    use crate::task::testing::crash;
+
     fn lna() -> (egui::Context, Project, Editor) {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/lna");
         let p = Project::load(&dir).unwrap();
         let e = Editor::open(&p, 0).unwrap();
         (egui::Context::default(), p, e)
-    }
-
-    fn crash<T: Send + 'static>(ctx: &egui::Context) -> Task<T> {
-        Task::spawn(ctx, || panic!("a crash the test asked for"))
     }
 
     fn wait(e: &mut Editor, ctx: &egui::Context, p: &Project) {

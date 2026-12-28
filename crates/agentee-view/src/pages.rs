@@ -1371,7 +1371,7 @@ fn sim_controls(ui: &mut Ui, project: &Project, index: usize, st: &mut PageState
             let run = egui_bench::key::Key::new(label);
             let run = if s.stale || !has_result { run.solid(READOUT) } else { run.outline(VALUE) };
             if st.interactive && ui.add(run).clicked() {
-                st.runs.start(project, &s.name);
+                st.runs.start(ui.ctx(), project, &s.name);
             }
             if s.stale {
                 note(ui, "the copper or the spec changed since the last run", WARN);

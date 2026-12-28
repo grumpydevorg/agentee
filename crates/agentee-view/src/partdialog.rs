@@ -1,6 +1,7 @@
 use crate::board3d;
 use crate::canvas::View;
 use crate::paint::{self, Layers, SymbolStyle};
+use crate::task::{Step, Task, died};
 use agentee_core::diag::Diags;
 use agentee_core::footprint::{Footprint, FootprintFile};
 use agentee_core::symbol::{Symbol, SymbolFile};
@@ -8,31 +9,57 @@ use egui::{Sense, Ui, Vec2};
 use egui_bench::prelude::*;
 use serde_json::Value;
 use std::path::Path;
-use std::sync::{Arc, mpsc};
+use std::sync::Arc;
 
-pub struct Job {
-    rx: mpsc::Receiver<Result<Vec<Value>, String>>,
-    what: &'static str,
+/// What each agentee command printed, in order.
+type Replies = Result<Vec<Value>, String>;
+
+fn start(root: &Path, steps: Vec<Vec<String>>, ctx: &egui::Context) -> Task<Replies> {
+    let root = root.to_path_buf();
+    Task::spawn(ctx, move || run(&root, &steps))
 }
 
-impl Job {
-    pub fn start(
-        root: &Path,
-        steps: Vec<Vec<String>>,
-        what: &'static str,
-        ctx: &egui::Context,
-    ) -> Job {
-        let (tx, rx) = mpsc::channel();
-        let (root, ctx) = (root.to_path_buf(), ctx.clone());
-        std::thread::spawn(move || {
-            let _ = tx.send(run(&root, &steps));
-            ctx.request_repaint();
-        });
-        Job { rx, what }
+/// What a dialog is doing. There is one of these, so it cannot search and write at the same time,
+/// and only a finished write has a `T`. A search that fails leaves the last answer as it was.
+pub enum Stage<T> {
+    Choosing { failed: Option<String> },
+    Searching(Task<Replies>),
+    Writing(Task<Replies>),
+    Done(T),
+}
+
+impl<T> Default for Stage<T> {
+    fn default() -> Self {
+        Stage::Choosing { failed: None }
+    }
+}
+
+impl<T> Stage<T> {
+    fn busy(&self) -> bool {
+        matches!(self, Stage::Searching(_) | Stage::Writing(_))
     }
 
-    fn poll(&self) -> Option<Result<Vec<Value>, String>> {
-        self.rx.try_recv().ok()
+    fn poll(&mut self, search: &mut Search, done: impl FnOnce(Vec<Value>) -> T) {
+        *self = match std::mem::take(self) {
+            Stage::Searching(task) => match task.poll() {
+                Step::Running(task) => Stage::Searching(task),
+                Step::Done(Ok(v)) => {
+                    search.answer = Answer::read(v.first().unwrap_or(&Value::Null));
+                    Stage::default()
+                }
+                Step::Done(Err(e)) => Stage::Choosing { failed: Some(e) },
+                Step::Died => Stage::Choosing { failed: Some(died("search")) },
+            },
+            Stage::Writing(task) => match task.poll() {
+                Step::Running(task) => Stage::Writing(task),
+                Step::Done(Ok(v)) => Stage::Done(done(v)),
+                Step::Done(Err(e)) => Stage::Choosing { failed: Some(e) },
+                Step::Died => Stage::Choosing {
+                    failed: Some("writing the part crashed; check it in the library".into()),
+                },
+            },
+            idle => idle,
+        };
     }
 }
 
@@ -103,56 +130,67 @@ fn search_steps(query: &str) -> Vec<Vec<String>> {
 #[derive(Default)]
 pub struct Search {
     pub query: String,
-    pub results: Vec<Candidate>,
-    pub pick: Option<usize>,
-    pub errors: Vec<String>,
-    pub searched: bool,
+    answer: Answer,
+}
+
+#[derive(Default)]
+enum Answer {
+    #[default]
+    NotAsked,
+    Found {
+        parts: Vec<Candidate>,
+        pick: Option<usize>,
+        errors: Vec<String>,
+    },
+}
+
+impl Answer {
+    fn read(v: &Value) -> Answer {
+        Answer::Found { parts: candidates(v), pick: None, errors: strings(&v["errors"]) }
+    }
+}
+
+fn strings(v: &Value) -> Vec<String> {
+    v.as_array().into_iter().flatten().filter_map(|e| e.as_str().map(String::from)).collect()
 }
 
 impl Search {
-    fn take(&mut self, v: &Value) {
-        self.results = candidates(v);
-        self.pick = None;
-        self.searched = true;
-        self.errors = v["errors"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|e| e.as_str())
-            .map(String::from)
-            .collect();
-    }
-
     fn picked(&self) -> Option<&Candidate> {
-        self.pick.and_then(|k| self.results.get(k))
+        match &self.answer {
+            Answer::Found { parts, pick, .. } => pick.and_then(|k| parts.get(k)),
+            Answer::NotAsked => None,
+        }
     }
 
-    fn show(&mut self, ui: &mut Ui, job: &mut Option<Job>, root: &Path, hint: &str) -> bool {
+    fn show<T>(&mut self, ui: &mut Ui, stage: &mut Stage<T>, root: &Path, hint: &str) -> bool {
         let mut picked = false;
         ui.horizontal(|ui| {
-            let busy = job.is_some();
-            let ready = !busy && !self.query.trim().is_empty();
+            let ready = !stage.busy() && !self.query.trim().is_empty();
             let mut go = false;
             let r = field_then(ui, &mut self.query, hint, 110.0, |ui| {
                 go = ui.add(Key::new("search").outline(TRACE).enabled(ready)).clicked();
             });
             let entered = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
             if (go || entered) && ready {
-                *job = Some(Job::start(root, search_steps(&self.query), "search", ui.ctx()));
+                *stage = Stage::Searching(start(root, search_steps(&self.query), ui.ctx()));
             }
         });
         ui.add_space(6.0);
-        if job.as_ref().is_some_and(|j| j.what == "search") {
+        if matches!(stage, Stage::Searching(_)) {
             ui.horizontal(|ui| {
                 ui.spinner();
                 ui.label(legend("asking Mouser, Farnell and DigiKey"));
             });
             return false;
         }
-        for e in &self.errors {
+        let (parts, pick, errors) = match &mut self.answer {
+            Answer::NotAsked => return false,
+            Answer::Found { parts, pick, errors } => (parts, pick, errors),
+        };
+        for e in errors.iter() {
             note(ui, e.clone(), WARN);
         }
-        if self.searched && self.results.is_empty() {
+        if parts.is_empty() {
             note(
                 ui,
                 "No active part in stock matches. Try the maker's part number or a distributor number.",
@@ -160,8 +198,8 @@ impl Search {
             );
         }
         egui::ScrollArea::vertical().max_height(260.0).auto_shrink([false, true]).show(ui, |ui| {
-            for (k, c) in self.results.iter().enumerate() {
-                let on = self.pick == Some(k);
+            for (k, c) in parts.iter().enumerate() {
+                let on = *pick == Some(k);
                 let (rect, resp) =
                     ui.allocate_exact_size(Vec2::new(ui.available_width(), 40.0), Sense::click());
                 let p = ui.painter();
@@ -212,7 +250,7 @@ impl Search {
                     ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                 }
                 if resp.clicked() {
-                    self.pick = Some(k);
+                    *pick = Some(k);
                     picked = true;
                 }
                 ui.add_space(2.0);
@@ -226,9 +264,9 @@ pub struct FixMatch {
     pub name: String,
     pub current: String,
     pub search: Search,
-    pub job: Option<Job>,
-    pub said: Option<(String, bool)>,
-    pub done: bool,
+    stage: Stage<String>,
+    /// A write was started, so the library may have changed even if it failed.
+    tried: bool,
 }
 
 impl FixMatch {
@@ -250,10 +288,17 @@ impl FixMatch {
             name: name.to_string(),
             current,
             search: Search { query, ..Default::default() },
-            job: None,
-            said: None,
-            done: false,
+            stage: Stage::default(),
+            tried: false,
         }
+    }
+
+    /// The dialog searches by itself when it opens, once.
+    fn just_opened(&self) -> bool {
+        matches!(
+            (&self.stage, &self.search.answer),
+            (Stage::Choosing { failed: None }, Answer::NotAsked)
+        )
     }
 }
 
@@ -264,20 +309,9 @@ pub enum Closed {
 }
 
 pub fn fix_match(ctx: &egui::Context, root: &Path, f: &mut FixMatch) -> Closed {
-    if let Some(r) = f.job.as_ref().and_then(Job::poll) {
-        let what = f.job.take().map(|j| j.what).unwrap_or_default();
-        match (what, r) {
-            ("search", Ok(v)) => f.search.take(v.first().unwrap_or(&Value::Null)),
-            ("apply", Ok(v)) => {
-                f.done = true;
-                f.said = Some((applied(&v), true));
-            }
-            (_, Err(e)) => f.said = Some((e, false)),
-            _ => {}
-        }
-    }
-    if !f.search.searched && f.job.is_none() && !f.done {
-        f.job = Some(Job::start(root, search_steps(&f.search.query), "search", ctx));
+    f.stage.poll(&mut f.search, |v| applied(&v));
+    if f.just_opened() {
+        f.stage = Stage::Searching(start(root, search_steps(&f.search.query), ctx));
     }
     let mut out = Closed::Open;
     egui::Modal::new(egui::Id::unique("fix-match"))
@@ -287,14 +321,21 @@ pub fn fix_match(ctx: &egui::Context, root: &Path, f: &mut FixMatch) -> Closed {
             modal_title(ui, &format!("Fix the part behind {}", f.name));
             Line::new().legend("now").value(&f.current).show(ui);
             ui.add_space(10.0);
-            if !f.done {
-                f.search.show(ui, &mut f.job, root, "part number, distributor number or words");
+            if let Stage::Done(t) = &f.stage {
+                note(ui, t.clone(), OK);
+                footer(ui, |ui| {
+                    if ui.add(Key::new("done").solid(READOUT).min_width(100.0)).clicked() {
+                        out = Closed::Changed(None);
+                    }
+                });
+                return;
             }
-            if let Some((t, ok)) = &f.said {
+            f.search.show(ui, &mut f.stage, root, "part number, distributor number or words");
+            if let Stage::Choosing { failed: Some(e) } = &f.stage {
                 ui.add_space(6.0);
-                note(ui, t.clone(), if *ok { OK } else { FAULT });
+                note(ui, e.clone(), FAULT);
             }
-            if f.job.as_ref().is_some_and(|j| j.what == "apply") {
+            if matches!(f.stage, Stage::Writing(_)) {
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
                     ui.spinner();
@@ -304,13 +345,7 @@ pub fn fix_match(ctx: &egui::Context, root: &Path, f: &mut FixMatch) -> Closed {
                 });
             }
             footer(ui, |ui| {
-                if f.done {
-                    if ui.add(Key::new("done").solid(READOUT).min_width(100.0)).clicked() {
-                        out = Closed::Changed(None);
-                    }
-                    return;
-                }
-                let busy = f.job.is_some();
+                let busy = f.stage.busy();
                 let label = match f.search.picked() {
                     Some(c) => format!("use {} {}", c.manufacturer, c.mpn),
                     None => "pick a part above".to_string(),
@@ -331,14 +366,14 @@ pub fn fix_match(ctx: &egui::Context, root: &Path, f: &mut FixMatch) -> Closed {
                     }
                     let refresh = vec!["library".into(), "refresh".into(), f.name.clone()];
                     let fill = vec!["library".into(), "fill".into(), f.name.clone()];
-                    f.said = None;
-                    f.job = Some(Job::start(root, vec![set, refresh, fill], "apply", ui.ctx()));
+                    f.stage = Stage::Writing(start(root, vec![set, refresh, fill], ui.ctx()));
+                    f.tried = true;
                 }
                 if ui
                     .add(Key::new("cancel").outline(VALUE).min_width(100.0).enabled(!busy))
                     .clicked()
                 {
-                    out = Closed::Cancelled;
+                    out = if f.tried { Closed::Changed(None) } else { Closed::Cancelled };
                 }
             });
         });
@@ -385,12 +420,21 @@ pub struct AddPart {
     pub footprint: String,
     pub model: String,
     pub datasheet: String,
-    pub job: Option<Job>,
-    pub assets: [AssetSearch; 4],
-    pub preview: Preview,
-    pub said: Option<(String, bool)>,
-    pub notes_out: Vec<String>,
-    pub added: Option<String>,
+    stage: Stage<Added>,
+    assets: [AssetSearch; 4],
+    preview: Preview,
+}
+
+struct Added {
+    name: Option<String>,
+    notes: Vec<String>,
+}
+
+impl Added {
+    fn read(v: &[Value]) -> Added {
+        let v = v.first().unwrap_or(&Value::Null);
+        Added { name: v["added"]["name"].as_str().map(String::from), notes: strings(&v["notes"]) }
+    }
 }
 
 fn row(ui: &mut Ui, label: &str, text: &mut String, hint: &str) {
@@ -399,39 +443,59 @@ fn row(ui: &mut Ui, label: &str, text: &mut String, hint: &str) {
     });
 }
 
-#[derive(Clone, Default)]
-pub struct Pick {
-    pub source: String,
-    pub id: String,
-    pub title: String,
-    pub detail: String,
+#[derive(Clone)]
+struct Pick {
+    source: String,
+    id: String,
+    title: String,
+    detail: String,
+}
+
+struct Found {
+    query: String,
+    hits: Vec<Pick>,
+    errors: Vec<String>,
 }
 
 #[derive(Default)]
-pub struct Found {
-    pub query: String,
-    pub hits: Vec<Pick>,
-    pub errors: Vec<String>,
-    pub done: bool,
+enum Assets {
+    #[default]
+    Closed,
+    Searching(String, Task<Replies>),
+    Failed(String),
+    Found(Found),
 }
 
-#[derive(Default)]
-pub struct AssetSearch {
-    pub found: Found,
-    pub job: Option<Job>,
-    pub hover: Option<String>,
-}
-
-pub struct Loader<T> {
-    spec: String,
-    value: Option<Result<T, String>>,
-    rx: Option<mpsc::Receiver<Result<T, String>>>,
-}
-
-impl<T> Default for Loader<T> {
-    fn default() -> Self {
-        Loader { spec: String::new(), value: None, rx: None }
+impl Assets {
+    fn poll(&mut self) {
+        *self = match std::mem::take(self) {
+            Assets::Searching(query, task) => match task.poll() {
+                Step::Running(task) => Assets::Searching(query, task),
+                Step::Done(Ok(v)) => {
+                    Assets::Found(take_found(v.first().unwrap_or(&Value::Null), &query))
+                }
+                Step::Done(Err(e)) => Assets::Failed(e),
+                Step::Died => Assets::Failed(died("search")),
+            },
+            settled => settled,
+        };
     }
+}
+
+#[derive(Default)]
+struct AssetSearch {
+    assets: Assets,
+    hover: Option<String>,
+}
+
+/// Something read in the background, kept with the name it was read by, so that what is shown is
+/// always what was asked for.
+#[derive(Default)]
+enum Loader<T> {
+    #[default]
+    Empty,
+    Loading(String, Task<Result<T, String>>),
+    Loaded(String, Result<T, String>),
 }
 
 impl<T: Send + 'static> Loader<T> {
@@ -441,26 +505,26 @@ impl<T: Send + 'static> Loader<T> {
         ctx: &egui::Context,
         load: fn(&str) -> Result<T, String>,
     ) -> Option<&Result<T, String>> {
-        if let Some(r) = self.rx.as_ref().and_then(|rx| rx.try_recv().ok()) {
-            self.value = Some(r);
-            self.rx = None;
-        }
-        if spec != self.spec {
-            self.spec = spec.to_string();
-            self.rx = None;
-            if spec.is_empty() {
-                self.value = None;
-            } else {
-                let (tx, rx) = mpsc::channel();
-                let (spec, ctx) = (spec.to_string(), ctx.clone());
-                std::thread::spawn(move || {
-                    let _ = tx.send(load(&spec));
-                    ctx.request_repaint();
-                });
-                self.rx = Some(rx);
+        *self = match std::mem::replace(self, Loader::Empty) {
+            Loader::Loading(of, task) if of == spec => match task.poll() {
+                Step::Running(task) => Loader::Loading(of, task),
+                Step::Done(r) => Loader::Loaded(of, r),
+                Step::Died => {
+                    let e = format!("{of}: reading it crashed");
+                    Loader::Loaded(of, Err(e))
+                }
+            },
+            Loader::Loaded(of, r) if of == spec => Loader::Loaded(of, r),
+            _ if spec.is_empty() => Loader::Empty,
+            _ => {
+                let of = spec.to_string();
+                Loader::Loading(spec.to_string(), Task::spawn(ctx, move || load(&of)))
             }
+        };
+        match self {
+            Loader::Loaded(_, r) => Some(r),
+            Loader::Empty | Loader::Loading(..) => None,
         }
-        self.value.as_ref()
     }
 }
 
@@ -476,7 +540,14 @@ impl<T: Clone> ClonedRef<T> for Option<&Result<T, String>> {
 
 impl<T> Loader<T> {
     fn error(&self) -> Option<String> {
-        self.value.as_ref().and_then(|r| r.as_ref().err().cloned())
+        match self {
+            Loader::Loaded(_, Err(e)) => Some(e.clone()),
+            _ => None,
+        }
+    }
+
+    fn loading(&self) -> bool {
+        matches!(self, Loader::Loading(..))
     }
 }
 
@@ -489,7 +560,7 @@ enum PreviewTab {
 }
 
 #[derive(Default)]
-pub struct Preview {
+struct Preview {
     tab: PreviewTab,
     symbol: Loader<Symbol>,
     footprint: Loader<Footprint>,
@@ -553,20 +624,8 @@ fn take_found(v: &Value, query: &str) -> Found {
                 detail: text(h, "detail"),
             })
             .collect(),
-        errors: v["errors"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|e| e.as_str().map(String::from))
-            .collect(),
-        done: true,
+        errors: strings(&v["errors"]),
     }
-}
-
-fn drain(job: &mut Option<Job>) -> Option<Result<Vec<Value>, String>> {
-    let r = job.as_ref().and_then(Job::poll)?;
-    job.take();
-    Some(r)
 }
 
 fn asset_row(
@@ -581,7 +640,7 @@ fn asset_row(
 ) {
     let query =
         if text.trim().is_empty() { fallback.trim().to_string() } else { text.trim().to_string() };
-    let busy = search.job.is_some();
+    let busy = matches!(search.assets, Assets::Searching(..));
     let ready = !query.is_empty() && !busy;
     let mut go = false;
     ui.horizontal(|ui| {
@@ -602,13 +661,24 @@ fn asset_row(
         } else {
             text.trim().to_string()
         };
-        search.found = Found { query: q.clone(), ..Default::default() };
-        search.job = Some(Job::start(root, asset_steps(asset, &q), asset, ui.ctx()));
+        let task = start(root, asset_steps(asset, &q), ui.ctx());
+        search.assets = Assets::Searching(q, task);
     }
     search.hover = None;
-    if let Some(p) = results(ui, &search.found, text, asset, &mut search.hover) {
+    let pick = match &search.assets {
+        Assets::Closed | Assets::Searching(..) => None,
+        Assets::Failed(e) => {
+            ui.horizontal(|ui| {
+                ui.add_space(LABEL_W + 8.0);
+                note(ui, e.clone(), FAULT);
+            });
+            None
+        }
+        Assets::Found(found) => results(ui, found, text, asset, &mut search.hover),
+    };
+    if let Some(p) = pick {
         *text = p.id;
-        search.found.done = false;
+        search.assets = Assets::Closed;
     }
 }
 
@@ -619,9 +689,6 @@ fn results(
     asset: &str,
     hover: &mut Option<String>,
 ) -> Option<Pick> {
-    if !found.done {
-        return None;
-    }
     let mut pick = None;
     egui::Frame::NONE
         .inner_margin(egui::Margin { left: LABEL_W as i8 + 8, ..Default::default() })
@@ -697,37 +764,9 @@ fn results(
 }
 
 pub fn add_part(ctx: &egui::Context, root: &Path, roles: &[String], f: &mut AddPart) -> Closed {
-    if let Some(r) = f.job.as_ref().and_then(Job::poll) {
-        let what = f.job.take().map(|j| j.what).unwrap_or_default();
-        match (what, r) {
-            ("search", Ok(v)) => f.search.take(v.first().unwrap_or(&Value::Null)),
-            ("add", Ok(v)) => {
-                let v = v.first().cloned().unwrap_or(Value::Null);
-                f.added = v["added"]["name"].as_str().map(String::from);
-                f.notes_out = v["notes"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|n| n.as_str().map(String::from))
-                    .collect();
-                f.said = Some((format!("Added {}.", f.added.clone().unwrap_or_default()), true));
-            }
-            (_, Err(e)) => f.said = Some((e, false)),
-            _ => {}
-        }
-    }
+    f.stage.poll(&mut f.search, |v| Added::read(&v));
     for search in f.assets.iter_mut() {
-        if let Some(r) = drain(&mut search.job) {
-            match r {
-                Ok(v) => {
-                    let q = search.found.query.clone();
-                    search.found = take_found(v.first().unwrap_or(&Value::Null), &q);
-                }
-                Err(e) => {
-                    search.found = Found { errors: vec![e], done: true, ..Default::default() };
-                }
-            }
-        }
+        search.assets.poll();
     }
     let mut out = Closed::Open;
     egui::Modal::new(egui::Id::unique("add-part"))
@@ -735,16 +774,14 @@ pub fn add_part(ctx: &egui::Context, root: &Path, roles: &[String], f: &mut AddP
         .show(ctx, |ui| {
         ui.set_width((ctx.content_rect().width() - 120.0).clamp(900.0, 1500.0));
         modal_title(ui, "Add a part to the library");
-        if f.added.is_some() {
-            if let Some((t, ok)) = &f.said {
-                note(ui, t.clone(), if *ok { OK } else { FAULT });
-            }
-            for n in &f.notes_out {
+        if let Stage::Done(added) = &f.stage {
+            note(ui, format!("Added {}.", added.name.as_deref().unwrap_or("the part")), OK);
+            for n in &added.notes {
                 note(ui, n.clone(), LEGEND);
             }
             footer(ui, |ui| {
                 if ui.add(Key::new("done").solid(READOUT).min_width(100.0)).clicked() {
-                    out = Closed::Changed(f.added.clone());
+                    out = Closed::Changed(added.name.clone());
                 }
             });
             return;
@@ -761,7 +798,7 @@ pub fn add_part(ctx: &egui::Context, root: &Path, roles: &[String], f: &mut AddP
                         ui.set_width(left_w - 16.0);
         ui.label(legend("find it at the distributors to fill the part number, or type it in"));
         ui.add_space(4.0);
-        if f.search.show(ui, &mut f.job, root, "part number, distributor number or words")
+        if f.search.show(ui, &mut f.stage, root, "part number, distributor number or words")
             && let Some(c) = f.search.picked().cloned()
         {
             f.mpn = c.mpn.clone();
@@ -854,9 +891,9 @@ pub fn add_part(ctx: &egui::Context, root: &Path, roles: &[String], f: &mut AddP
                 |ui| preview_pane(ui, f),
             );
         });
-        if let Some((t, ok)) = &f.said {
+        if let Stage::Choosing { failed: Some(e) } = &f.stage {
             ui.add_space(6.0);
-            note(ui, t.clone(), if *ok { OK } else { FAULT });
+            note(ui, e.clone(), FAULT);
         }
         ui.add_space(10.0);
         let missing: Vec<&str> =
@@ -865,7 +902,7 @@ pub fn add_part(ctx: &egui::Context, root: &Path, roles: &[String], f: &mut AddP
                 .filter(|(_, v)| v.trim().is_empty())
                 .map(|(k, _)| k)
                 .collect();
-        if f.job.as_ref().is_some_and(|j| j.what == "add") {
+        if matches!(f.stage, Stage::Writing(_)) {
             ui.horizontal(|ui| {
                 ui.spinner();
                 Line::new()
@@ -874,7 +911,7 @@ pub fn add_part(ctx: &egui::Context, root: &Path, roles: &[String], f: &mut AddP
             });
         }
         footer(ui, |ui| {
-            let busy = f.job.is_some();
+            let busy = f.stage.busy();
             let add = Key::new("add part")
                 .solid(READOUT)
                 .min_width(100.0)
@@ -886,8 +923,7 @@ pub fn add_part(ctx: &egui::Context, root: &Path, roles: &[String], f: &mut AddP
                 add.on_disabled_hover_text(format!("give the {}", missing.join(", ")))
             };
             if add.clicked() {
-                f.said = None;
-                f.job = Some(Job::start(root, vec![add_args(f)], "add", ui.ctx()));
+                f.stage = Stage::Writing(start(root, vec![add_args(f)], ui.ctx()));
             }
             if ui.add(Key::new("cancel").outline(VALUE).min_width(100.0).enabled(!busy)).clicked() {
                 out = Closed::Cancelled;
@@ -910,11 +946,11 @@ fn preview_pane(ui: &mut Ui, f: &mut AddPart) {
     let sym = pv.symbol.want(&symbol_spec, &ctx, load_symbol).cloned_ref();
     let fp = pv.footprint.want(&fp_spec, &ctx, load_footprint).cloned_ref();
     let mut options = Vec::new();
-    if fp.is_some() {
+    if fp.is_some() || pv.footprint.loading() {
         options.push((PreviewTab::Footprint, "footprint", None));
         options.push((PreviewTab::Model, "3d", None));
     }
-    if sym.is_some() {
+    if sym.is_some() || pv.symbol.loading() {
         options.push((PreviewTab::Symbol, "symbol", None));
     }
     if !options.iter().any(|o| o.0 == pv.tab)
@@ -946,7 +982,10 @@ fn preview_pane(ui: &mut Ui, f: &mut AddPart) {
     let size = Vec2::new(ui.available_width(), height.max(200.0));
     ui.allocate_ui(size, |ui| match pv.tab {
         PreviewTab::Footprint => {
-            let Some(fp) = &fp else { return };
+            let Some(fp) = &fp else {
+                ui.spinner();
+                return;
+            };
             pv.fp_view.max_fit = 2000.0;
             let (resp, xf) = pv.fp_view.show(ui, &fp.bounds(), 50.0);
             let p = ui.painter_at(xf.rect);
@@ -962,7 +1001,10 @@ fn preview_pane(ui: &mut Ui, f: &mut AddPart) {
             );
         }
         PreviewTab::Model => {
-            let Some(fp) = &fp else { return };
+            let Some(fp) = &fp else {
+                ui.spinner();
+                return;
+            };
             let generation = agentee_3d::generation();
             let key = format!("{fp_spec}|{}", model_hover.clone().unwrap_or_default());
             let stale = pv
@@ -989,7 +1031,10 @@ fn preview_pane(ui: &mut Ui, f: &mut AddPart) {
             }
         }
         PreviewTab::Symbol => {
-            let Some(s) = &sym else { return };
+            let Some(s) = &sym else {
+                ui.spinner();
+                return;
+            };
             let padded = crate::pages::symbol_bounds(s, 1);
             pv.sym_view.max_fit = 45.0;
             let (resp, xf) = pv.sym_view.show(ui, &padded, 40.0);
@@ -1031,6 +1076,64 @@ fn add_args(f: &AddPart) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::task::testing::{crash, until};
+
+    #[test]
+    fn a_search_that_fails_is_answered_and_not_asked_again() {
+        let ctx = egui::Context::default();
+        let offline = Task::spawn(&ctx, || Err("offline".to_string()));
+        for (task, why) in [(offline, "offline"), (crash(&ctx), "crashed")] {
+            let mut f = FixMatch::new("R1", None, None, "");
+            f.stage = Stage::Searching(task);
+            until(|| {
+                f.stage.poll(&mut f.search, |v| applied(&v));
+                !f.stage.busy()
+            });
+            assert!(matches!(&f.stage, Stage::Choosing { failed: Some(e) } if e.contains(why)));
+            assert!(!f.just_opened(), "it would search again on every frame");
+        }
+    }
+
+    #[test]
+    fn a_search_that_fails_keeps_the_part_picked_before() {
+        let ctx = egui::Context::default();
+        let mut f = FixMatch::new("R1", None, None, "");
+        assert!(f.just_opened());
+        let parts = vec![Candidate { mpn: "RC0402".into(), ..Default::default() }];
+        f.search.answer = Answer::Found { parts, pick: Some(0), errors: Vec::new() };
+        f.stage = Stage::Searching(crash(&ctx));
+        until(|| {
+            f.stage.poll(&mut f.search, |v| applied(&v));
+            !f.stage.busy()
+        });
+        assert_eq!(f.search.picked().map(|c| c.mpn.as_str()), Some("RC0402"));
+    }
+
+    #[test]
+    fn a_write_that_crashes_gives_the_form_back() {
+        let ctx = egui::Context::default();
+        let mut f = AddPart { stage: Stage::Writing(crash(&ctx)), ..Default::default() };
+        until(|| {
+            f.stage.poll(&mut f.search, |v| Added::read(&v));
+            !f.stage.busy()
+        });
+        assert!(matches!(&f.stage, Stage::Choosing { failed: Some(e) } if e.contains("crashed")));
+    }
+
+    #[test]
+    fn a_preview_never_shows_the_part_asked_for_before() {
+        let ctx = egui::Context::default();
+        let load = |s: &str| if s == "bad" { panic!("asked for") } else { Ok(s.to_string()) };
+        let mut l = Loader::<String>::default();
+        until(|| l.want("a", &ctx, load).is_some());
+        assert_eq!(l.want("a", &ctx, load), Some(&Ok("a".to_string())));
+        assert_ne!(l.want("b", &ctx, load), Some(&Ok("a".to_string())));
+        until(|| l.want("b", &ctx, load).is_some());
+        assert_eq!(l.want("b", &ctx, load), Some(&Ok("b".to_string())));
+        until(|| l.want("bad", &ctx, load).is_some());
+        assert!(l.error().is_some_and(|e| e.contains("crashed")));
+        assert!(l.want("", &ctx, load).is_none());
+    }
 
     #[test]
     fn a_search_reply_reads_into_candidates() {
@@ -1087,7 +1190,7 @@ mod tests {
             "errors": ["EasyEDA: offline"]
         });
         let f = take_found(&v, "zener");
-        assert_eq!((f.hits[0].id.as_str(), f.errors.len(), f.done), ("Device:D_Zener", 1, true));
+        assert_eq!((f.hits[0].id.as_str(), f.errors.len()), ("Device:D_Zener", 1));
         assert_eq!(
             asset_steps("model", "zener sod-123")[0],
             ["library", "assets", "model", "zener", "sod-123", "--json", "--limit", "20"]

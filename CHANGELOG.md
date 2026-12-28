@@ -20,7 +20,10 @@ All notable changes to agentee are listed here. The format follows
 ### Fixed
 - Saving in `agentee view` no longer overwrites a layout file that changed on disk; it asks which version to keep.
 - A layout engine or placer result no longer hides a change made to the file while it ran.
-- A crash in the router, placer or layout engine no longer leaves the editor paused.
+- A crash in the router, placer or layout engine no longer leaves the editor paused, and one in the new layout or part dialogs no longer leaves them busy for good.
+- `agentee view` says so when reading the project crashes, instead of showing the old one as if it were current.
+- `fix match` shows why its search failed instead of starting it again without end.
+- The preview in `add part` no longer shows the part chosen before while the next one loads.
 - `load the file` with a file that does not parse shows the error instead of closing the window.
 - `route` ends its tracks at the centre of large square and round pads again, not just inside their edge.
 - `route` with only some nets named goes around pads across an isolation barrier instead of dropping the track.
