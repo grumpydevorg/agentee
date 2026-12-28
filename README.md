@@ -2,6 +2,11 @@
 
 # agentee
 
+> This is a modified copy of [v0l/agentee](https://github.com/v0l/agentee) by Kieran Harkin, not
+> the official version. The changes since 0.5.1 (December 2026) are under Unreleased in
+> [CHANGELOG.md](CHANGELOG.md). `master` is the original; each `fix/` branch is one change on top
+> of it.
+
 Electronic design for agents. The design is plain TOML that an agent writes and edits; agentee
 checks it, computes what the stackup gives you, and draws it. The window is where the human
 watches, and on a layout they can move parts, route tracks and place vias by hand, saved back
