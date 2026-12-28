@@ -130,7 +130,98 @@ pub fn drop_spare_vias(layout: &Layout, board: &Board, mut r: RouteResult) -> Ro
     r
 }
 
+/// The part of `a` to `b`, from 0 to 1, that runs along `c` to `d`.
+fn shared_run(a: P, b: P, c: P, d: P) -> Option<(f64, f64)> {
+    let (ux, uy) = (b[0] - a[0], b[1] - a[1]);
+    let len = ux.hypot(uy);
+    if len < 1e-9 {
+        return None;
+    }
+    let off = |p: P| ((p[0] - a[0]) * uy - (p[1] - a[1]) * ux).abs() / len;
+    if off(c) > 1e-4 || off(d) > 1e-4 {
+        return None;
+    }
+    let along = |p: P| ((p[0] - a[0]) * ux + (p[1] - a[1]) * uy) / (len * len);
+    let (s, t) = (along(c), along(d));
+    let (lo, hi) = (s.min(t).max(0.0), s.max(t).min(1.0));
+    (hi > lo).then_some((lo, hi))
+}
+
+/// Cuts the new tracks where they lie on a track of their net that is as wide or wider, as two
+/// connections do that leave a pad the same way. What is left still touches that track.
+fn join_doubled(layout: &Layout, tracks: Vec<RoutedTrack>) -> Vec<RoutedTrack> {
+    let width_of = |t: &RoutedTrack| {
+        let net = layout.nets.iter().find(|n| n.name == t.net);
+        t.width.or(net.map(|n| n.width)).unwrap_or(0.0)
+    };
+    let mut order: Vec<(f64, usize)> =
+        tracks.iter().enumerate().map(|(k, t)| (width_of(t), k)).collect();
+    order.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
+    let mut laid: Vec<(&str, &str, f64, P, P)> = layout
+        .tracks
+        .iter()
+        .flat_map(|t| {
+            let net = layout.nets[t.net].name.as_str();
+            t.points.windows(2).map(move |w| (net, t.layer.as_str(), t.width, w[0], w[1]))
+        })
+        .collect();
+    let mut out: Vec<(usize, RoutedTrack)> = Vec::new();
+    for (width, k) in order {
+        let t = &tracks[k];
+        let mut runs: Vec<Vec<P>> = vec![Vec::new()];
+        for w in t.points.windows(2) {
+            let (a, b) = (w[0], w[1]);
+            let len = crate::geom::dist(a, b);
+            let mut covered: Vec<(f64, f64)> = laid
+                .iter()
+                .filter(|(net, layer, wide, ..)| {
+                    *net == t.net && *layer == t.layer && *wide >= width - 1e-9
+                })
+                .filter_map(|&(_, _, wide, c, d)| {
+                    shared_run(a, b, c, d).filter(|(lo, hi)| (hi - lo) * len > wide)
+                })
+                .collect();
+            covered.sort_by(|x, y| x.0.total_cmp(&y.0));
+            let at = |s: f64| match s {
+                0.0 => a,
+                1.0 => b,
+                _ => [a[0] + (b[0] - a[0]) * s, a[1] + (b[1] - a[1]) * s],
+            };
+            let mut from = 0.0;
+            for (lo, hi) in covered.into_iter().chain([(1.0, 1.0)]) {
+                if lo > from {
+                    if let Some(run) = runs.last_mut() {
+                        if run.is_empty() {
+                            run.push(at(from));
+                        }
+                        run.push(at(lo));
+                    }
+                }
+                if hi > lo {
+                    runs.push(Vec::new());
+                }
+                from = from.max(hi);
+            }
+        }
+        laid.extend(
+            t.points.windows(2).map(|w| (t.net.as_str(), t.layer.as_str(), width, w[0], w[1])),
+        );
+        if runs.len() == 1 {
+            out.push((k, t.clone()));
+            continue;
+        }
+        out.extend(
+            runs.into_iter()
+                .filter(|run| run.len() > 1)
+                .map(|points| (k, RoutedTrack { points, ..t.clone() })),
+        );
+    }
+    out.sort_by_key(|(k, _)| *k);
+    out.into_iter().map(|(_, t)| t).collect()
+}
+
 pub fn hold_to_rules(layout: &Layout, board: &Board, mut r: RouteResult) -> RouteResult {
+    r.tracks = join_doubled(layout, std::mem::take(&mut r.tracks));
     let fixed: Vec<crate::layout::Via> = layout
         .vias
         .iter()

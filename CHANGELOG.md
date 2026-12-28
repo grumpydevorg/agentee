@@ -33,6 +33,7 @@ All notable changes to agentee are listed here. The format follows
 - `check` names the right track in the messages about loose ends, sharp corners, overlaps and clearances when an earlier track in the file has an error.
 - `route` and `layout` stagger microvias in a tight spot, as the way out of a pad with copper all around it. They kept them as far apart as the largest drill of the board needs.
 - A differential pair stays coupled through a keepout that lists both of its nets, and beside an isolation barrier.
+- `route` and `layout` join tracks of a net that leave a pad the same way. They dropped one of them for doubled copper, which left its connection open.
 - `route` ends its tracks at the centre of large square and round pads again, not just inside their edge.
 - `route` with only some nets named goes around pads across an isolation barrier instead of dropping the track.
 
