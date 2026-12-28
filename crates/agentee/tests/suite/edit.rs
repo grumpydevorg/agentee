@@ -793,6 +793,74 @@ fn list_shows_the_item() {
 }
 
 #[test]
+fn fab_refuses_errors_in_what_the_layout_is_made_of_and_nothing_else() {
+    fn copy(from: &Path, to: &Path) {
+        std::fs::create_dir_all(to).unwrap();
+        for e in std::fs::read_dir(from).unwrap().flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                copy(&p, &to.join(e.file_name()));
+            } else if p.extension().is_some_and(|x| x == "toml") {
+                std::fs::copy(&p, to.join(e.file_name())).unwrap();
+            }
+        }
+    }
+    let d = std::env::temp_dir().join(format!("agentee-fab-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    copy(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/lna"), &d);
+    let (_, err, ok) = run(&d, &["fab", "lna", "--out", "good"]);
+    assert!(ok, "{err}");
+
+    let hole = d.join("footprints/MountingHole_2.2mm_M2_Pad_Via.fp.toml");
+    let text = std::fs::read_to_string(&hole).unwrap();
+    std::fs::write(&hole, text.replace("size = [0.7, 0.7]", "size = [0.42, 0.42]")).unwrap();
+    let refused = |what: &str| {
+        let (_, err, ok) = run(&d, &["fab", "lna", "--out", "bad"]);
+        assert!(!ok && err.contains(what), "{what}: {err}");
+        assert!(!d.join("bad").exists(), "no files for a board that was refused");
+    };
+    refused("footprint MountingHole_2.2mm_M2_Pad_Via: ");
+    std::fs::write(&hole, text).unwrap();
+
+    let board = std::fs::read_to_string(d.join("lna.board.toml")).unwrap();
+    let thin = "\n[[vias]]\nname = \"thin\"\ndrill = \"0.3mm\"\ndiameter = \"0.36mm\"\n";
+    std::fs::write(d.join("lna.board.toml"), format!("{board}{thin}")).unwrap();
+    refused("board lna: ");
+    std::fs::write(d.join("lna.board.toml"), &board).unwrap();
+
+    let sheet = std::fs::read_to_string(d.join("lna.sch.toml")).unwrap();
+    let ghost = "\n[[nets]]\nname = \"GHOST\"\npins = [\"U1.99\"]\n";
+    std::fs::write(d.join("lna.sch.toml"), format!("{sheet}{ghost}")).unwrap();
+    refused("schematic lna: ");
+
+    // A sheet two levels down that names a missing one: its parts would be left out in silence.
+    let top = sheet.replacen("name = \"lna\"\n", "name = \"lna\"\nsheets = [\"mid\"]\n", 1);
+    std::fs::write(d.join("lna.sch.toml"), top).unwrap();
+    std::fs::write(d.join("mid.sch.toml"), "name = \"mid\"\nsheets = [\"deep\"]\n").unwrap();
+    std::fs::write(d.join("deep.sch.toml"), "name = \"deep\"\nsheets = [\"ghost\"]\n").unwrap();
+    refused("schematic deep: no schematic named `ghost`");
+    std::fs::remove_file(d.join("mid.sch.toml")).unwrap();
+    std::fs::remove_file(d.join("deep.sch.toml")).unwrap();
+    std::fs::write(d.join("lna.sch.toml"), &sheet).unwrap();
+
+    // A second board with stricter rules places the same footprints.
+    let other = |t: &str| {
+        t.replace("name = \"lna\"", "name = \"gen\"")
+            .replace("board = \"lna\"", "board = \"gen\"")
+            .replace("schematic = \"lna\"", "schematic = \"gen\"")
+    };
+    let pcb = std::fs::read_to_string(d.join("lna.pcb.toml")).unwrap();
+    std::fs::write(d.join("gen.board.toml"), other(&board).replace("jlcpcb\"", "generic\""))
+        .unwrap();
+    std::fs::write(d.join("gen.sch.toml"), other(&sheet)).unwrap();
+    std::fs::write(d.join("gen.pcb.toml"), other(&pcb)).unwrap();
+    let (_, err, ok) = run(&d, &["fab", "gen", "--out", "strict"]);
+    assert!(!ok && err.contains("annular ring"), "{err}");
+    let (_, err, ok) = run(&d, &["fab", "lna", "--out", "again"]);
+    assert!(ok, "lna is held to another board's rules: {err}");
+}
+
+#[test]
 fn keeps_every_repeated_field() {
     let d = dir("fields");
     std::fs::write(d.join("t.sch.toml"), "name = \"t\"\n").unwrap();

@@ -6,6 +6,11 @@ All notable changes to agentee are listed here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- `fab` refuses a layout when its board, its schematic, or a symbol or footprint it uses has errors,
+  not only the layout itself.
+
 ### Fixed
 
 - `edit sch add REF SYMBOL` works without a value, and new parts no longer land on top of large

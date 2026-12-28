@@ -177,6 +177,9 @@ pub struct Schematic {
     pub nets: Vec<Net>,
     pub no_connect: Vec<PinRef>,
     pub sheets: Vec<SheetFrame>,
+    /// Every schematic this one includes, at any depth, also those that draw nothing.
+    #[serde(skip)]
+    pub includes: Vec<String>,
     pub parent: Option<String>,
     pub rails: BTreeMap<String, [f64; 2]>,
     pub analog: Vec<PinRef>,
@@ -432,6 +435,7 @@ impl SchematicFile {
             nets,
             no_connect,
             sheets: Vec::new(),
+            includes: Vec::new(),
             parent: None,
             rails,
             analog,
