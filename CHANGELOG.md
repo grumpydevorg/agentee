@@ -6,6 +6,11 @@ All notable changes to agentee are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-28
+
+### Added
+- Releases ship a `.deb` for x86_64 and aarch64, published to apt.v0l.io, and an `agentee-bin` package for the AUR that declares the window libraries it loads at run time.
+
 ### Fixed
 - The `.deb` depends on the window and graphics libraries, so `agentee view` starts on a clean Debian or Ubuntu.
 - The layout editor shows the layer you are routing on, so a track drawn on `B.Cu` after a via is no longer invisible.
@@ -15,14 +20,6 @@ All notable changes to agentee are listed here. The format follows
 - `check` and `library verify` hold a plated round hole inside an SMD pad of the same number (thermal vias) to the via annular ring, not the component hole ring.
 - `check` on a single file loads the other files beside it, so it no longer reports false errors. A missing path and a wrong extension say so plainly.
 - `check` no longer reports clearance errors for gaps that sit exactly on the DRC epsilon (30 false errors on `examples/hackrf-pro`).
-
-## [0.5.1] - 2026-12-23
-
-### Fixed
-- The AUR package (`agentee-bin`) declares the window libraries it loads at run time, so it starts on a clean Arch.
-
-### Added
-- Releases ship a `.deb` for x86_64 and aarch64, published to apt.v0l.io, and an `agentee-bin` package for the AUR.
 
 ## [0.5.0] - 2026-11-16
 
@@ -204,7 +201,11 @@ First release.
 - An MCP server and an agent skill.
 - Demo, LNA, HDI and HackRF Pro examples.
 
-[Unreleased]: https://github.com/v0l/agentee/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/v0l/agentee/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/v0l/agentee/compare/v0.5.0...v0.6.0
+[0.5.0]: https://github.com/v0l/agentee/compare/v0.4.1...v0.5.0
+[0.4.1]: https://github.com/v0l/agentee/compare/v0.4.0...v0.4.1
+[0.4.0]: https://github.com/v0l/agentee/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/v0l/agentee/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/v0l/agentee/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/v0l/agentee/releases/tag/v0.1.0
