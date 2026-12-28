@@ -446,11 +446,6 @@ impl Project {
                 footprints: p.footprints.iter().map(|e| (e.name.as_str(), &e.item)).collect(),
                 heat: crate::place::thermal_heat(sim_files.iter().map(|s| &s.1), &file.name),
             };
-            d.list.extend(schematic.alone.iter().map(|x| Diagnostic {
-                item: file.name.clone(),
-                at: format!("schematic {} {}", schematic.name, x.at),
-                ..x.clone()
-            }));
             let item = file.resolve(&cx, &mut d);
             p.layouts.push(Entry { name: item.name.clone(), diags: tag(d, &f), path: f, item });
         }

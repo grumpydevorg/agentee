@@ -352,12 +352,21 @@ fn a_layout_of_a_part_of_a_design_does_not_hold_up_the_design() {
     for (tag, part, whole) in
         [("part-sheet", LISTENER, &by_sheet), ("part-block", block.as_str(), &by_block)]
     {
-        let p = buffers(tag, &[("part", part), ("top", whole)], &[("lp", "part"), ("lt", "top")]);
+        let mut p =
+            buffers(tag, &[("part", part), ("top", whole)], &[("lp", "part"), ("lt", "top")]);
         let undriven = |layout: &str| {
             let i = p.layouts.iter().position(|l| l.name == layout).unwrap();
             p.layout_faults(i).iter().any(|m| m.contains("nothing drives U1.1"))
         };
         assert_eq!([undriven("lp"), undriven("lt")], [true, false], "{tag}");
+
+        let i = p.layouts.iter().position(|l| l.name == "lp").unwrap();
+        let seen = |p: &Project| -> Vec<String> {
+            p.layouts[i].diags.iter().map(|d| d.to_string()).collect()
+        };
+        let loaded = seen(&p);
+        p.relayout(i, "name = \"lp\"\nboard = \"b\"\nschematic = \"part\"\n").unwrap();
+        assert_eq!(seen(&p), loaded, "{tag}: the same while it is edited");
     }
 }
 
