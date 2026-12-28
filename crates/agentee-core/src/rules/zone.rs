@@ -61,10 +61,6 @@ impl Template {
     pub fn owns(&self, net: Option<usize>) -> bool {
         net.is_some() && (net == self.net || net.is_some_and(|n| self.also.contains(&n)))
     }
-
-    pub fn owner(&self) -> Owner {
-        Owner::Copper(usize::MAX)
-    }
 }
 
 #[derive(Clone, Debug)]

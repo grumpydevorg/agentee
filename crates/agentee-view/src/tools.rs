@@ -6,7 +6,7 @@ use crate::paint::{Layers, Xf};
 use crate::pcb::copper_color;
 use agentee_core::geom::{self, P};
 use agentee_core::graphic::{Bounds, Shape};
-use agentee_core::layout::{Layout, Placed, ViaSource};
+use agentee_core::layout::{Layout, Placed, TrackSource, ViaSource};
 use agentee_core::project::Project;
 use agentee_core::units::trim;
 use egui::epaint::PathShape;
@@ -128,7 +128,9 @@ fn picks(l: &Layout, layers: &Layers, m: P, tol: f64, ratsnest: bool) -> Vec<Pic
 fn is_selected(l: &Layout, p: Pick, sel: Option<&Sel>) -> bool {
     match (p, sel) {
         (Pick::Part(k), Some(Sel::Part(r))) => l.parts[k].reference == *r,
-        (Pick::Track { index, .. }, Some(Sel::Track(t))) => l.tracks[index].source == *t,
+        (Pick::Track { index, .. }, Some(Sel::Track(t))) => {
+            l.tracks[index].source == TrackSource::File(*t)
+        }
         (Pick::Via(k), Some(Sel::Via(s, at))) => l.vias[k].source == *s && near(l.vias[k].at, *at),
         (Pick::Ratsnest(k), Some(Sel::Ratsnest(a, b, _))) => {
             near(l.ratsnest[k].0, *a) && near(l.ratsnest[k].1, *b)
@@ -258,21 +260,17 @@ impl Canvas<'_> {
                     }
                     Some(Pick::Track { index, segment, vertex }) => {
                         let t = &l.tracks[index];
-                        let drag = match vertex {
-                            Some(v) => Drag::Vertex {
-                                track: t.source,
-                                vertex: v,
-                                points: t.points.clone(),
-                            },
-                            None => Drag::Segment {
-                                track: t.source,
-                                segment,
-                                points: t.points.clone(),
-                                grab: m,
-                                now: t.points.clone(),
-                            },
-                        };
-                        Some((Sel::Track(t.source), drag))
+                        t.source.entry().map(|track| {
+                            let points = t.points.clone();
+                            let drag = match vertex {
+                                Some(vertex) => Drag::Vertex { track, vertex, points },
+                                None => {
+                                    let now = points.clone();
+                                    Drag::Segment { track, segment, points, grab: m, now }
+                                }
+                            };
+                            (Sel::Track(track), drag)
+                        })
                     }
                     Some(Pick::Via(k)) => {
                         let v = &l.vias[k];
@@ -306,13 +304,15 @@ impl Canvas<'_> {
                 Tool::Select => {
                     let l = ed.layout(project, i);
                     ed.sel = pick(l, self.layers, m, tol, self.ratsnest, ed.sel.as_ref(), true)
-                        .map(|p| match p {
-                            Pick::Part(k) => Sel::Part(l.parts[k].reference.clone()),
-                            Pick::Track { index, .. } => Sel::Track(l.tracks[index].source),
-                            Pick::Via(k) => Sel::Via(l.vias[k].source, l.vias[k].at),
+                        .and_then(|p| match p {
+                            Pick::Part(k) => Some(Sel::Part(l.parts[k].reference.clone())),
+                            Pick::Track { index, .. } => {
+                                l.tracks[index].source.entry().map(Sel::Track)
+                            }
+                            Pick::Via(k) => Some(Sel::Via(l.vias[k].source, l.vias[k].at)),
                             Pick::Ratsnest(k) => {
                                 let (a, b, n) = l.ratsnest[k];
-                                Sel::Ratsnest(a, b, n)
+                                Some(Sel::Ratsnest(a, b, n))
                             }
                         });
                 }
@@ -377,7 +377,7 @@ impl Canvas<'_> {
                     .layout(project, i)
                     .tracks
                     .iter()
-                    .find(|t| t.source == track)
+                    .find(|t| t.source == TrackSource::File(track))
                     .map(|t| t.points.clone());
                 if let Some(now) = now
                     && now != points
@@ -565,7 +565,7 @@ impl Canvas<'_> {
                 }
             }
             Some(Sel::Track(t)) => {
-                if let Some(t) = l.tracks.iter().find(|x| x.source == *t) {
+                if let Some(t) = l.tracks.iter().find(|x| x.source == TrackSource::File(*t)) {
                     let pts: Vec<Pos2> = t.points.iter().map(|q| xf.world(*q)).collect();
                     let w = xf.len(t.width).max(1.0) + 4.0;
                     for s in pts.windows(2) {
@@ -909,7 +909,9 @@ fn track_props(
     t: usize,
 ) {
     let l = ed.layout(project, i);
-    let Some(tr) = l.tracks.iter().find(|x| x.source == t).cloned() else { return };
+    let Some(tr) = l.tracks.iter().find(|x| x.source == TrackSource::File(t)).cloned() else {
+        return;
+    };
     let class = l.nets[tr.net].class.clone();
     let length: f64 = tr.points.windows(2).map(|w| geom::dist(w[0], w[1])).sum();
     readouts(

@@ -175,7 +175,7 @@ pub fn board_silk(graphics: &[Graphic], artwork: &[Artwork]) -> Vec<SilkArea> {
     let locked: Vec<Graphic> = graphics.iter().filter(|g| g.locked).cloned().collect();
     let mut out: Vec<SilkArea> = crate::layout::board_texts(&locked)
         .iter()
-        .filter(|t| t.part == usize::MAX && t.owner != "watermark")
+        .filter(|t| t.part.is_none() && t.owner != "watermark")
         .map(|t| SilkArea { bottom: side(&t.layer), poly: grow(&t.outline(), SILK_ROOM) })
         .collect();
     for g in graphics.iter().filter(|g| g.layer.ends_with(".SilkS")) {

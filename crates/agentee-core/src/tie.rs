@@ -531,7 +531,7 @@ pub fn tie(layout: &Layout, board: &Board, nets: &[String]) -> Result<TieResult,
                 [pc[0] + u[0] * t, pc[1] + u[1] * t]
             };
             let stub = |c: P| crate::layout::Track {
-                source: usize::MAX,
+                source: crate::layout::TrackSource::Generated,
                 net,
                 layer: layer.clone(),
                 width,

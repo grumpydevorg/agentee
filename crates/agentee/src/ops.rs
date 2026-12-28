@@ -1216,7 +1216,8 @@ pub fn tune(
             .ok_or("the layout has no [[tracks]]")?;
         let round = |v: f64| (v * 1e4).round() / 1e4;
         for e in &result.edits {
-            let t = tracks.get_mut(e.track).ok_or("track index out of range")?;
+            let k = entry.item.tracks[e.track].source.entry();
+            let t = k.and_then(|k| tracks.get_mut(k)).ok_or("the track is not in the file")?;
             let mut arr = toml_edit::Array::new();
             for q in &e.points {
                 let mut pt = toml_edit::Array::new();
@@ -1277,7 +1278,8 @@ pub fn neck(
         };
         let mut added = Vec::new();
         for e in &result.edits {
-            let t = tracks.get_mut(e.track).ok_or("track index out of range")?;
+            let k = entry.item.tracks[e.track].source.entry();
+            let t = k.and_then(|k| tracks.get_mut(k)).ok_or("the track is not in the file")?;
             t["points"] = points(&e.points);
             for n in &e.necks {
                 let mut neck = toml_edit::Table::new();
@@ -2759,6 +2761,7 @@ pub fn testplan_measured(
     let src = std::fs::read_to_string(&path)
         .map_err(|e| format!("{}: {e}; run `agentee testplan {name}` first", path.display()))?;
     let plan = tp::Plan::parse(&src).map_err(|e| format!("{}: {e}", path.display()))?;
-    let csv = std::fs::read_to_string(measured).map_err(|e| format!("{}: {e}", measured.display()))?;
+    let csv =
+        std::fs::read_to_string(measured).map_err(|e| format!("{}: {e}", measured.display()))?;
     Ok(plan.compare(&tp::parse_measured(&csv)?))
 }

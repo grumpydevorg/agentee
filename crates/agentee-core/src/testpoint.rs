@@ -556,7 +556,7 @@ pub fn place(
         let probe = |c: P, q: P, v: &crate::board::Via| crate::rules::Plan {
             pads: vec![crate::rules::Pad::round(ni, &cu, c, r)],
             tracks: vec![crate::layout::Track {
-                source: usize::MAX,
+                source: crate::layout::TrackSource::Generated,
                 net: ni,
                 layer: cu.clone(),
                 width: layout.nets[ni].width,
@@ -568,7 +568,7 @@ pub fn place(
         let direct = |c: P, q: P| crate::rules::Plan {
             pads: vec![crate::rules::Pad::round(ni, &cu, c, r)],
             tracks: vec![crate::layout::Track {
-                source: usize::MAX,
+                source: crate::layout::TrackSource::Generated,
                 net: ni,
                 layer: cu.clone(),
                 width: layout.nets[ni].width,

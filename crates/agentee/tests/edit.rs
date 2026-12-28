@@ -1000,6 +1000,47 @@ fn removing_the_first_pin_leaves_the_list_tidy() {
 }
 
 #[test]
+fn neck_changes_the_right_track_after_one_with_an_error() {
+    let d = dir("neckentry");
+    let board = r#"name = "t"
+fab = "jlcpcb"
+[outline]
+size = [20, 14]
+[stackup]
+preset = "jlcpcb-2l-1.6mm"
+[[vias]]
+name = "std"
+drill = "0.3mm"
+diameter = "0.6mm"
+[[netclasses]]
+name = "Default"
+track_width = "0.8mm"
+clearance = "0.15mm"
+via = "std"
+"#;
+    std::fs::write(d.join("t.board.toml"), board).unwrap();
+    std::fs::write(d.join("t.sch.toml"), "name = \"t\"\nboard = \"t\"\n").unwrap();
+    edit(&d, &["sch", "t", "add", "R1", "R", "1k"]);
+    edit(&d, &["sch", "t", "add", "R2", "R", "1k"]);
+    edit(&d, &["sch", "t", "net", "P", "R1.2", "R2.1"]);
+    let text = sch(&d, "t.sch.toml")
+        .replace("symbol = \"R\"\n", "symbol = \"R\"\nfootprint = \"R_0402_1005Metric\"\n");
+    std::fs::write(d.join("t.sch.toml"), text).unwrap();
+    let broken = "[[tracks]]\nnet = \"P\"\nlayer = \"F.Cu\"\npoints = [[1.0, 1.0]]\n";
+    let pcb = format!(
+        "name = \"t\"\nboard = \"t\"\nschematic = \"t\"\n\n\
+         [[footprints]]\nref = \"R1\"\nat = [5, 5]\n\n[[footprints]]\nref = \"R2\"\nat = [12, 5]\n\n\
+         {broken}\n[[tracks]]\nnet = \"P\"\nlayer = \"F.Cu\"\npoints = [[5.51, 5], [11.49, 5]]\n"
+    );
+    std::fs::write(d.join("t.pcb.toml"), pcb).unwrap();
+    let (out, err, _) = run(&d, &["neck", "t"]);
+    let after = sch(&d, "t.pcb.toml");
+    assert!(after.contains(broken), "{after}\n{out}{err}");
+    assert!(!after.contains("[[5.51, 5], [11.49, 5]]"), "{after}\n{out}{err}");
+    assert_eq!(after.matches("[[tracks]]").count(), 4, "{after}\n{out}{err}");
+}
+
+#[test]
 fn remove_net_takes_the_word_net() {
     let d = dir("removenet");
     std::fs::write(d.join("t.sch.toml"), "name = \"t\"\n").unwrap();

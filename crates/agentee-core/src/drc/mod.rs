@@ -449,12 +449,16 @@ impl<'a> Ctx<'a> {
     pub fn describe(&self, c: &Cu) -> String {
         match c.owner {
             Owner::Pad(p, k) => self.pad_name(p, k),
-            Owner::Track(t) => format!("track {} ({})", t, self.nets[self.tracks[t].net].name),
+            Owner::Track(t) => {
+                let t = &self.tracks[t];
+                t.describe(&self.nets[t.net].name)
+            }
             Owner::Via(v) => format!(
                 "via at [{:.3}, {:.3}] ({})",
                 self.vias[v].at[0], self.vias[v].at[1], self.nets[self.vias[v].net].name
             ),
             Owner::Copper(k) => format!("copper {k}"),
+            Owner::Edge => "the board edge".into(),
         }
     }
 }
@@ -465,6 +469,7 @@ pub enum Owner {
     Track(usize),
     Via(usize),
     Copper(usize),
+    Edge,
 }
 
 pub struct Cu {

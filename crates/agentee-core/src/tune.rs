@@ -30,6 +30,7 @@ pub struct Tuned {
 
 #[derive(Clone, Debug, Serialize)]
 pub struct TrackEdit {
+    /// Index in `Layout::tracks`.
     pub track: usize,
     pub points: Vec<P>,
 }
@@ -258,7 +259,7 @@ pub fn tune(layout: &Layout, board: &Board, opts: &TuneOptions) -> Result<TuneRe
                     spacing.layer(layout.copper.iter().position(|c| c == &t.layer).unwrap_or(0));
                 let floor_pitch = t.width + net.clearance.max(floor);
                 let as_track = |ti: usize, line: Vec<P>| crate::layout::Track {
-                    source: usize::MAX,
+                    source: crate::layout::TrackSource::Generated,
                     points: line,
                     ..layout.tracks[ti].clone()
                 };
@@ -349,9 +350,6 @@ pub fn tune(layout: &Layout, board: &Board, opts: &TuneOptions) -> Result<TuneRe
     }
     for e in &mut out.edits {
         e.points = points[e.track].clone();
-    }
-    for e in &mut out.edits {
-        e.track = layout.tracks[e.track].source;
     }
     Ok(out)
 }

@@ -1,7 +1,7 @@
 use crate::engine::Work;
 use crate::task::{Step, Task};
 use agentee_core::geom::{self, P, Transform};
-use agentee_core::layout::{Layout, Track, Via, ViaSource};
+use agentee_core::layout::{Layout, Track, TrackSource, Via, ViaSource};
 use agentee_core::project::{Entry, LayoutInputs, Project};
 use agentee_core::route::RouteResult;
 use agentee_core::units::{Length, Point};
@@ -304,7 +304,7 @@ impl Editor {
         let Some(l) = self.shown.as_ref().map(|e| &e.item) else { return };
         let alive = match &self.sel {
             Some(Sel::Part(r)) => l.parts.iter().any(|p| &p.reference == r),
-            Some(Sel::Track(t)) => l.tracks.iter().any(|x| x.source == *t),
+            Some(Sel::Track(t)) => l.tracks.iter().any(|x| x.source == TrackSource::File(*t)),
             Some(Sel::Via(s, at)) => l.vias.iter().any(|v| v.source == *s && near(v.at, *at)),
             Some(Sel::Ratsnest(a, b, _)) => {
                 l.ratsnest.iter().any(|(x, y, _)| near(*x, *a) && near(*y, *b))
@@ -777,7 +777,7 @@ impl Editor {
                 Ok(())
             },
             |l, _| {
-                if let Some(t) = l.tracks.iter_mut().find(|t| t.source == track) {
+                if let Some(t) = track_mut(l, track) {
                     t.points = points;
                 }
             },
@@ -815,7 +815,7 @@ impl Editor {
             },
             |l, inputs| {
                 let class = l.nets[net].class.clone();
-                if let Some(t) = l.tracks.iter_mut().find(|t| t.source == track) {
+                if let Some(t) = track_mut(l, track) {
                     t.net = net;
                     t.layer = layer.to_string();
                     t.width = width.unwrap_or_else(|| {
@@ -843,10 +843,12 @@ impl Editor {
                 Ok(())
             },
             |l, _| {
-                l.tracks.retain(|t| t.source != track);
+                l.tracks.retain(|t| t.source != TrackSource::File(track));
                 for t in &mut l.tracks {
-                    if t.source > track {
-                        t.source -= 1;
+                    if let TrackSource::File(k) = &mut t.source
+                        && *k > track
+                    {
+                        *k -= 1;
                     }
                 }
             },
@@ -1277,8 +1279,13 @@ fn detach_patch(l: &mut Layout, source: ViaSource, at: P, plan: Detach) {
     }
 }
 
-fn push_track(l: &mut Layout, source: usize, net: usize, layer: &str, points: Vec<P>, width: f64) {
+fn push_track(l: &mut Layout, entry: usize, net: usize, layer: &str, points: Vec<P>, width: f64) {
+    let source = TrackSource::File(entry);
     l.tracks.push(Track { source, net, layer: layer.to_string(), width, points });
+}
+
+fn track_mut(l: &mut Layout, entry: usize) -> Option<&mut Track> {
+    l.tracks.iter_mut().find(|t| t.source == TrackSource::File(entry))
 }
 
 fn push_via_with(
@@ -1344,7 +1351,7 @@ pub fn drag_via(l: &mut Layout, source: ViaSource, from: P, to: P) {
 }
 
 pub fn drag_track(l: &mut Layout, track: usize, points: &[P]) {
-    if let Some(t) = l.tracks.iter_mut().find(|t| t.source == track) {
+    if let Some(t) = track_mut(l, track) {
         t.points = points.to_vec();
     }
 }

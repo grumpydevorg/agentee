@@ -103,7 +103,7 @@ fn widths(cx: &Ctx) -> Vec<(usize, Width)> {
             let neckdown = width + 1e-6 < class_w
                 && length <= limit
                 && width + 1e-6 >= board.rules.min_track_width.to_mm();
-            let at = format!("tracks[{}] {}", t.source, n.name);
+            let at = format!("{} {}", t.source, n.name);
             (ti, Width { at, width, class_w, length, limit, neckdown })
         })
         .collect()
@@ -263,7 +263,7 @@ fn impedance_trace(cx: &Ctx, r: &mut Report) {
             ),
         };
         r.emit(
-            format!("tracks[{}] {}", t.source, n.name),
+            format!("{} {}", t.source, n.name),
             format!(
                 "{} wide{beside} puts it near {:.1} ohm, outside {} +/- {}; the class is {} wide{}",
                 Length::mm(t.width),
@@ -278,13 +278,13 @@ fn impedance_trace(cx: &Ctx, r: &mut Report) {
 }
 
 fn acute_turn(cx: &Ctx, r: &mut Report) {
-    for (ti, t) in cx.tracks.iter().enumerate() {
+    for t in cx.tracks {
         for (k, w) in t.points.windows(3).enumerate() {
             let (Some(u), Some(v)) = (unit(w[0], w[1]), unit(w[1], w[2])) else { continue };
             let turn = (u[0] * v[0] + u[1] * v[1]).clamp(-1.0, 1.0).acos().to_degrees();
             if turn > 90.5 {
                 r.emit(
-                    format!("tracks[{ti}] {}", cx.nets[t.net].name),
+                    format!("{} {}", t.source, cx.nets[t.net].name),
                     format!(
                         "turns back {:.0} degrees at [{:.3}, {:.3}] (point {}), an acute angle traps etchant; keep bends at 90 degrees or less",
                         turn,

@@ -53,6 +53,18 @@ pub fn check_spread(model: &mut Model, cfg: &EngineFile, report: &mut PhaseRepor
     !bad.is_empty()
 }
 
+/// The place in the plan of a track in `layout.tracks`. The plan's tracks are the last `count` in
+/// the file, from entry `first` on.
+fn planned(
+    layout: &agentee_core::layout::Layout,
+    track: usize,
+    first: usize,
+    count: usize,
+) -> Option<usize> {
+    let k = layout.tracks[track].source.entry()?.checked_sub(first)?;
+    (k < count).then_some(k)
+}
+
 pub fn tune(model: &mut Model, report: &mut PhaseReport) {
     let Some(plan) = model.detail.as_mut() else { return };
     let opts = agentee_core::tune::TuneOptions::default();
@@ -71,7 +83,7 @@ pub fn tune(model: &mut Model, report: &mut PhaseReport) {
     };
     let mut edited = 0;
     for e in &r.edits {
-        let Some(k) = e.track.checked_sub(first).filter(|&k| k < plan.tracks.len()) else {
+        let Some(k) = planned(&model.layout, e.track, first, plan.tracks.len()) else {
             continue;
         };
         let w = width_of(&plan.tracks[k]);
@@ -117,7 +129,7 @@ pub fn neck(model: &mut Model, report: &mut PhaseReport) {
     let first = model.file.tracks.len().saturating_sub(plan.tracks.len());
     let mut edited = 0;
     for e in &r.edits {
-        let Some(k) = e.track.checked_sub(first).filter(|&k| k < plan.tracks.len()) else {
+        let Some(k) = planned(&model.layout, e.track, first, plan.tracks.len()) else {
             continue;
         };
         plan.tracks[k].points = e.points.clone();

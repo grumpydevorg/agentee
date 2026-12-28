@@ -220,7 +220,7 @@ fn route_tool_draws_a_track_between_pads() {
     h.settle();
     let l = h.ed().layout(&h.project, 0);
     assert_eq!(l.tracks.len(), tracks + 1);
-    let added = l.tracks.iter().max_by_key(|t| t.source).unwrap();
+    let added = l.tracks.iter().max_by_key(|t| t.source.entry()).unwrap();
     if routed {
         assert_eq!(added.net, net);
     }
@@ -492,7 +492,8 @@ fn routing_one_connection_closes_it() {
     let dir = lna();
     let mut h = Harness::new(&dir);
     let l = &h.project.layouts[0].item;
-    let t = l.tracks.iter().find(|t| l.nets[t.net].name == "LED_A").unwrap().source;
+    let t = l.tracks.iter().find(|t| l.nets[t.net].name == "LED_A").unwrap();
+    let t = t.source.entry().unwrap();
     let ctx = h.ctx.clone();
     let project = Project::load(&dir).unwrap();
     h.ed_mut().delete_track(&ctx, &project, 0, t);
@@ -530,7 +531,7 @@ fn a_selected_track_over_a_pad_drags_before_the_pad() {
     h.click(t.points[0]);
     assert_eq!(h.ed().sel, Some(Sel::Part(part.clone())), "the pad wins the first click");
     h.click(t.points[0]);
-    assert_eq!(h.ed().sel, Some(Sel::Track(t.source)), "a second click cycles to the track");
+    assert_eq!(h.ed().sel, t.source.entry().map(Sel::Track), "a second click cycles to the track");
     let to = [t.points[0][0], t.points[0][1] + 0.5];
     h.drag(t.points[0], to);
     h.settle();

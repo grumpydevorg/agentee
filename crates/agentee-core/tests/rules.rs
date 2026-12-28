@@ -37,7 +37,7 @@ fn what_tie_plans_passes_the_rules_the_check_runs() {
         .tracks
         .iter()
         .map(|t| agentee_core::layout::Track {
-            source: usize::MAX,
+            source: agentee_core::layout::TrackSource::Generated,
             net: net(&t.net),
             layer: t.layer.clone(),
             width: t.width.unwrap_or(l.nets[net(&t.net)].width),
@@ -66,7 +66,7 @@ fn a_planned_track_is_judged_after_kept_vias_the_same_as_alone() {
     let base = Placed::new(&cx);
     let n = l.nets.iter().position(|n| n.name == "3V3").unwrap();
     let crossing = agentee_core::layout::Track {
-        source: usize::MAX,
+        source: agentee_core::layout::TrackSource::Generated,
         net: n,
         layer: "F.Cu".into(),
         width: 0.25,
@@ -107,7 +107,7 @@ fn every_registered_rule_judges_a_plan_by_what_it_adds() {
     assert!(placed.len() <= ruled.len(), "{} against {}", placed.len(), ruled.len());
     let net = l.nets.iter().position(|n| n.name == "VCC").unwrap();
     let thin = agentee_core::layout::Track {
-        source: usize::MAX,
+        source: agentee_core::layout::TrackSource::Generated,
         net,
         layer: "F.Cu".into(),
         width: 0.01,

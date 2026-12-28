@@ -128,7 +128,7 @@ pub fn edge<C: Context>(cx: &C) -> Vec<Keepout> {
     e.segments()
         .map(|(a, b)| Keepout {
             rule: "copper-to-edge",
-            owner: Owner::Copper(usize::MAX),
+            owner: Owner::Edge,
             net: None,
             every: true,
             layers: cx.copper().to_vec(),

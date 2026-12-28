@@ -25,6 +25,7 @@ All notable changes to agentee are listed here. The format follows
 - `fix match` shows why its search failed instead of starting it again without end.
 - The preview in `add part` no longer shows the part chosen before while the next one loads.
 - `load the file` with a file that does not parse shows the error instead of closing the window.
+- `check` names the right track in the messages about loose ends, sharp corners, overlaps and clearances when an earlier track in the file has an error.
 - `route` ends its tracks at the centre of large square and round pads again, not just inside their edge.
 - `route` with only some nets named goes around pads across an isolation barrier instead of dropping the track.
 

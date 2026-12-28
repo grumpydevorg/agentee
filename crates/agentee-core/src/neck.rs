@@ -1,7 +1,7 @@
 use crate::board::Board;
 use crate::drc::CuShape;
 use crate::geom::{self, P};
-use crate::layout::{DRC_EPSILON, Layout, NECKDOWN, class_of, glob};
+use crate::layout::{DRC_EPSILON, Layout, NECKDOWN, TrackSource, class_of, glob};
 use crate::rules::Spacing;
 use crate::units::Length;
 use serde::Serialize;
@@ -22,7 +22,7 @@ impl Default for NeckOptions {
 
 #[derive(Clone, Debug, Serialize)]
 pub struct Necked {
-    pub track: usize,
+    pub track: TrackSource,
     pub net: String,
     pub pad: String,
     pub why: String,
@@ -33,7 +33,7 @@ pub struct Necked {
 
 #[derive(Clone, Debug, Serialize)]
 pub struct NeckFailed {
-    pub track: usize,
+    pub track: TrackSource,
     pub net: String,
     pub pad: String,
     pub why: String,
@@ -47,6 +47,7 @@ pub struct NeckSegment {
 
 #[derive(Clone, Debug, Serialize)]
 pub struct NeckEdit {
+    /// Index in `Layout::tracks`.
     pub track: usize,
     pub points: Vec<P>,
     pub necks: Vec<NeckSegment>,
@@ -106,7 +107,7 @@ fn as_tracks(t: &crate::layout::Track, necks: &[NeckSegment]) -> Vec<crate::layo
     necks
         .iter()
         .map(|n| crate::layout::Track {
-            source: usize::MAX,
+            source: TrackSource::Generated,
             net: t.net,
             layer: t.layer.clone(),
             width: n.width,
@@ -324,7 +325,7 @@ pub fn neck(layout: &Layout, board: &Board, opts: &NeckOptions) -> Result<NeckRe
                 let mut around = kept.clone();
                 around.tracks.push(crate::layout::Track {
                     points: sub(&path, c.at, length(&path)),
-                    source: usize::MAX,
+                    source: TrackSource::Generated,
                     ..t.clone()
                 });
                 around.replaces.push(ti);
@@ -379,10 +380,10 @@ pub fn neck(layout: &Layout, board: &Board, opts: &NeckOptions) -> Result<NeckRe
         if !necks.is_empty() {
             kept.tracks.push(crate::layout::Track {
                 points: points.clone(),
-                source: usize::MAX,
+                source: TrackSource::Generated,
                 ..t.clone()
             });
-            out.edits.push(NeckEdit { track: t.source, points, necks });
+            out.edits.push(NeckEdit { track: ti, points, necks });
         }
     }
     Ok(out)

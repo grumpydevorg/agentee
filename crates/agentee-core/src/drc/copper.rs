@@ -390,7 +390,7 @@ fn dangling_track(cx: &Ctx, r: &mut Report) {
                 });
             if !touches {
                 r.emit(
-                    format!("tracks[{ti}] {}", cx.nets[t.net].name),
+                    format!("{} {}", t.source, cx.nets[t.net].name),
                     format!("end at [{:.3}, {:.3}] connects to nothing", end[0], end[1]),
                 );
             }

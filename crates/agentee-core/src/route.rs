@@ -73,7 +73,7 @@ pub fn drop_spare_vias(layout: &Layout, board: &Board, mut r: RouteResult) -> Ro
     for (k, t) in r.tracks.iter().enumerate() {
         let Some(net) = net_of(&t.net) else { continue };
         with.tracks.push(crate::layout::Track {
-            source: usize::MAX,
+            source: crate::layout::TrackSource::Generated,
             net,
             layer: t.layer.clone(),
             width: t.width.unwrap_or(layout.nets[net].width),
@@ -145,7 +145,7 @@ pub fn hold_to_rules(layout: &Layout, board: &Board, mut r: RouteResult) -> Rout
             pieces.push(Piece::Track(
                 k,
                 crate::layout::Track {
-                    source: usize::MAX,
+                    source: crate::layout::TrackSource::Generated,
                     net,
                     layer: t.layer.clone(),
                     width: t.width.unwrap_or(layout.nets[net].width),

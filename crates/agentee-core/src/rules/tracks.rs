@@ -17,7 +17,7 @@ fn index_in_track<C: Context>(cx: &C, i: usize) -> usize {
 }
 
 fn name<C: Context>(cx: &C, i: usize, t: usize) -> String {
-    if cx.planned_item(i) { cx.describe(i) } else { format!("tracks[{t}]") }
+    if cx.planned_item(i) { cx.describe(i) } else { cx.track(t).source.to_string() }
 }
 
 impl Rule for TrackOverlap {

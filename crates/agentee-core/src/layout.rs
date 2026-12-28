@@ -124,7 +124,7 @@ impl Label {
 #[derive(Clone, Debug, Serialize)]
 pub struct SilkText {
     pub owner: String,
-    pub part: usize,
+    pub part: Option<usize>,
     pub text: String,
     pub at: P,
     pub rotation: f64,
@@ -571,7 +571,7 @@ impl Placed {
                 text.replace("${REFERENCE}", &self.reference).replace("${VALUE}", &self.value);
             let mut st = SilkText {
                 owner: self.reference.clone(),
-                part: index,
+                part: Some(index),
                 text,
                 at: t.apply(at.to_mm()),
                 rotation: readable(rotation + self.rotation),
@@ -621,11 +621,48 @@ fn flip(l: &str, bottom: bool) -> String {
 
 #[derive(Clone, Debug, Serialize)]
 pub struct Track {
-    pub source: usize,
+    pub source: TrackSource,
     pub net: usize,
     pub layer: String,
     pub width: f64,
     pub points: Vec<P>,
+}
+
+impl Track {
+    pub fn describe(&self, net: &str) -> String {
+        match self.source {
+            TrackSource::File(k) => format!("track {k} ({net})"),
+            TrackSource::Generated => format!("a new track ({net})"),
+        }
+    }
+}
+
+/// `File` holds the index in the file's `[[tracks]]`. That is not the index in `Layout::tracks`,
+/// which leaves out the entries that have an error.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(untagged)]
+pub enum TrackSource {
+    #[default]
+    Generated,
+    File(usize),
+}
+
+impl TrackSource {
+    pub fn entry(self) -> Option<usize> {
+        match self {
+            TrackSource::File(k) => Some(k),
+            TrackSource::Generated => None,
+        }
+    }
+}
+
+impl std::fmt::Display for TrackSource {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        match self {
+            TrackSource::File(k) => write!(f, "tracks[{k}]"),
+            TrackSource::Generated => f.write_str("a new track"),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
@@ -1206,7 +1243,7 @@ impl LayoutFile {
                     .unwrap_or(nets[net].width)
             });
             tracks.push(Track {
-                source: i,
+                source: TrackSource::File(i),
                 net,
                 layer: t.layer.clone(),
                 width,
@@ -1668,7 +1705,8 @@ impl LayoutFile {
                     format!("{}.{}", parts[pi].reference, parts[pi].pads[k].number)
                 }
                 Owner::Seg(s) => {
-                    format!("track {} ({})", seg_track[s], nets[tracks[seg_track[s]].net].name)
+                    let t = &tracks[seg_track[s]];
+                    t.describe(&nets[t.net].name)
                 }
                 Owner::Via(v) => format!(
                     "via at [{:.3}, {:.3}] ({})",
@@ -2540,7 +2578,7 @@ pub fn board_texts(graphics: &[crate::graphic::Graphic]) -> Vec<SilkText> {
         .filter_map(|g| match &g.shape {
             crate::graphic::Shape::Text { at, text, size, rotation, anchor } => Some(SilkText {
                 owner: format!("board text `{text}`"),
-                part: usize::MAX,
+                part: None,
                 text: text.clone(),
                 at: at.to_mm(),
                 rotation: *rotation,
@@ -2629,7 +2667,17 @@ fn check_silk(
             }
             let _ = t;
             silk_issues(
-                t, &boxes[i], i, &texts, &boxes, parts, &spans, vias, board_edge, &idx, false,
+                t,
+                &boxes[i],
+                Some(i),
+                &texts,
+                &boxes,
+                parts,
+                &spans,
+                vias,
+                board_edge,
+                &idx,
+                false,
             )
         })
         .collect();
@@ -2637,7 +2685,7 @@ fn check_silk(
         .iter()
         .enumerate()
         .map(|(i, t)| {
-            let p = (t.part != usize::MAX).then(|| parts.get(t.part)).flatten()?;
+            let p = t.part.and_then(|k| parts.get(k))?;
             (!issues[i].is_empty() && t.text == p.reference && !stuck(&p.reference)).then_some(p)
         })
         .collect();
@@ -2693,7 +2741,7 @@ fn check_silk(
         if found.is_empty() {
             continue;
         }
-        let hint = match (t.part != usize::MAX).then(|| parts.get(t.part)).flatten() {
+        let hint = match t.part.and_then(|k| parts.get(k)) {
             Some(p) if t.text == p.reference => {
                 let spot = spots.get(&i).copied().flatten();
                 fixes.push(LabelFix {
@@ -2726,7 +2774,7 @@ pub(crate) const NECKDOWN: f64 = 0.5;
 fn silk_issues(
     t: &SilkText,
     bx: &[P],
-    me: usize,
+    me: Option<usize>,
     texts: &[SilkText],
     boxes: &[Vec<P>],
     parts: &[Placed],
@@ -2754,7 +2802,7 @@ fn silk_issues(
     };
     for j in idx.texts.near(&reach, idx.reach) {
         let u = &texts[j];
-        if j != me
+        if Some(j) != me
             && u.layer == t.layer
             && near(&mut boxes[j].iter().copied(), SILK_GAP)
             && geom::polygon_distance(bx, &boxes[j]) < SILK_GAP
@@ -2849,7 +2897,7 @@ fn silk_issues(
         .iter()
         .map(|&k| (k, &parts[k]))
         .filter(|(k, _)| {
-            *k != t.part
+            Some(*k) != t.part
                 && close(*k)
                 && idx.bodies[*k][usize::from(side == "B")].as_ref().is_some_and(|b| {
                     near(&mut b.iter().copied(), 0.0) && geom::polygon_distance(&b, bx) <= 0.0
@@ -2977,7 +3025,7 @@ fn free_spot(
             ..t.clone()
         };
         let bx = trial.outline();
-        silk_issues(&trial, &bx, me, texts, boxes, parts, spans, vias, board_edge, idx, true)
+        silk_issues(&trial, &bx, Some(me), texts, boxes, parts, spans, vias, board_edge, idx, true)
             .is_empty()
             && !idx
                 .tracks
@@ -3281,7 +3329,7 @@ fn place_mark(
     let idx = SilkIndex::new(&boxes, &spans, vias, &[], parts);
     let make = |at: P, rotation: f64, layer: &str, size: f64| SilkText {
         owner: mark.owner.into(),
-        part: usize::MAX,
+        part: None,
         text: text.clone(),
         at,
         rotation,
@@ -3291,22 +3339,11 @@ fn place_mark(
     };
     let problems = |t: &SilkText| -> Vec<String> {
         let bx = t.outline();
-        let mut out: Vec<String> = silk_issues(
-            t,
-            &bx,
-            usize::MAX,
-            &texts,
-            &boxes,
-            parts,
-            &spans,
-            vias,
-            board_edge,
-            &idx,
-            false,
-        )
-        .into_iter()
-        .map(|(_, s)| s)
-        .collect();
+        let mut out: Vec<String> =
+            silk_issues(t, &bx, None, &texts, &boxes, parts, &spans, vias, board_edge, &idx, false)
+                .into_iter()
+                .map(|(_, s)| s)
+                .collect();
         let lines = graphics.iter().any(|g| {
             g.layer == t.layer && !matches!(g.shape, crate::graphic::Shape::Text { .. }) && {
                 let path = crate::footprint::graphic_path(g);

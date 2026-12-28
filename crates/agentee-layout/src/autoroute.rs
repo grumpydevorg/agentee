@@ -1,7 +1,7 @@
 use crate::negotiate;
 use agentee_core::board::Board;
 use agentee_core::geom::P;
-use agentee_core::layout::{Layout, Track, Via, glob};
+use agentee_core::layout::{Layout, Track, TrackSource, Via, glob};
 use agentee_core::neck::{NeckOptions, neck};
 use agentee_core::route::{self, RouteOptions, RouteResult, RoutedTrack};
 
@@ -30,11 +30,9 @@ fn necked(
 ) -> Result<RouteResult, String> {
     let name = &layout.nets[net].name;
     let mut with = layout.clone();
-    for t in &mut with.tracks {
-        t.source = usize::MAX;
-    }
-    with.tracks.extend(r.tracks.iter().enumerate().map(|(source, t)| Track {
-        source,
+    let first = with.tracks.len();
+    with.tracks.extend(r.tracks.iter().map(|t| Track {
+        source: TrackSource::Generated,
         net,
         layer: t.layer.clone(),
         width: t.width.unwrap_or(layout.nets[net].width),
@@ -46,7 +44,9 @@ fn necked(
     }));
     let opts = NeckOptions { nets: vec![name.clone()], ..Default::default() };
     for e in neck(&with, board, &opts)?.edits {
-        let Some(t) = r.tracks.get_mut(e.track) else { continue };
+        let Some(t) = e.track.checked_sub(first).and_then(|k| r.tracks.get_mut(k)) else {
+            continue;
+        };
         t.points = e.points;
         let layer = t.layer.clone();
         r.tracks.extend(e.necks.into_iter().map(|n| RoutedTrack {

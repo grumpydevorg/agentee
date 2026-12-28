@@ -19,6 +19,8 @@ pub trait Context {
     fn item(&self, i: usize) -> &Cu;
     fn hole(&self, i: usize) -> &Hole;
     fn hole_count(&self) -> usize;
+    /// The track behind `Owner::Track(t)`.
+    fn track(&self, t: usize) -> &Track;
     fn via(&self, k: usize) -> &Via;
     fn via_count(&self) -> usize;
     fn via_subjects(&self) -> Vec<usize>;
@@ -101,6 +103,10 @@ impl<'a> Placed<'a> {
 }
 
 impl Context for Placed<'_> {
+    fn track(&self, t: usize) -> &Track {
+        &self.cx.tracks[t]
+    }
+
     fn via(&self, k: usize) -> &Via {
         &self.cx.vias[k]
     }
@@ -484,6 +490,11 @@ impl Context for Planned<'_> {
 
     fn hole_count(&self) -> usize {
         self.base_holes() + self.holes.len()
+    }
+
+    fn track(&self, t: usize) -> &Track {
+        let n = self.base.cx.tracks.len();
+        if t < n { self.base.track(t) } else { &self.tracks[t - n] }
     }
 
     fn via(&self, k: usize) -> &Via {

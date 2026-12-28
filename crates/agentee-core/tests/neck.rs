@@ -15,6 +15,27 @@ fn dir() -> PathBuf {
     std::env::temp_dir().join(format!("agentee-neck-{}-{k}", std::process::id()))
 }
 
+#[test]
+fn a_track_with_an_error_does_not_rename_the_ones_after_it() {
+    let d = dir();
+    let bend: [P; 3] = [[2.0, 2.0], [4.0, 2.0], [3.0, 3.5]];
+    let pcb = track("M", "F.Cu", None, &[[1.0, 1.0]])
+        + &track("M", "F.Cu", None, &bend)
+        + &track("M", "F.Cu", None, &[[2.0, 2.0], [4.0, 2.0]]);
+    let p = load(&d, &pcb);
+    let said = |rule: &str| -> Vec<String> {
+        let of = p.layouts[0].diags.iter().filter(|x| x.rule.as_deref() == Some(rule));
+        of.map(|x| format!("{}: {}", x.at, x.message)).collect()
+    };
+    for rule in ["dangling-track", "acute-turn", "track-overlap"] {
+        let said = said(rule);
+        assert!(!said.is_empty(), "no {rule}");
+        assert!(said.iter().all(|m| !m.contains("tracks[0]")), "{said:?}");
+        assert!(said.iter().any(|m| m.starts_with("tracks[1] M")), "{said:?}");
+    }
+    assert!(said("track-overlap")[0].contains("tracks[2]"), "{:?}", said("track-overlap"));
+}
+
 fn load(dir: &Path, pcb: &str) -> Project {
     load_on(dir, pcb, "")
 }
