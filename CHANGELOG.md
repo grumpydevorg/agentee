@@ -7,12 +7,14 @@ All notable changes to agentee are listed here. The format follows
 ## [Unreleased]
 
 ### Added
+- `route --reroute --allow-worse` (MCP `allow_worse`) writes the board also when a net has more open connections than before.
 - `edit pcb untrack` takes `--layer`.
 - Blocks: a schematic with `ports` can be used any number of times with `[[blocks]]`, each use with its own nets, references and changed values.
 
 ### Changed
-- `route --reroute` writes nothing when the board would have more open connections than before, and lists the nets under `worse`. `--allow-worse` writes it anyway.
-- `route` reports the nets a glob left to their pour as `left_to_planes`, and `--dry-run` with `--reroute` routes without the old copper.
+- `route --reroute` writes nothing when a net would have more open connections than before, and lists the nets under `worse`.
+- `route --dry-run --reroute` routes without the old copper, as the run that writes does.
+- `route` reports the nets a glob left to their pour as `left_to_planes`.
 - `edit pcb untrack X,Y X,Y` refuses a span that has tracks on more than one layer instead of cutting all of them.
 - `fab` refuses a layout when its board, its schematic, or a symbol or footprint it uses has errors, not only the layout itself.
 - `route connection` in `agentee view` uses the same router as `agentee route`. It is faster.
@@ -25,7 +27,7 @@ All notable changes to agentee are listed here. The format follows
 
 ### Fixed
 - `route --nets '*' --reroute` no longer deletes the tracks and vias of plane nets, which it does not route again.
-- `route --reroute` no longer deletes the old tracks when routing fails, as with a mistyped via name.
+- `route --reroute` no longer deletes the old tracks and vias when it stops with an error, as with a mistyped via name.
 - `check` reports schematics that include each other in a loop; the parts of one were left out in silence.
 - `check` reports a net named twice in a schematic that has sheets; the two were joined in silence.
 - `pinswap` writes only the schematics of its own design, not others in the project with a part of the same name.

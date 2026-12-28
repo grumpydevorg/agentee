@@ -304,7 +304,11 @@ fn pads_of(copper: &NetCopper) -> Vec<PadRef> {
 
 impl Base {
     pub fn new(layout: &Layout, board: &Board, opts: &Options) -> Result<Base, String> {
-        let wanted = agentee_core::route::wanted_nets(layout, &opts.nets);
+        let wanted = if opts.nets.is_empty() {
+            (0..layout.nets.len()).collect()
+        } else {
+            agentee_core::route::wanted_nets(layout, &opts.nets)
+        };
         if wanted.is_empty() {
             return Err("no net matches".into());
         }

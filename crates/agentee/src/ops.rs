@@ -1,6 +1,5 @@
 use agentee_core::calc::{self, TraceGeometry};
 use agentee_core::project::{ItemRef, Kind, Project};
-use agentee_core::route::OldCopper;
 use agentee_core::units::{Amps, Kelvin, Length, Ohms};
 use agentee_core::{Diagnostic, Severity};
 use serde_json::{Value, json};
@@ -1099,14 +1098,28 @@ pub fn impedance(q: &ImpedanceQuery) -> Result<Value, String> {
     Ok(v)
 }
 
-/// The text of a layout file without the tracks and vias of `nets`.
-fn without_copper(text: &str, nets: &[&str]) -> Result<String, String> {
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum OldCopper {
+    Keep,
+    Replace,
+    ReplaceAnyway,
+}
+
+impl OldCopper {
+    pub fn new(reroute: bool, allow_worse: bool) -> Self {
+        match (reroute, allow_worse) {
+            (false, _) => OldCopper::Keep,
+            (true, false) => OldCopper::Replace,
+            (true, true) => OldCopper::ReplaceAnyway,
+        }
+    }
+}
+
+fn without_copper(text: &str, gone: impl Fn(&str) -> bool) -> Result<String, String> {
     let mut doc: toml_edit::DocumentMut = text.parse().map_err(|e| format!("{e}"))?;
     for key in ["tracks", "vias"] {
         if let Some(arr) = doc.get_mut(key).and_then(|v| v.as_array_of_tables_mut()) {
-            arr.retain(|t| {
-                !t.get("net").and_then(|v| v.as_str()).is_some_and(|n| nets.contains(&n))
-            });
+            arr.retain(|t| !gone(t.get("net").and_then(|v| v.as_str()).unwrap_or("")));
         }
     }
     Ok(doc.to_string())
@@ -1155,28 +1168,30 @@ pub fn route(
             result
         }
         OldCopper::Replace | OldCopper::ReplaceAnyway => {
+            let gone = |net: &str| match layout.nets.iter().position(|n| n.name == net) {
+                Some(n) => wanted.contains(&n),
+                None => opts.nets.iter().any(|g| agentee_core::layout::glob(g, net)),
+            };
             let path = &entry.path;
             let read =
                 || std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()));
             let before = read()?;
-            let bare = without_copper(&before, &names)?;
+            let bare = without_copper(&before, gone)?;
             let inputs = p.layout_inputs(i)?;
             let open = inputs.resolve(&bare)?.item;
             let result = agentee_layout::autoroute::route(&open, &board.item, opts)?;
             let after = bare + &route_text(&header, &result);
             let routed = inputs.resolve(&after)?.item;
-            if routed.unrouted() > layout.unrouted() {
-                worse = layout
-                    .nets
-                    .iter()
-                    .zip(&routed.nets)
-                    .filter(|(was, is)| is.unrouted > was.unrouted)
-                    .map(|(was, is)| {
-                        json!({ "net": is.name, "open_before": was.unrouted, "open_after": is.unrouted })
-                    })
-                    .collect();
-                written &= old == OldCopper::ReplaceAnyway;
-            }
+            worse = layout
+                .nets
+                .iter()
+                .zip(&routed.nets)
+                .filter(|(was, is)| is.unrouted > was.unrouted)
+                .map(|(was, is)| {
+                    json!({ "net": is.name, "open_before": was.unrouted, "open_after": is.unrouted })
+                })
+                .collect();
+            written &= worse.is_empty() || old == OldCopper::ReplaceAnyway;
             if written {
                 if read()? != before {
                     return Err(format!(
@@ -1202,7 +1217,7 @@ pub fn route(
     });
     if write && !written {
         report["not_written"] = json!(
-            "the board would have more open connections than now, see `worse`; `--allow-worse` writes it anyway"
+            "the nets in `worse` would have more open connections than before; `--allow-worse` (MCP `allow_worse`) writes it anyway"
         );
     }
     Ok(report)

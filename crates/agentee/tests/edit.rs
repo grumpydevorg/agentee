@@ -1133,8 +1133,30 @@ fn a_reroute_writes_a_worse_board_only_when_told_to() {
 }
 
 #[test]
+fn a_reroute_does_not_trade_one_open_net_for_another() {
+    let d = lna_copy("reroutetrade");
+    let mut doc: toml_edit::DocumentMut = sch(&d, "lna.pcb.toml").parse().unwrap();
+    let tracks = doc["tracks"].as_array_of_tables_mut().unwrap();
+    tracks.retain(|t| t.get("net").and_then(|v| v.as_str()) != Some("LED_A"));
+    let before = doc.to_string();
+    std::fs::write(d.join("lna.pcb.toml"), &before).unwrap();
+    let args = ["route", "lna", "--nets", "*", "--reroute", "--layers", "F.Cu"];
+    let (out, err, ok) = run(&d, &args);
+    let report: serde_json::Value =
+        serde_json::from_str(&out).unwrap_or_else(|e| panic!("{e}: {err}"));
+    let worse: Vec<&str> =
+        report["worse"].as_array().unwrap().iter().filter_map(|n| n["net"].as_str()).collect();
+    assert!(!ok && report["written"] == false, "{out}");
+    assert_eq!(worse, ["VCC"], "LED_A was open and is joined now");
+    assert!(sch(&d, "lna.pcb.toml") == before, "the file changed");
+}
+
+#[test]
 fn a_reroute_replaces_the_nets_it_routes_and_no_plane_net() {
     let d = lna_copy("rerouteplane");
+    let stray =
+        "\n[[tracks]]\nnet = \"RENAMED\"\nlayer = \"F.Cu\"\npoints = [[1.0, 1.0], [2.0, 1.0]]\n";
+    std::fs::write(d.join("lna.pcb.toml"), sch(&d, "lna.pcb.toml") + stray).unwrap();
     let nets = |of_plane: bool| -> Vec<String> {
         let text = sch(&d, "lna.pcb.toml");
         let doc: toml_edit::DocumentMut = text.parse().unwrap();
@@ -1146,14 +1168,15 @@ fn a_reroute_replaces_the_nets_it_routes_and_no_plane_net() {
             .filter(|t| t.contains("net = \"GND\"") == of_plane)
             .collect()
     };
-    let (ground, signals) = (nets(true), nets(false));
-    assert!(!ground.is_empty() && !signals.is_empty());
+    let ground = nets(true);
+    assert!(!ground.is_empty());
     let (out, err, ok) = run(&d, &["route", "lna", "--nets", "*", "--reroute"]);
     assert!(ok, "{out}{err}");
     let report: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert!(report["routed"].as_u64() > Some(0) && report["routed"] == report["connections"]);
     assert_eq!(report["left_to_planes"], serde_json::json!(["GND"]));
     assert_eq!(nets(true), ground);
-    assert_ne!(nets(false), signals);
+    assert!(!nets(false).iter().any(|t| t.contains("RENAMED")), "copper of a net that is gone");
 }
 
 #[test]

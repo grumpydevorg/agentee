@@ -1,7 +1,6 @@
 use crate::ops;
 use agentee_core::Severity;
 use agentee_core::project::Kind;
-use agentee_core::route::OldCopper;
 use agentee_view::RenderOptions;
 use base64::Engine;
 use serde_json::{Value, json};
@@ -205,8 +204,8 @@ fn tools() -> Value {
                 "via_cost": { "type": "number", "default": 3.0 },
                 "bend_cost": { "type": "number", "default": 0.1, "description": "mm of track per 45 degree bend, three times that for 90" },
                 "via_in_pad": { "type": "boolean", "description": "allow vias fully inside SMD pads (filled and capped); by default vias keep off every SMD pad" },
-                "reroute": { "type": "boolean", "description": "replace these nets' tracks and vias, a plane net only when named exactly; nothing is written when the board would have more open connections than before" },
-                "allow_worse": { "type": "boolean", "description": "with reroute, write the board also when it has more open connections than before" },
+                "reroute": { "type": "boolean", "description": "replace these nets' tracks and vias, a plane net only when named exactly; nothing is written when a net would have more open connections than before" },
+                "allow_worse": { "type": "boolean", "description": "with reroute, write the board also when a net has more open connections than before" },
                 "dry_run": { "type": "boolean" },
             }), &["name", "nets"]),
         },
@@ -757,11 +756,7 @@ fn call(root: &Path, name: &str, a: &Value) -> Result<Value, String> {
                     .unwrap_or_default()
             };
             let nets = split("nets");
-            let old = match (flag(a, "reroute"), flag(a, "allow_worse")) {
-                (false, _) => OldCopper::Keep,
-                (true, false) => OldCopper::Replace,
-                (true, true) => OldCopper::ReplaceAnyway,
-            };
+            let old = ops::OldCopper::new(flag(a, "reroute"), flag(a, "allow_worse"));
             let opts = agentee_core::route::RouteOptions {
                 nets,
                 layers: split("layers"),
