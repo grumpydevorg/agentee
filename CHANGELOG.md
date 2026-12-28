@@ -15,6 +15,8 @@ All notable changes to agentee are listed here. The format follows
 - Unrouted pads, dropped routes, unplaced parts, overlapping symbols and thin silk now say what
   to change.
 - `layout` lists the connections it left open, naming the pads.
+- `route` and `layout` end tracks at the centre of large square and round pads again, not just
+  inside their edge.
 
 ## [0.6.0] - 2026-12-28
 
