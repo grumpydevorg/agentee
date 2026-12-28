@@ -999,6 +999,52 @@ fn removing_the_first_pin_leaves_the_list_tidy() {
     assert!(text.contains("no_connect = [\"R2.2\"]"), "{text}");
 }
 
+fn lna_copy(tag: &str) -> PathBuf {
+    let lna = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/lna");
+    let d = dir(tag);
+    for sub in ["", "symbols", "footprints"] {
+        for f in std::fs::read_dir(lna.join(sub)).unwrap().map(|e| e.unwrap().path()) {
+            if f.is_file() {
+                std::fs::copy(&f, d.join(sub).join(f.file_name().unwrap())).unwrap();
+            }
+        }
+    }
+    d
+}
+
+#[test]
+fn a_reroute_that_fails_leaves_the_file_alone() {
+    let d = lna_copy("reroutefails");
+    let before = sch(&d, "lna.pcb.toml");
+    let (out, err, ok) = run(&d, &["route", "lna", "--nets", "*", "--reroute", "--via", "typo"]);
+    assert!(!ok && err.contains("`typo` is not a via"), "{out}{err}");
+    assert!(sch(&d, "lna.pcb.toml") == before, "the file changed");
+}
+
+#[test]
+fn a_reroute_replaces_the_nets_it_routes_and_no_plane_net() {
+    let d = lna_copy("rerouteplane");
+    let nets = |of_plane: bool| -> Vec<String> {
+        let text = sch(&d, "lna.pcb.toml");
+        let doc: toml_edit::DocumentMut = text.parse().unwrap();
+        ["tracks", "vias"]
+            .iter()
+            .filter_map(|k| doc.get(k)?.as_array_of_tables())
+            .flat_map(|a| a.iter())
+            .map(|t| t.to_string())
+            .filter(|t| t.contains("net = \"GND\"") == of_plane)
+            .collect()
+    };
+    let (ground, signals) = (nets(true), nets(false));
+    assert!(!ground.is_empty() && !signals.is_empty());
+    let (out, err, ok) = run(&d, &["route", "lna", "--nets", "*", "--reroute"]);
+    assert!(ok, "{out}{err}");
+    let report: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(report["left_to_planes"], serde_json::json!(["GND"]));
+    assert_eq!(nets(true), ground);
+    assert_ne!(nets(false), signals);
+}
+
 #[test]
 fn neck_changes_the_right_track_after_one_with_an_error() {
     let d = dir("neckentry");

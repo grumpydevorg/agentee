@@ -10,6 +10,7 @@ All notable changes to agentee are listed here. The format follows
 - `edit pcb untrack` takes `--layer`.
 
 ### Changed
+- `route` reports the nets a glob left to their pour as `left_to_planes`, and `--dry-run` with `--reroute` routes without the old copper.
 - `edit pcb untrack X,Y X,Y` refuses a span that has tracks on more than one layer instead of cutting all of them.
 - `fab` refuses a layout when its board, its schematic, or a symbol or footprint it uses has errors, not only the layout itself.
 - `route connection` in `agentee view` uses the same router as `agentee route`. It is faster.
@@ -20,6 +21,8 @@ All notable changes to agentee are listed here. The format follows
 - `agentee view` runs one job at a time and takes no edits while the placer or the layout engine works out a new layout.
 
 ### Fixed
+- `route --nets '*' --reroute` no longer deletes the tracks and vias of plane nets, which it does not route again.
+- `route --reroute` no longer deletes the old tracks when routing fails, as with a mistyped via name.
 - Saving in `agentee view` no longer overwrites a layout file that changed on disk; it asks which version to keep.
 - A layout engine or placer result no longer hides a change made to the file while it ran.
 - A crash in the router, placer or layout engine no longer leaves the editor paused, and one in the new layout or part dialogs no longer leaves them busy for good.

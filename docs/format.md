@@ -1606,8 +1606,9 @@ to its budget cost more connections than it saved errors.
 `--via-cost` is what a layer change costs in mm of track (default 3, times the via's `cost`) and
 `--bend-cost` what each 45 degree bend costs (default 0.1). `--via-in-pad` (MCP `via_in_pad`) lets
 a via sit wholly inside an SMD pad of its net with a drill of at most `max_filled_via_drill`.
-Copper that is already there never moves unless `--reroute` is given, which deletes the named nets'
-tracks and vias first. A track ends at the centre of its pad, or just inside a long pad it enters
+Copper that is already there never moves unless `--reroute` is given, which replaces the tracks and
+vias of the nets it routes. The file changes once, when the router is done, so an error leaves it
+as it was. A track ends at the centre of its pad, or just inside a long pad it enters
 from the end, so the pad does not count as track length. A track wider than its pad runs
 in at full width as long as that keeps clearance; `agentee neck` narrows such ends afterwards.
 When a few connections fail, route them again together with the nets around them and `--reroute`,
@@ -1619,7 +1620,8 @@ one ratsnest line, leaves the rest of the net open, and necks the new tracks lik
 
 A net with a `[[zones]]` entry is a plane net. A glob in `--nets` never matches it, so
 `--nets '*'` routes every signal and supply that has no pour and leaves ground to the planes;
-name the net exactly to route it with tracks anyway. Vias placed by `[[stitching]]` rules are not
+name the net exactly to route it with tracks anyway. The report lists the nets a glob left out as
+`left_to_planes`; `connections` and `routed` do not count them. Vias placed by `[[stitching]]` rules are not
 obstacles to the router: the rule places them again around the new copper.
 
 `agentee tie NAME [--nets GND] [--dry-run]` (MCP `tie`) connects each SMD pad of a plane net to

@@ -3,7 +3,7 @@
 
 use crate::board::Board;
 use crate::geom::P;
-use crate::layout::Layout;
+use crate::layout::{Layout, glob};
 use serde::Serialize;
 
 pub struct RouteOptions {
@@ -28,6 +28,27 @@ impl Default for RouteOptions {
             via_in_pad: false,
         }
     }
+}
+
+/// The nets that `patterns` ask a router for. A glob leaves the plane nets to their pour; only
+/// its own name takes one. Without patterns it is every net.
+pub fn wanted_nets(layout: &Layout, patterns: &[String]) -> Vec<usize> {
+    let planes = crate::tie::plane_nets(layout);
+    (0..layout.nets.len())
+        .filter(|&n| {
+            let name = &layout.nets[n].name;
+            patterns.is_empty()
+                || patterns.iter().any(|g| g == name)
+                || (!planes.contains(&n) && patterns.iter().any(|g| glob(g, name)))
+        })
+        .collect()
+}
+
+/// What happens to the copper that the nets already have.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OldCopper {
+    Keep,
+    Replace,
 }
 
 #[derive(Clone, Debug, Serialize)]

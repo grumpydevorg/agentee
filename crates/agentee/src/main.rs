@@ -10,6 +10,7 @@ mod templates;
 
 use agentee_core::Severity;
 use agentee_core::project::Kind;
+use agentee_core::route::OldCopper;
 use clap::{Parser, Subcommand, ValueEnum};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -1309,11 +1310,8 @@ fn run(cli: Cli) -> Result<bool, String> {
             reroute,
             dry_run,
         } => {
-            if reroute && !dry_run {
-                let p = ops::load(&project)?;
-                ops::unroute(&p, &name, &nets)?;
-            }
             let p = ops::load(&project)?;
+            let old = if reroute { OldCopper::Replace } else { OldCopper::Keep };
             let opts = agentee_core::route::RouteOptions {
                 nets,
                 layers,
@@ -1323,7 +1321,7 @@ fn run(cli: Cli) -> Result<bool, String> {
                 bend_cost,
                 via_in_pad,
             };
-            let r = ops::route(&p, &name, &opts, !dry_run)?;
+            let r = ops::route(&p, &name, &opts, old, !dry_run)?;
             let ok = r["failed"].as_array().is_some_and(|f| f.is_empty());
             print_json(&r);
             Ok(ok)

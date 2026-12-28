@@ -1,21 +1,9 @@
 use crate::negotiate;
 use agentee_core::board::Board;
 use agentee_core::geom::P;
-use agentee_core::layout::{Layout, Track, TrackSource, Via, glob};
+use agentee_core::layout::{Layout, Track, TrackSource, Via};
 use agentee_core::neck::{NeckOptions, neck};
 use agentee_core::route::{self, RouteOptions, RouteResult, RoutedTrack};
-
-fn targets(layout: &Layout, nets: &[String]) -> Vec<String> {
-    let planes = agentee_core::tie::plane_nets(layout);
-    (0..layout.nets.len())
-        .filter(|&n| {
-            let name = &layout.nets[n].name;
-            nets.iter().any(|g| g == name)
-                || (!planes.contains(&n) && nets.iter().any(|g| glob(g, name)))
-        })
-        .map(|n| layout.nets[n].name.clone())
-        .collect()
-}
 
 fn held(layout: &Layout, board: &Board, r: RouteResult) -> RouteResult {
     route::drop_spare_vias(layout, board, route::hold_to_rules(layout, board, r))
@@ -70,12 +58,11 @@ pub fn join_pads(
 }
 
 pub fn route(layout: &Layout, board: &Board, opts: &RouteOptions) -> Result<RouteResult, String> {
-    let nets = targets(layout, &opts.nets);
-    if nets.is_empty() {
+    if opts.nets.is_empty() {
         return Err("no net matches".into());
     }
     let n = negotiate::Options {
-        nets,
+        nets: opts.nets.clone(),
         layers: opts.layers.clone(),
         via: opts.via.clone(),
         grid: opts.grid,
