@@ -337,10 +337,11 @@ first that reaches the pad's layer, and the router picks, at each layer change, 
 listed via whose layers hold both ends (`cost` times `--via-cost`, ties go to the via
 that spans fewer layers), so with `["std", "uvia-top"]` a change from F.Cu to In1.Cu takes the
 microvia and a change to In2.Cu the through via. The board's other vias are there for the changes
-the listed ones do not make, at a higher cost. It never stacks vias, also where
-`stacked_microvias` would allow it: two layer changes in a row are staggered. A class via the
-lamination cannot drill is left out; a class with none left, or `--via` naming only such vias,
-fails with the spans the lamination drills.
+the listed ones do not make, at a higher cost. Where it takes two vias to change layer, it
+staggers them. With `stacked_microvias` it puts one microvia on another where staggered ones do
+not fit, two at most, and only on one whose `fill` is a filled type. It does not put a microvia
+on a buried via by itself. A class via the lamination cannot drill is left out; a class with none
+left, or `--via` naming only such vias, fails with the spans the lamination drills.
 
 ### Rules
 

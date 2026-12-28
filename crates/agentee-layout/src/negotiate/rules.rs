@@ -1,5 +1,5 @@
 use super::Options;
-use agentee_core::board::Board;
+use agentee_core::board::{Board, Via, ViaFill, ViaKind};
 use agentee_core::geom::{self, P};
 use agentee_core::layout::Layout;
 use agentee_core::place;
@@ -41,16 +41,21 @@ impl ViaOpt {
     }
 }
 
-/// One via of a ladder: its place in `NetRule::vias`, the layer it reaches, and how far its
-/// centre is from the via before it.
+/// What stacking a via costs on top of it, in vias. It is the last resort: a stack is less
+/// reliable than vias side by side.
+const STACK_COST: f32 = 2.0;
+
+/// One via of a ladder: its place in `NetRule::vias`, the layer it reaches, how far its centre
+/// is from the via before it, and its cost on top of the via's own, in vias.
 #[derive(Clone, Copy, Debug)]
 pub struct Rung {
     pub via: usize,
     pub layer: usize,
     pub gap: f64,
+    pub extra: f32,
 }
 
-/// A change of layer that takes several vias side by side, as a microvia next to a buried via.
+/// A change of layer that takes several vias, each beside or on the one before it.
 /// It is one move of the search: a cell keeps its cheapest way in only, which is a via right
 /// there, and from that no second via fits.
 #[derive(Clone, Debug)]
@@ -130,6 +135,8 @@ pub struct Rules {
     pub nets: Vec<Option<NetRule>>,
     pub buckets: Vec<Bucket>,
     pub via_buckets: Vec<ViaBucket>,
+    /// The pairs of `vias` that may be stacked, both ways round.
+    stacks: Vec<(usize, usize)>,
     pub slack: f64,
     hole_gap: f64,
     pub hole_cu: f64,
@@ -170,6 +177,35 @@ fn plane_cover(layout: &Layout) -> Vec<Vec<(usize, f64)>> {
 
 pub fn um(v: f64) -> u16 {
     (v * 1000.0).round().clamp(0.0, 65534.0) as u16
+}
+
+/// Whether the router may put one of two vias on the other: single microvias that meet on a
+/// layer, where the board allows it, the one underneath is filled with metal and is drilled no
+/// later than the one on top.
+fn may_stack(board: &Board, a: &Via, b: &Via, copper: &[String]) -> bool {
+    let single = |v: &Via| v.kind == ViaKind::Microvia && !v.stacked;
+    if !board.rules.stacked_microvias || !single(a) || !single(b) {
+        return false;
+    }
+    let (sa, sb) = (a.span(copper), b.span(copper));
+    let (upper, lower) = match (sa.1 == sb.0, sb.1 == sa.0) {
+        (true, _) => ((a, sa), (b, sb)),
+        (_, true) => ((b, sb), (a, sa)),
+        _ => return false,
+    };
+    let fits = |under: &Via, top: &Via| {
+        let order = |v: &Via| board.stackup.drill_order(&v.from, &v.to, v.drill_kind, v.stacked);
+        let filled = matches!(
+            under.fill,
+            Some(ViaFill::Filled | ViaFill::FilledCovered | ViaFill::FilledCapped)
+        );
+        filled && order(under).zip(order(top)).is_some_and(|(u, t)| u.1 <= t.0)
+    };
+    match upper.1.0.cmp(&(copper.len() - 1 - lower.1.1)) {
+        std::cmp::Ordering::Less => fits(lower.0, upper.0),
+        std::cmp::Ordering::Greater => fits(upper.0, lower.0),
+        std::cmp::Ordering::Equal => fits(lower.0, upper.0) && fits(upper.0, lower.0),
+    }
 }
 
 impl Rules {
@@ -215,7 +251,7 @@ impl Rules {
         for (via, &k) in vias.iter().enumerate() {
             let o = &self.vias[k];
             let start = if down { o.hole.from } else { o.hole.to };
-            let gap = match last {
+            let beside = match last {
                 None => 0.0,
                 Some(_) if start != at => continue,
                 Some(r) => self.apart(&self.vias[vias[r.via]].hole, &o.hole) + spare,
@@ -223,18 +259,24 @@ impl Rules {
             if !o.layers.contains(&at) {
                 continue;
             }
-            for &layer in o.layers.iter().filter(|&&l| if down { l > at } else { l < at }) {
-                rungs.push(Rung { via, layer, gap });
-                if let [first, rest @ ..] = &rungs[..]
-                    && !rest.is_empty()
-                {
-                    out.push(Ladder { from, first: *first, rest: rest.to_vec() });
+            // Two high at most: a taller stack is known to crack.
+            let on =
+                last.is_some_and(|r| r.extra == 0.0 && self.stacks.contains(&(vias[r.via], k)));
+            let places = [Some((beside, 0.0)), on.then_some((0.0, STACK_COST))];
+            for (gap, extra) in places.into_iter().flatten() {
+                for &layer in o.layers.iter().filter(|&&l| if down { l > at } else { l < at }) {
+                    rungs.push(Rung { via, layer, gap, extra });
+                    if let [first, rest @ ..] = &rungs[..]
+                        && !rest.is_empty()
+                    {
+                        out.push(Ladder { from, first: *first, rest: rest.to_vec() });
+                    }
+                    let end = if down { o.hole.to } else { o.hole.from };
+                    if layer == end && track[layer] {
+                        self.climb(vias, track, spare, (from, down), rungs, out);
+                    }
+                    rungs.pop();
                 }
-                let end = if down { o.hole.to } else { o.hole.from };
-                if layer == end && track[layer] {
-                    self.climb(vias, track, spare, (from, down), rungs, out);
-                }
-                rungs.pop();
             }
         }
     }
@@ -259,11 +301,14 @@ impl Rules {
                 return Err(format!("`{v}` is not a via of the board"));
             }
         }
+        let drilled: Vec<_> =
+            board.vias.iter().filter(|v| board.stackup.drills_via(v).is_ok()).collect();
+        let stacks = (0..drilled.len())
+            .flat_map(|a| (0..drilled.len()).map(move |b| (a, b)))
+            .filter(|&(a, b)| may_stack(board, drilled[a], drilled[b], copper))
+            .collect();
         let mut vias = Vec::new();
-        for v in &board.vias {
-            if board.stackup.drills_via(v).is_err() {
-                continue;
-            }
+        for v in drilled {
             vias.push(ViaOpt {
                 name: v.name.clone(),
                 layers: v.copper_layers(copper).iter().filter_map(|c| layer_of(c)).collect(),
@@ -281,6 +326,7 @@ impl Rules {
             nets: (0..layout.nets.len()).map(|_| None).collect(),
             buckets: Vec::new(),
             via_buckets: Vec::new(),
+            stacks,
             slack,
             hole_gap: r.min_hole_to_hole.to_mm(),
             hole_cu: r.min_via_hole_to_copper.to_mm(),

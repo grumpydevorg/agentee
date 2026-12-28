@@ -1523,46 +1523,62 @@ fn the_router_uses_no_via_the_lamination_cannot_drill() {
     }
 }
 
-#[test]
-fn the_router_staggers_microvias_in_a_tight_spot() {
+/// Routes out of a pad with copper around it, `half` mm away on In1.Cu, with one microvia to
+/// In1.Cu and one from there to In2.Cu, filled as `under` says. Gives the distances between the
+/// vias, or `None` when there is no way out.
+fn out_of_a_tight_spot(half: f64, stack: bool, under: &str) -> Option<Vec<f64>> {
     let ring = |layer: &str, half: f64| {
         let (a, b, c, d) = (6.0 - half, 6.0 + half, 5.0 - half, 5.0 + half);
         track("B", layer, &format!("[[{a}, {c}], [{b}, {c}], [{b}, {d}], [{a}, {d}], [{a}, {c}]]"))
     };
-    let micro = |name: &str, from: &str, to: &str| {
+    let micro = |name: &str, from: &str, to: &str, fill: &str| {
         format!(
             "[[vias]]\nname = \"{name}\"\ndrill = \"0.1mm\"\ndiameter = \"0.25mm\"\n\
-             type = \"microvia\"\nfill = \"filled_capped\"\nfrom = \"{from}\"\nto = \"{to}\"\n"
+             type = \"microvia\"\nfill = \"{fill}\"\nfrom = \"{from}\"\nto = \"{to}\"\n"
         )
     };
-    let vias = format!("{}{}", micro("u1", "F.Cu", "In1.Cu"), micro("u2", "In1.Cu", "In2.Cu"));
-    for half in [1.2, 0.8] {
-        let p = load(&Fixture {
-            preset: "hdi-8l-2n2",
-            board: &format!("{HDI_VIAS}{vias}"),
-            parts: &[("R1", "TWO", [5.0, 5.0]), ("R2", "TWO", [24.0, 5.0])],
-            nets: &[("A", &["R1.2", "R2.1"]), ("B", &["R1.1"])],
-            pcb: &format!("{}{}", ring("F.Cu", 0.85), ring("In1.Cu", half)),
-            ..Default::default()
-        });
-        let opts = agentee_core::route::RouteOptions {
-            nets: vec!["A".into()],
-            layers: vec!["F.Cu".into(), "In1.Cu".into(), "In2.Cu".into()],
-            grid: 0.05,
-            via: vec!["u1".into(), "u2".into()],
-            via_in_pad: true,
-            ..Default::default()
-        };
-        let r = agentee_layout::autoroute::route(&p.layouts[0].item, &p.boards[0].item, &opts);
-        let r = r.unwrap();
-        assert!(r.routed == 1, "{half}: {:?}", r.failed);
-        for (i, a) in r.vias.iter().enumerate() {
-            for b in &r.vias[..i] {
-                let d = agentee_core::geom::dist(a.at, b.at);
-                assert!(d >= 0.1 - 1e-6, "{half}: {} and {} overlap at {d}", a.via, b.via);
-            }
-        }
+    let p = load(&Fixture {
+        preset: "hdi-8l-2n2",
+        board: &format!(
+            "{HDI_VIAS}stacked_microvias = {stack}\n{}{}",
+            micro("u1", "F.Cu", "In1.Cu", "filled_capped"),
+            micro("u2", "In1.Cu", "In2.Cu", under)
+        ),
+        parts: &[("R1", "TWO", [5.0, 5.0]), ("R2", "TWO", [24.0, 5.0])],
+        nets: &[("A", &["R1.2", "R2.1"]), ("B", &["R1.1"])],
+        pcb: &format!("{}{}", ring("F.Cu", 0.85), ring("In1.Cu", half)),
+        ..Default::default()
+    });
+    let opts = agentee_core::route::RouteOptions {
+        nets: vec!["A".into()],
+        layers: vec!["F.Cu".into(), "In1.Cu".into(), "In2.Cu".into()],
+        grid: 0.05,
+        via: vec!["u1".into(), "u2".into()],
+        via_in_pad: true,
+        ..Default::default()
+    };
+    let r = agentee_layout::autoroute::route(&p.layouts[0].item, &p.boards[0].item, &opts).unwrap();
+    let apart = r.vias.iter().enumerate().flat_map(|(i, a)| {
+        r.vias[..i].iter().map(|b| agentee_core::geom::dist(a.at, b.at)).collect::<Vec<_>>()
+    });
+    (r.routed == 1).then(|| apart.collect())
+}
+
+#[test]
+fn the_router_staggers_microvias_in_a_tight_spot() {
+    for (half, stack) in [(1.2, false), (0.8, false), (1.2, true), (0.8, true)] {
+        let apart = out_of_a_tight_spot(half, stack, "filled_capped");
+        let apart = apart.unwrap_or_else(|| panic!("no way out at {half}"));
+        assert!(apart.iter().all(|&d| d >= 0.1 - 1e-6), "{half}, {stack}: {apart:?}");
     }
+}
+
+#[test]
+fn the_router_stacks_filled_microvias_where_staggered_ones_do_not_fit() {
+    let apart = out_of_a_tight_spot(0.45, true, "filled_capped").unwrap();
+    assert!(apart.iter().any(|&d| d < 1e-6), "{apart:?}");
+    assert_eq!(out_of_a_tight_spot(0.45, false, "filled_capped"), None);
+    assert_eq!(out_of_a_tight_spot(0.45, true, "plugged"), None);
 }
 
 #[test]

@@ -553,7 +553,8 @@ impl Query<'_> {
                 if !lands(rung.layer, x, y) {
                     return None;
                 }
-                cost += via_cost(rung.via, l, rung.layer, x, y)?;
+                cost +=
+                    via_cost(rung.via, l, rung.layer, x, y)? + rung.extra * self.via_cost as f32;
                 l = rung.layer;
             }
             Some((l * area + y * ww + x, cost))

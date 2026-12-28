@@ -12,7 +12,9 @@ All notable changes to agentee are listed here. The format follows
 ### Changed
 - `edit pcb untrack X,Y X,Y` refuses a span that has tracks on more than one layer instead of cutting all of them.
 - `fab` refuses a layout when its board, its schematic, or a symbol or footprint it uses has errors, not only the layout itself.
-- `route connection` in `agentee view` uses the same router as `agentee route`. It is faster, and it staggers microvias also where the fab stacks them.
+- `route connection` in `agentee view` uses the same router as `agentee route`. It is faster.
+- `route` puts one microvia on another where `stacked_microvias` is on, the one underneath is filled and staggered ones do not fit. It never stacked them before.
+- `route connection` in `agentee view` no longer puts a microvia on a buried via, or on one that is not filled.
 - `route` and `layout` fail when none of the vias of a net's class, or none named with `--via`, can be drilled in the lamination, instead of taking another via of the board.
 - `check` reports two boards, schematics or layouts of the same name as an error, since only the first is ever used.
 - `agentee view` runs one job at a time and takes no edits while the placer or the layout engine works out a new layout.
