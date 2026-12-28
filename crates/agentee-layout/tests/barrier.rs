@@ -146,19 +146,21 @@ fn agentee_route_keeps_the_barrier_from_a_pad_in_another_domain() {
         grid: 0.1,
         ..Default::default()
     };
-    let r = agentee_core::route::route(&p.layouts[0].item, &p.boards[0].item, &opts).unwrap();
     let _ = std::fs::remove_dir_all(&dir);
-    assert_eq!(r.routed, 1, "{:?}", r.failed);
-    let pad = [[14.5, 9.0], [15.5, 9.0], [15.5, 10.0], [14.5, 10.0]];
-    let closest = r
-        .tracks
-        .iter()
-        .map(|t| {
-            agentee_core::geom::polyline_polygon_distance(&t.points, &pad)
-                - t.width.unwrap_or(0.25) / 2.0
-        })
-        .fold(f64::MAX, f64::min);
-    assert!(closest >= 4.0 - 0.05, "the track runs {closest:.2} mm from the other domain's pad");
+    for route in [agentee_core::route::route, agentee_layout::autoroute::route] {
+        let r = route(&p.layouts[0].item, &p.boards[0].item, &opts).unwrap();
+        assert_eq!(r.routed, 1, "{:?}", r.failed);
+        let pad = [[14.5, 9.0], [15.5, 9.0], [15.5, 10.0], [14.5, 10.0]];
+        let closest = r
+            .tracks
+            .iter()
+            .map(|t| {
+                agentee_core::geom::polyline_polygon_distance(&t.points, &pad)
+                    - t.width.unwrap_or(0.25) / 2.0
+            })
+            .fold(f64::MAX, f64::min);
+        assert!(closest >= 4.0 - 0.05, "the track runs {closest:.2} mm from the other pad");
+    }
 }
 
 fn placed_gap(board: &str) -> f64 {

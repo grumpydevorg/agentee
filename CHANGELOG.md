@@ -6,6 +6,9 @@ All notable changes to agentee are listed here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+- `route` with only some nets named goes around pads across an isolation barrier instead of dropping the track.
+
 ## [0.5.1] - 2026-12-23
 
 ### Fixed
