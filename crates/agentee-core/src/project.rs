@@ -28,6 +28,9 @@ pub enum Kind {
 }
 
 impl Kind {
+    pub const ALL: [Kind; 6] =
+        [Kind::Board, Kind::Symbol, Kind::Footprint, Kind::Schematic, Kind::Layout, Kind::Sim];
+
     pub fn of(path: &Path) -> Option<Kind> {
         let name = path.file_name()?.to_str()?;
         if name.ends_with(BOARD_EXT) {
@@ -236,12 +239,10 @@ impl Project {
             (path.to_path_buf(), v)
         } else {
             if Kind::of(path).is_none() {
+                let [most @ .., last] = Kind::ALL.map(Kind::ext);
                 return Err(std::io::Error::new(
                     std::io::ErrorKind::InvalidInput,
-                    format!(
-                        "{} is not a {BOARD_EXT}, {SYMBOL_EXT} or {FOOTPRINT_EXT} file",
-                        path.display()
-                    ),
+                    format!("not a {} or {last} file", most.join(", ")),
                 ));
             }
             (path.parent().unwrap_or(Path::new(".")).to_path_buf(), vec![path.to_path_buf()])
@@ -1105,6 +1106,16 @@ impl Project {
             .chain((0..self.symbols.len()).map(ItemRef::Symbol))
             .chain((0..self.footprints.len()).map(ItemRef::Footprint))
             .collect()
+    }
+
+    pub fn retain_file(&mut self, file: &Path) {
+        self.boards.retain(|e| e.path == file);
+        self.symbols.retain(|e| e.path == file);
+        self.footprints.retain(|e| e.path == file);
+        self.schematics.retain(|e| e.path == file);
+        self.layouts.retain(|e| e.path == file);
+        self.sims.retain(|e| e.path == file);
+        self.failures.retain(|d| d.file.as_deref() == Some(file));
     }
 
     pub fn diagnostics(&self) -> Vec<&Diagnostic> {
