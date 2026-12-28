@@ -621,15 +621,19 @@ impl Grid {
             && self.iso_ok(i, net, need.q)
     }
 
+    /// Room left at a cell once the isolation gap to every other domain is taken off.
+    #[inline]
+    fn iso_room(&self, i: usize, net: u16) -> u16 {
+        if self.iso.is_empty() {
+            return u16::MAX;
+        }
+        self.domain(net).and_then(|d| self.iso[d].get(i)).copied().unwrap_or(u16::MAX)
+    }
+
     #[inline]
     fn iso_ok(&self, i: usize, net: u16, q: u16) -> bool {
-        if self.iso.is_empty() {
-            return true;
-        }
-        match self.domain(net) {
-            Some(d) => self.iso[d].is_empty() || self.iso[d][i] > q,
-            None => true,
-        }
+        let room = self.iso_room(i, net);
+        room == u16::MAX || room > q
     }
 
     #[inline]
@@ -664,6 +668,7 @@ impl Grid {
     }
 
     pub fn clearance_at(&self, i: usize, net: u16) -> (f64, f64) {
-        (self.d[i].foreign(net) as f64 / 1000.0, self.q[i].foreign(net) as f64 / 1000.0)
+        let q = self.q[i].foreign(net).min(self.iso_room(i, net));
+        (self.d[i].foreign(net) as f64 / 1000.0, q as f64 / 1000.0)
     }
 }

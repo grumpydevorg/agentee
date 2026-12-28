@@ -19,6 +19,7 @@ All notable changes to agentee are listed here. The format follows
 - A layout engine or placer result no longer hides a change made to the file while it ran.
 - A crash in the router, placer or layout engine no longer leaves the editor paused.
 - `load the file` with a file that does not parse shows the error instead of closing the window.
+- `route` with only some nets named goes around pads across an isolation barrier instead of dropping the track.
 
 ## [0.5.1] - 2026-12-23
 
