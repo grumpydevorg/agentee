@@ -973,6 +973,7 @@ fn layout_view(
     st: &mut PageState,
     mut ed: Option<&mut crate::edit::Editor>,
 ) {
+    let active = ed.as_deref().map(|e| e.layer.clone());
     if st.panels {
         ui.add_space(6.0);
         ui.horizontal_wrapped(|ui| {
@@ -1037,12 +1038,17 @@ fn layout_view(
     let bounds = st.region.unwrap_or(project.layouts[i].item.bounds());
     let busy = ed.as_deref().is_some_and(crate::engine::running);
     let (resp, xf) = st.view.show_with(ui, &bounds, 30.0, ed.is_some() && !busy);
-    let canvas =
-        crate::tools::Canvas { project, index: i, layers: &st.pcb_layers, ratsnest: st.ratsnest };
+    let shown = st.pcb_layers.clone();
+    let canvas = crate::tools::Canvas { project, index: i, layers: &shown, ratsnest: st.ratsnest };
     let hover = if st.interactive { resp.hover_pos() } else { None };
     if let Some(ed) = ed.as_deref_mut().filter(|_| !busy) {
         canvas.interact(ui, &resp, &xf, &mut st.view, ed);
         canvas.keys(ui, ed, hover.map(|h| xf.mm(h)), &xf, resp.hovered());
+    }
+    if let Some(e) = ed.as_deref()
+        && (e.draft.is_some() || active.as_ref() != Some(&e.layer))
+    {
+        st.pcb_layers.show(&e.layer);
     }
     let l = match &ed {
         Some(e) => e.layout(project, i),
