@@ -1,6 +1,6 @@
 use crate::negotiate;
 use agentee_core::board::Board;
-use agentee_core::layout::{Layout, glob};
+use agentee_core::layout::Layout;
 use agentee_core::route::{self, RouteOptions, RouteResult};
 
 pub fn needs_grid_router(opts: &RouteOptions) -> bool {
@@ -11,26 +11,9 @@ pub fn needs_grid_router(opts: &RouteOptions) -> bool {
         || !opts.class_order.is_empty()
 }
 
-fn targets(layout: &Layout, nets: &[String]) -> Vec<String> {
-    let planes = agentee_core::tie::plane_nets(layout);
-    (0..layout.nets.len())
-        .filter(|&n| {
-            let name = &layout.nets[n].name;
-            nets.iter().any(|g| g == name)
-                || (!planes.contains(&n) && nets.iter().any(|g| glob(g, name)))
-        })
-        .map(|n| layout.nets[n].name.clone())
-        .collect()
-}
-
-fn negotiated(
-    layout: &Layout,
-    board: &Board,
-    opts: &RouteOptions,
-    nets: Vec<String>,
-) -> Result<RouteResult, String> {
+fn negotiated(layout: &Layout, board: &Board, opts: &RouteOptions) -> Result<RouteResult, String> {
     let n = negotiate::Options {
-        nets,
+        nets: opts.nets.clone(),
         layers: opts.layers.clone(),
         via: opts.via.clone(),
         grid: opts.grid,
@@ -47,9 +30,8 @@ pub fn route(layout: &Layout, board: &Board, opts: &RouteOptions) -> Result<Rout
     if needs_grid_router(opts) {
         return route::route(layout, board, opts);
     }
-    let wanted = targets(layout, &opts.nets);
-    if wanted.is_empty() {
+    if opts.nets.is_empty() {
         return Err("no net matches".into());
     }
-    negotiated(layout, board, opts, wanted)
+    negotiated(layout, board, opts)
 }
