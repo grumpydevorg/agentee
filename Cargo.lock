@@ -1227,8 +1227,7 @@ dependencies = [
 [[package]]
 name = "egui_bench"
 version = "0.10.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bee65fbe33c76d6d6397ae3dab30c5e1c733e1cbb8af267c0d1ece8a680088d8"
+source = "git+https://github.com/v0l/egui_bench?rev=a68c5a114c53ed868f6ae1d8ceeb5b713194b9e4#a68c5a114c53ed868f6ae1d8ceeb5b713194b9e4"
 dependencies = [
  "bytemuck",
  "egui",
