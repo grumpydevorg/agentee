@@ -159,9 +159,6 @@ fn flatten(
     d: &mut Diags,
     routed: bool,
 ) -> (SchematicFile, Vec<crate::schematic::SheetFrame>) {
-    if file.sheets.is_empty() {
-        return (file.clone(), Vec::new());
-    }
     stack.push(file.name.clone());
     let mut sheets = Vec::new();
     for name in &file.sheets {

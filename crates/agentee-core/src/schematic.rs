@@ -246,6 +246,10 @@ impl SchematicFile {
             rails: BTreeMap::new(),
             analog: Vec::new(),
         };
+        let mut names = HashSet::new();
+        for n in self.nets.iter().filter(|n| !names.insert(&n.name)) {
+            d.error(format!("net {}", n.name), "net name is used twice, merge the pin lists");
+        }
         let mut seen: HashMap<String, (usize, &str, usize)> = HashMap::new();
         for (f, offset) in &sources {
             for p in &f.parts {
@@ -544,9 +548,6 @@ impl Schematic {
         let mut owner: HashMap<PinRef, usize> = HashMap::new();
         for (i, n) in self.nets.iter().enumerate() {
             let at = format!("net {}", n.name);
-            if self.nets.iter().filter(|m| m.name == n.name).count() > 1 {
-                d.error(&at, "net name is used twice, merge the pin lists");
-            }
             if n.pins.len() == 1 && !sheet {
                 d.warn(
                     &at,
