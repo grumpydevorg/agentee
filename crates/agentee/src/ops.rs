@@ -1122,6 +1122,12 @@ pub fn route(
         .filter(|n| !names.contains(n))
         .filter(|n| opts.nets.iter().any(|g| agentee_core::layout::glob(g, n)))
         .collect();
+    if names.is_empty() && !left_to_planes.is_empty() {
+        return Err(format!(
+            "only plane nets match: {}; a pour joins them, name one exactly to route it with tracks",
+            left_to_planes.join(", ")
+        ));
+    }
     let header = format!("agentee route {}", opts.nets.join(" "));
     let mut written = write;
     let mut worse = Vec::new();

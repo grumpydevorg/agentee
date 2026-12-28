@@ -1659,6 +1659,8 @@ fn two_microvias_never_overlap_in_part() {
         TightSpot { half: 0.465, ..small },
         TightSpot { half: 0.49, at: off, ..small },
         TightSpot { half: 0.65, at: off, ..small },
+        TightSpot { at: off, ..TIGHT },
+        TightSpot { at: [5.013, 5.037], ..TIGHT },
     ];
     let stacked = [
         TightSpot { half: 0.45, stack: true, ..small },

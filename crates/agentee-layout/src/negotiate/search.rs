@@ -151,11 +151,30 @@ struct Slot {
     parent: u32,
     stamp: u32,
     dir: u8,
+    /// Whether steps to other cells were worked out from here.
+    left: bool,
     via: LastVia,
 }
 
-const FRESH: Slot =
-    Slot { cost: f32::INFINITY, parent: u32::MAX, stamp: 0, dir: START, via: LastVia::NONE };
+const FRESH: Slot = Slot {
+    cost: f32::INFINITY,
+    parent: u32::MAX,
+    stamp: 0,
+    dir: START,
+    left: false,
+    via: LastVia::NONE,
+};
+
+/// Keeps a way into cell `j` if it is the cheapest so far. The steps from a cell are checked
+/// against its last via, so once there are some, only a way in with the same last via replaces it.
+fn offer(slots: &mut [Slot], j: usize, new: Slot) -> bool {
+    let old = slot(slots, new.stamp, j);
+    if new.cost >= old.cost || (old.left && old.via != new.via) {
+        return false;
+    }
+    slots[j] = Slot { left: old.left, ..new };
+    true
+}
 const TARGET: u8 = 1;
 const BLOCK: usize = 4;
 const MINE: u8 = 2;
@@ -470,17 +489,16 @@ impl Query<'_> {
         };
         for s in &self.sources {
             let Some(k) = local(s.at) else { continue };
-            if s.cost < slot(slots, epoch, k).cost {
-                let via = via_of(s.tag)
-                    .map_or(LastVia::NONE, |(_, vk)| LastVia::new(vk, false, k % area));
-                let dir = if via != LastVia::NONE {
-                    LANDED
-                } else if s.via_only {
-                    VIA_ONLY
-                } else {
-                    START
-                };
-                slots[k] = Slot { cost: s.cost, parent: u32::MAX, stamp: epoch, dir, via };
+            let via =
+                via_of(s.tag).map_or(LastVia::NONE, |(_, vk)| LastVia::new(vk, false, k % area));
+            let dir = if via != LastVia::NONE {
+                LANDED
+            } else if s.via_only {
+                VIA_ONLY
+            } else {
+                START
+            };
+            if offer(slots, k, Slot { cost: s.cost, stamp: epoch, dir, via, ..FRESH }) {
                 tag.insert(k, s.tag);
                 heap.push(Node { f: s.cost + h(k % area), i: k as u32 });
             }
@@ -555,6 +573,15 @@ impl Query<'_> {
             let old = vi < 4 && flag(flags, epoch, k2) & (OLD_VIA << vi) != 0;
             let theirs = self.partner.is_some_and(|p| p.has_via(vb, c2));
             let at = self.sites.at(grid, x + w.x0, y + w.y0);
+            if let (Some(at), super::grid::Who::Net(net)) =
+                (self.sites.pad_at(x + w.x0, y + w.y0), who)
+                && !o.layers.iter().all(|&l| {
+                    let (need, (d, q)) = (rule.via_need[vi], grid.exact(l, at, net));
+                    d * 1e3 > f64::from(need.d) && q * 1e3 > f64::from(need.q)
+                })
+            {
+                return None;
+            }
             if self.partner.is_some_and(|p| p.near_via(at, o, self.rules)) {
                 return None;
             }
@@ -627,6 +654,15 @@ impl Query<'_> {
                 hit = Some(k);
                 break;
             }
+            slots[k].left = true;
+            let step = |cost: f32, dir: u8, via: LastVia| Slot {
+                cost,
+                parent: k as u32,
+                stamp: epoch,
+                dir,
+                left: false,
+                via,
+            };
             let walks = planar(l, k2) && d0 != VIA_ONLY;
             if walks {
                 let free = DIRS.map(|(dx, dy)| open(l, lx as i64 + dx, ly as i64 + dy));
@@ -643,14 +679,7 @@ impl Query<'_> {
                     let j = l * area + j2;
                     let Some(end) = arrives(me.via, j) else { continue };
                     let c = here + track_cost(l, nx, ny, d) + turn as f32 + end;
-                    if c < slot(slots, epoch, j).cost {
-                        slots[j] = Slot {
-                            cost: c,
-                            parent: k as u32,
-                            stamp: epoch,
-                            dir: d as u8,
-                            via: me.via,
-                        };
+                    if offer(slots, j, step(c, d as u8, me.via)) {
                         heap.push(Node { f: c + h(j2), i: j as u32 });
                     }
                 }
@@ -678,11 +707,9 @@ impl Query<'_> {
                             true
                         })
                     });
-                    if there && at.1 < slot(slots, epoch, j).cost {
-                        let (cost, parent) = (at.1, k as u32);
-                        slots[j] = Slot { cost, parent, stamp: epoch, dir: WALKED, via: me.via };
+                    if there && offer(slots, j, step(at.1, WALKED, me.via)) {
                         hops.insert(j, Hop { dir: d, steps: n, via: None });
-                        heap.push(Node { f: cost + h(j % area), i: j as u32 });
+                        heap.push(Node { f: at.1 + h(j % area), i: j as u32 });
                     }
                 }
                 for (vi, &vk) in rule.vias.iter().enumerate().take(rule.class_vias) {
@@ -702,6 +729,7 @@ impl Query<'_> {
                             if follows(me.via, vk, to2) != Some(Place::Beside) {
                                 continue;
                             }
+                            let mut fits = false;
                             for &l2 in self.rules.vias[vk].layers.iter().filter(|&&l2| l2 != l) {
                                 let j = l2 * area + to2;
                                 let via = LastVia::new(vk, false, to2);
@@ -709,16 +737,17 @@ impl Query<'_> {
                                     continue;
                                 }
                                 let Some(end) = arrives(via, j) else { continue };
-                                let Some(step) = via_cost(vi, l, l2, to.0, to.1) else { continue };
-                                let (cost, parent) = (at.1 + step + end, k as u32);
-                                if cost < slot(slots, epoch, j).cost {
-                                    slots[j] =
-                                        Slot { cost, parent, stamp: epoch, dir: LANDED, via };
+                                let Some(c) = via_cost(vi, l, l2, to.0, to.1) else { continue };
+                                fits = true;
+                                let cost = at.1 + c + end;
+                                if offer(slots, j, step(cost, LANDED, via)) {
                                     hops.insert(j, Hop { dir: d, steps: n, via: Some(vk) });
                                     heap.push(Node { f: cost + h(to2), i: j as u32 });
                                 }
                             }
-                            break;
+                            if fits {
+                                break;
+                            }
                         }
                     }
                 }
@@ -745,10 +774,9 @@ impl Query<'_> {
                         best = Some((c, vk, via));
                     }
                 }
-                let Some((step, vk, via)) = best else { continue };
-                let c = here + step;
-                if c < slot(slots, epoch, j).cost {
-                    slots[j] = Slot { cost: c, parent: k as u32, stamp: epoch, dir: LANDED, via };
+                let Some((c, vk, via)) = best else { continue };
+                let c = here + c;
+                if offer(slots, j, step(c, LANDED, via)) {
                     hops.insert(j, Hop { dir: 0, steps: 0, via: Some(vk) });
                     heap.push(Node { f: c + h(k2), i: j as u32 });
                 }

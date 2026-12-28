@@ -66,7 +66,12 @@ impl Sites {
     }
 
     pub fn at(&self, grid: &Grid, x: usize, y: usize) -> P {
-        self.0.get(&(x, y)).copied().unwrap_or_else(|| grid.center(x, y))
+        self.pad_at(x, y).unwrap_or_else(|| grid.center(x, y))
+    }
+
+    /// The centre of the pad that takes the vias of a cell, if one does.
+    pub fn pad_at(&self, x: usize, y: usize) -> Option<P> {
+        self.0.get(&(x, y)).copied()
     }
 }
 
@@ -289,13 +294,14 @@ impl Ctx<'_> {
         };
         let cong = (1.0 - 0.9 * self.rule.crit as f32).max(0.05);
         let c2 = cy as usize * g.w + cx as usize;
+        let site = self.sites.at(g, cx as usize, cy as usize);
         for (vi, &k) in self.rule.vias.iter().enumerate() {
             let o = &self.rules.vias[k];
             if !o.in_pad || !o.layers.contains(&l) {
                 continue;
             }
             if !g.via_ok(c2, &o.layers, k, self.net, self.rule.via_need[vi])
-                || !self.hole_free(c, k)
+                || !self.hole_free(site, k)
             {
                 continue;
             }
@@ -306,7 +312,7 @@ impl Ctx<'_> {
             let spare = if vi < self.rule.class_vias { 0.0 } else { via_cost };
             let hist = self.soft.hist[l * g.plane() + c2];
             let cost = (via_cost * o.cost + spare) as f32 * (1.0 + cong * (hist + pres * load));
-            out.push(Access { neck: None, via: Some((c, k)), cost });
+            out.push(Access { neck: None, via: Some((site, k)), cost });
             break;
         }
         for d in [1, 3, 5, 7, 0, 2, 4, 6] {
