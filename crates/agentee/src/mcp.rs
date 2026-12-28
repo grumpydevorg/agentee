@@ -796,7 +796,8 @@ fn call(root: &Path, name: &str, a: &Value) -> Result<Value, String> {
             )?))]))
         }
         "testplan" => {
-            let r = ops::testplan(root, arg(a, "name").ok_or("name is required")?, arg(a, "format"))?;
+            let r =
+                ops::testplan(root, arg(a, "name").ok_or("name is required")?, arg(a, "format"))?;
             match r.text {
                 Some(t) => Ok(ok(vec![text(pretty(&r.summary)), text(t)])),
                 None => Ok(ok(vec![text(pretty(&r.summary))])),
@@ -1325,7 +1326,9 @@ mod tests {
         let summary: Value =
             serde_json::from_str(r["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
         assert!(summary["points"].as_u64().unwrap() > 0, "{summary}");
-        assert!(r["result"]["content"][1]["text"].as_str().unwrap().contains("# Test plan: praline"));
+        assert!(
+            r["result"]["content"][1]["text"].as_str().unwrap().contains("# Test plan: praline")
+        );
         assert!(dir.join("praline.testplan.toml").exists());
     }
 
