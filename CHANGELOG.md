@@ -27,7 +27,9 @@ All notable changes to agentee are listed here. The format follows
 - `route --nets '*' --reroute` no longer deletes the tracks and vias of plane nets, which it does not route again.
 - `route --reroute` no longer deletes the old tracks when routing fails, as with a mistyped via name.
 - `check` reports schematics that include each other in a loop; the parts of one were left out in silence.
+- `check` reports a net named twice in a schematic that has sheets; the two were joined in silence.
 - `pinswap` writes only the schematics of its own design, not others in the project with a part of the same name.
+- A pin swap that `agentee view` cannot write to the schematic shows as a failure.
 - Saving in `agentee view` no longer overwrites a layout file that changed on disk; it asks which version to keep.
 - A layout engine or placer result no longer hides a change made to the file while it ran.
 - A crash in the router, placer or layout engine no longer leaves the editor paused, and one in the new layout or part dialogs no longer leaves them busy for good.
