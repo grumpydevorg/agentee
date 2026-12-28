@@ -6,6 +6,11 @@ All notable changes to agentee are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-28
+
+### Added
+- Releases ship a `.deb` for x86_64 and aarch64, published to apt.v0l.io, and an `agentee-bin` package for the AUR that declares the window libraries it loads at run time.
+
 ### Fixed
 - The layout editor shows the layer you are routing on, so a track drawn on `B.Cu` after a via is no longer invisible.
 - The layout toolbar wraps the free/snap toggle to the next row in a 1280x800 window instead of drawing it off screen.
@@ -14,14 +19,6 @@ All notable changes to agentee are listed here. The format follows
 - `check` and `library verify` hold a plated round hole inside an SMD pad of the same number (thermal vias) to the via annular ring, not the component hole ring.
 - `check` on a single file loads the other files beside it, so it no longer reports false errors. A missing path and a wrong extension say so plainly.
 - `check` no longer reports clearance errors for gaps that sit exactly on the DRC epsilon (30 false errors on `examples/hackrf-pro`).
-
-## [0.5.1] - 2026-12-23
-
-### Fixed
-- The AUR package (`agentee-bin`) declares the window libraries it loads at run time, so it starts on a clean Arch.
-
-### Added
-- Releases ship a `.deb` for x86_64 and aarch64, published to apt.v0l.io, and an `agentee-bin` package for the AUR.
 
 ## [0.5.0] - 2026-11-16
 
