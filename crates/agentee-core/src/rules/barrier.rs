@@ -606,7 +606,7 @@ impl Rule for IsolationClearance {
                 let reg = region(a, b, c);
                 let (ea, eb) = (edges_in(cx, a, &reg), edges_in(cx, b, &reg));
                 let Some((d, p, q)) = closest(&ea, &eb) else { return };
-                if d + crate::layout::DRC_EPSILON >= c || d <= 1e-6 {
+                if !crate::layout::under_gap(d, c) || d <= 1e-6 {
                     return;
                 }
                 let detail = format!(
@@ -670,7 +670,7 @@ impl Rule for Creepage {
                 }
                 let s = surface(barrier, &reg);
                 let length = if s.visible(p, q) { d } else { s.path(&ea, &eb, c, &reg) };
-                if length + crate::layout::DRC_EPSILON >= c {
+                if !crate::layout::under_gap(length, c) {
                     return;
                 }
                 let around = if length > d + 1e-3 {
@@ -718,7 +718,7 @@ impl Rule for Creepage {
                 let Some((length, rim, wall)) = s.across(&ea, &eb, c, &reg, thickness) else {
                     return;
                 };
-                if length + crate::layout::DRC_EPSILON >= c {
+                if !crate::layout::under_gap(length, c) {
                     return;
                 }
                 let way = match rim {

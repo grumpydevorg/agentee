@@ -26,6 +26,10 @@ All notable changes to agentee are listed here. The format follows
 ### Fixed
 - `route --nets '*' --reroute` no longer deletes the tracks and vias of plane nets, which it does not route again.
 - `route --reroute` no longer deletes the old tracks when routing fails, as with a mistyped via name.
+- `check` reports an error on a layout when the project has no board, instead of dropping it and exiting 0.
+- `check` and `library verify` hold a plated round hole inside an SMD pad of the same number (thermal vias) to the via annular ring, not the component hole ring.
+- `check` on a single file loads the other files beside it, so it no longer reports false errors. A missing path and a wrong extension say so plainly.
+- `check` no longer reports clearance errors for gaps that sit exactly on the DRC epsilon (30 false errors on `examples/hackrf-pro`).
 - `check` reports schematics that include each other in a loop; the parts of one were left out in silence.
 - `pinswap` writes only the schematics of its own design, not others in the project with a part of the same name.
 - Saving in `agentee view` no longer overwrites a layout file that changed on disk; it asks which version to keep.

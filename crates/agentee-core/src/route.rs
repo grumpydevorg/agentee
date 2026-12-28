@@ -259,11 +259,11 @@ pub fn hold_to_rules(layout: &Layout, board: &Board, mut r: RouteResult) -> Rout
             }
         }
         let mut laid: Vec<Track> = layout.tracks.iter().filter(|t| t.net == net).cloned().collect();
-        laid.extend(
-            pieces.iter().enumerate().filter(|(i, _)| !dropped.contains(i)).filter_map(|(_, p)| {
+        laid.extend(pieces.iter().enumerate().filter(|(i, _)| !dropped.contains(i)).filter_map(
+            |(_, p)| {
                 if let Piece::Track(_, t) = p { Some(t.clone()) } else { None }
-            }),
-        );
+            },
+        ));
         dropped.retain(|&i| {
             let Piece::Track(k, t) = &pieces[i] else { return true };
             let Some(runs) = uncovered(t, &laid) else { return true };

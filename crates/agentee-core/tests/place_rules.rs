@@ -3,6 +3,7 @@ use agentee_core::layout::{LayoutFile, Placed};
 use agentee_core::place::{self, PlaceInput, PlaceOptions};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
 
 type P = [f64; 2];
 
@@ -62,8 +63,10 @@ fn sheets_of(dir: &Path) -> HashMap<String, String> {
 }
 
 fn laid(name: &str, seed: u64) -> Laid {
-    let dir =
-        std::env::temp_dir().join(format!("agentee-rules-{name}-{seed}-{}", std::process::id()));
+    static SEQ: AtomicU32 = AtomicU32::new(0);
+    let k = SEQ.fetch_add(1, Ordering::Relaxed);
+    let dir = std::env::temp_dir()
+        .join(format!("agentee-rules-{name}-{seed}-{}-{k}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     copy_dir(&fixture(name), &dir);
     let p = Project::load(&dir).unwrap();

@@ -1,7 +1,7 @@
 use crate::board::Board;
 use crate::drc::CuShape;
 use crate::geom::{self, P};
-use crate::layout::{DRC_EPSILON, Layout, NECKDOWN, TrackSource, class_of, glob};
+use crate::layout::{Layout, NECKDOWN, TrackSource, class_of, glob, under_gap};
 use crate::rules::Spacing;
 use crate::units::Length;
 use serde::Serialize;
@@ -185,7 +185,7 @@ fn cut(
     let total = length(path);
     let narrow = wide > pad_w + 1e-6;
     let window = (limit + wide).min(total);
-    let crowded = rules.gap(&sub(path, 0.0, window)) + DRC_EPSILON < wide / 2.0;
+    let crowded = under_gap(rules.gap(&sub(path, 0.0, window)), wide / 2.0);
     if !narrow && !crowded {
         return Ok(None);
     }
@@ -219,7 +219,7 @@ fn cut(
             continue;
         }
         let tail = sub(path, at, window.max(at));
-        if rules.gap(&tail) + DRC_EPSILON < wide / 2.0 {
+        if under_gap(rules.gap(&tail), wide / 2.0) {
             continue;
         }
         let mut necks = vec![NeckSegment { width, points: head }];

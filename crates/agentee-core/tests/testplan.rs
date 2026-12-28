@@ -226,7 +226,10 @@ fn rich(tag: &str, xfields: &str) -> Case {
     std::fs::write(c.dir.join("symbols/MCU.sym.toml"), MCU).unwrap();
     std::fs::write(c.dir.join("symbols/ESD.sym.toml"), DIODE).unwrap();
     let mut s = std::fs::read_to_string(c.dir.join("t.sch.toml")).unwrap();
-    s = s.replace("pins = [\"R2.2\", \"TP3.1\"]", "pins = [\"R2.2\", \"TP3.1\", \"X1.2\", \"D1.1\"]");
+    s = s.replace(
+        "pins = [\"R2.2\", \"TP3.1\"]",
+        "pins = [\"R2.2\", \"TP3.1\", \"X1.2\", \"D1.1\"]",
+    );
     s = s.replace("\"U1.3\", \"U2.1\", \"TP1.1\"", "\"U1.3\", \"U2.1\", \"TP1.1\", \"R4.1\"");
     s = s.replace("no_connect = [\"U1.2\"]", "no_connect = [\"U1.2\"]");
     std::fs::write(c.dir.join("t.sch.toml"), s).unwrap();
@@ -301,10 +304,9 @@ fn receiver_thresholds_come_from_the_pin_levels() {
         "name = \"PA1\"\ntype = \"input\"\nlevels = { vih = \"2.0V\", vil = \"0.8V\" }",
     );
     std::fs::write(c.dir.join("symbols/MCU.sym.toml"), mcu).unwrap();
-    let s = std::fs::read_to_string(c.dir.join("t.sch.toml")).unwrap().replace(
-        "pins = [\"U3.2\", \"TP12.1\"]",
-        "pins = [\"U3.2\", \"TP12.1\", \"R4.2\"]",
-    );
+    let s = std::fs::read_to_string(c.dir.join("t.sch.toml"))
+        .unwrap()
+        .replace("pins = [\"U3.2\", \"TP12.1\"]", "pins = [\"U3.2\", \"TP12.1\", \"R4.2\"]");
     std::fs::write(c.dir.join("t.sch.toml"), s).unwrap();
     let p = plan(&c);
     let Expect::Logic(l) = &row(&p, "TP12").expect else { panic!("{:?}", row(&p, "TP12")) };
@@ -373,7 +375,10 @@ fn a_declared_forward_voltage_sets_the_diode_range() {
     let c = rich("vf", "");
     let s = std::fs::read_to_string(c.dir.join("t.sch.toml"))
         .unwrap()
-        .replace("symbol = \"ESD\"\nvalue = \"ESD\"", "symbol = \"ESD\"\nvalue = \"ESD\"\nfields = { vf = \"0.5V\" }")
+        .replace(
+            "symbol = \"ESD\"\nvalue = \"ESD\"",
+            "symbol = \"ESD\"\nvalue = \"ESD\"\nfields = { vf = \"0.5V\" }",
+        )
         .replace("at = [228.6, 25.4]\nfields = { vf = \"0.5V\" }\n", "at = [228.6, 25.4]\n");
     std::fs::write(c.dir.join("t.sch.toml"), s).unwrap();
     let p = plan(&c);
@@ -423,7 +428,10 @@ fn measure_compare_skips_a_firmware_row() {
     let p = plan(&rich("cmp-fw", ""));
     assert_eq!(row(&p, "TP7").expect, Expect::Unknown(FIRMWARE.into()));
     let c = p.compare(&[("TP7".into(), Some(3.3))]);
-    assert_eq!(c.rows.iter().find(|r| r.reference == "TP7").unwrap().verdict, Verdict::NoExpectation);
+    assert_eq!(
+        c.rows.iter().find(|r| r.reference == "TP7").unwrap().verdict,
+        Verdict::NoExpectation
+    );
     assert!(c.ok());
 }
 

@@ -2,6 +2,19 @@ use agentee_core::Project;
 use agentee_core::diag::Severity;
 use std::path::Path;
 
+#[test]
+fn gaps_at_the_drc_epsilon_are_not_clearance_errors() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/hackrf-pro");
+    let p = Project::load(&dir).unwrap();
+    let found: Vec<_> = p
+        .diagnostics()
+        .iter()
+        .map(|d| d.to_string())
+        .filter(|m| m.contains("[clearance]"))
+        .collect();
+    assert!(found.is_empty(), "{} {:?}", found.len(), found.first());
+}
+
 fn project(parts: &[(&str, &str)], nets: &str, pcb: &str) -> Project {
     project_with(&[], parts, nets, pcb)
 }
@@ -57,6 +70,26 @@ via = "std"
     let pcb = format!("name = \"t\"\nboard = \"t\"\nschematic = \"t\"\n{pcb}");
     std::fs::write(dir.join("t.pcb.toml"), pcb).unwrap();
     Project::load(&dir).unwrap()
+}
+
+#[test]
+fn a_layout_with_no_board_in_the_project_is_an_error() {
+    let dir = std::env::temp_dir().join(format!("agentee-noboard-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("t.sch.toml"), "name = \"t\"\n").unwrap();
+    let p = Project::load(&dir).unwrap();
+    let found: Vec<_> =
+        p.diagnostics().into_iter().filter(|d| d.severity == Severity::Error).collect();
+    assert!(found.is_empty(), "{found:?}");
+    let pcb = dir.join("t.pcb.toml");
+    std::fs::write(&pcb, "name = \"t\"\nschematic = \"t\"\n").unwrap();
+    let p = Project::load(&dir).unwrap();
+    let found: Vec<_> =
+        p.diagnostics().into_iter().filter(|d| d.severity == Severity::Error).collect();
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].file.as_deref(), Some(pcb.as_path()));
+    assert_eq!(found[0].message, "no board in the project, add one with `agentee new board NAME`");
 }
 
 fn errors(p: &Project) -> Vec<String> {

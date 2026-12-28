@@ -18,6 +18,11 @@ pub use pour::{
 };
 
 pub(crate) const DRC_EPSILON: f64 = 5e-4;
+const FLOAT_NOISE: f64 = 1e-9;
+
+pub(crate) fn under_gap(gap: f64, need: f64) -> bool {
+    gap + DRC_EPSILON + FLOAT_NOISE < need
+}
 
 thread_local! {
     static UNCHECKED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -1832,7 +1837,7 @@ impl LayoutFile {
                         .max(clearance_of(it.net));
                     if dist <= 1e-6 {
                         shorts.push(format!("{name} touches {}", name_of(it)));
-                    } else if dist + DRC_EPSILON < need {
+                    } else if under_gap(dist, need) {
                         tight.push(format!(
                             "{name} is {} from {}, needs {}",
                             Length::mm(dist),
@@ -5121,5 +5126,14 @@ mod pair_tests {
         assert!((len - 12.5).abs() < 1e-9, "{len}");
         assert!(serpentine([0.0, 0.0], [1.0, 0.0], 5.0, 0.3, 0.4).is_err());
         assert!(glob("DQ?", "DQ7") && glob("DQ*", "DQ15") && !glob("DQ?", "DQS0"));
+    }
+
+    #[test]
+    fn under_gap_ignores_float_noise_at_the_epsilon() {
+        let need = 0.127;
+        for noise in [-1e-12, 0.0, 1e-12] {
+            assert!(!under_gap(need - DRC_EPSILON + noise, need), "{noise}");
+        }
+        assert!(under_gap(need - DRC_EPSILON - 1e-5, need));
     }
 }
