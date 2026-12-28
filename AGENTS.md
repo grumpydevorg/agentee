@@ -1,5 +1,7 @@
 # Agents
 
+Before committing, run `rustfmt --edition 2024 --check` on the Rust files you changed, because CI fails on formatting.
+
 ## CHANGELOG.md tracks what ships
 
 Every change a user can see goes under `## [Unreleased]` in `CHANGELOG.md` in the same commit
