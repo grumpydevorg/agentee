@@ -7,6 +7,7 @@ All notable changes to agentee are listed here. The format follows
 ## [Unreleased]
 
 ### Fixed
+- The `.deb` depends on the window and graphics libraries, so `agentee view` starts on a clean Debian or Ubuntu.
 - The layout editor shows the layer you are routing on, so a track drawn on `B.Cu` after a via is no longer invisible.
 - The layout toolbar wraps the free/snap toggle to the next row in a 1280x800 window instead of drawing it off screen.
 - `check` reports an error on a layout when the project has no board, instead of dropping it and exiting 0.
