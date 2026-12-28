@@ -2764,6 +2764,7 @@ pub fn testplan_measured(
     let src = std::fs::read_to_string(&path)
         .map_err(|e| format!("{}: {e}; run `agentee testplan {name}` first", path.display()))?;
     let plan = tp::Plan::parse(&src).map_err(|e| format!("{}: {e}", path.display()))?;
-    let csv = std::fs::read_to_string(measured).map_err(|e| format!("{}: {e}", measured.display()))?;
+    let csv =
+        std::fs::read_to_string(measured).map_err(|e| format!("{}: {e}", measured.display()))?;
     Ok(plan.compare(&tp::parse_measured(&csv)?))
 }

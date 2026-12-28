@@ -2,6 +2,7 @@ use agentee_core::project::Project;
 use agentee_view::testplan::{bring_up_order, expected, plan_for};
 use agentee_view::{RenderOptions, render_test_plan_png};
 use std::path::Path;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 const REG: &str = "name = \"LDO33\"\nreference = \"U\"\n\
 [regulator]\noutput = \"OUT\"\ninput = \"IN\"\nenable = \"EN\"\nvout = \"3.3V\"\naccuracy = \"2%\"\n\
@@ -13,7 +14,9 @@ const TP: &str = "name = \"TestPoint\"\nreference = \"TP\"\n\
 [[pins]]\nnumber = \"1\"\nat = [0.0, 0.0]\nside = \"bottom\"\ntype = \"passive\"\n";
 
 fn project() -> Project {
-    let dir = std::env::temp_dir().join(format!("agentee-view-plan-{}", std::process::id()));
+    static SEQ: AtomicU32 = AtomicU32::new(0);
+    let k = SEQ.fetch_add(1, Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("agentee-view-plan-{}-{k}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("symbols")).unwrap();
     std::fs::write(dir.join("symbols/LDO33.sym.toml"), REG).unwrap();

@@ -1,9 +1,9 @@
 use crate::board::Board;
 use crate::circuit::is_ground;
 use crate::layout::Layout;
+use crate::logic::netlist_hash;
 use crate::logic::{Check, Level};
 use crate::project::Project;
-use crate::logic::netlist_hash;
 use crate::schematic::{PinRef, Schematic};
 use crate::sim::SimKind;
 use crate::symbol::PinType;
@@ -117,10 +117,9 @@ impl Models {
                     });
                 }
                 SimKind::Fdtd => {
-                    let (Some(res), Some(layout)) = (
-                        sim.result.as_ref(),
-                        p.layouts.iter().find(|l| l.name == sim.layout),
-                    ) else {
+                    let (Some(res), Some(layout)) =
+                        (sim.result.as_ref(), p.layouts.iter().find(|l| l.name == sim.layout))
+                    else {
                         continue;
                     };
                     if layout.item.schematic != sch.name && !layout.item.schematic.is_empty() {
@@ -227,10 +226,8 @@ impl Logic {
         }
         if let Some(i) = &self.idle {
             let level = if i == "1" { "high" } else { "low" };
-            let volts = self
-                .idle_volts
-                .map(|[a, b]| format!(" ({a} to {b} V)"))
-                .unwrap_or_default();
+            let volts =
+                self.idle_volts.map(|[a, b]| format!(" ({a} to {b} V)")).unwrap_or_default();
             let from = self
                 .basis
                 .split(';')
@@ -242,12 +239,8 @@ impl Logic {
             parts.push(format!("idle {level}{volts}{from}"));
         }
         if !self.states.is_empty() {
-            let shown: Vec<String> = self
-                .states
-                .iter()
-                .take(3)
-                .map(|s| format!("{} ({})", s.level, s.when))
-                .collect();
+            let shown: Vec<String> =
+                self.states.iter().take(3).map(|s| format!("{} ({})", s.level, s.when)).collect();
             let more = self.states.len().saturating_sub(3);
             parts.push(format!(
                 "simulated {}{}",
@@ -1081,17 +1074,14 @@ impl<'a> Builder<'a> {
                             m.sim
                         ),
                     });
-                    row.conditions.push(format!(
-                        "RF source applied at {} on {}",
-                        l.from_port, l.from_net
-                    ));
+                    row.conditions
+                        .push(format!("RF source applied at {} on {}", l.from_port, l.from_net));
                     row.conditions.push(
                         "a high impedance probe loads this net and corrupts the level: use a directional pad or skip"
                             .into(),
                     );
-                    row.reason = Some(
-                        "relative level from the simulation, not an absolute power".into(),
-                    );
+                    row.reason =
+                        Some("relative level from the simulation, not an absolute power".into());
                 }
                 row.source.push(Source {
                     kind: "simulation".into(),
@@ -1311,7 +1301,10 @@ impl<'a> Builder<'a> {
         if let Some((high, v, text)) = &pull {
             idle = Some(if *high { "1" } else { "0" }.to_string());
             idle_volts = Some([round(v.min), round(v.max)]);
-            basis.push(format!("idle {} from the {text}, nothing driving", if *high { "high" } else { "low" }));
+            basis.push(format!(
+                "idle {} from the {text}, nothing driving",
+                if *high { "high" } else { "low" }
+            ));
             sources.push(Source {
                 kind: "arithmetic".into(),
                 confidence: "medium".into(),
@@ -1337,14 +1330,8 @@ impl<'a> Builder<'a> {
         }
         row.order = 90;
         row.measure = "logic level".into();
-        row.expect = Expect::Logic(Logic {
-            states,
-            idle,
-            idle_volts,
-            vih,
-            vil,
-            basis: basis.join("; "),
-        });
+        row.expect =
+            Expect::Logic(Logic { states, idle, idle_volts, vih, vil, basis: basis.join("; ") });
         row.source = sources;
         true
     }
@@ -1384,7 +1371,8 @@ fn role_of(name: &str, modelled_rail: bool, rf: bool) -> String {
         "RF".into()
     } else if has(&["ADC", "DAC", "SENSE", "SNS", "VREF", "BIAS"])
         || leaf.contains("BB.")
-        || leaf.contains("BB_") {
+        || leaf.contains("BB_")
+    {
         "analog".into()
     } else if has(&[
         "SCL", "SDA", "SDI", "SDO", "SCK", "MOSI", "MISO", "CS", "TX", "RX", "SWD", "TCK", "TMS",
@@ -1521,10 +1509,9 @@ fn unpowered(b: &Builder) -> Vec<Unpowered> {
         else {
             continue;
         };
-        let (Some(an), Some(kn)) = (
-            sch.net_of(PinRef { part, pin: a }),
-            sch.net_of(PinRef { part, pin: k }),
-        ) else {
+        let (Some(an), Some(kn)) =
+            (sch.net_of(PinRef { part, pin: a }), sch.net_of(PinRef { part, pin: k }))
+        else {
             continue;
         };
         let signal = if b.ground(kn) {
@@ -1608,13 +1595,8 @@ pub fn build_with(
             .then_with(|| crate::footprint::natural_cmp(&a.reference, &c.reference))
     });
     let checks = unpowered(&b);
-    let mut plan = Plan {
-        design: sch.name.clone(),
-        hash: hash_of(sch),
-        summary: String::new(),
-        rows,
-        checks,
-    };
+    let mut plan =
+        Plan { design: sch.name.clone(), hash: hash_of(sch), summary: String::new(), rows, checks };
     plan.summary = format!(
         "{} test points, {} unknown, {} assumed, {} firmware, {} unpowered checks",
         plan.rows.len(),
@@ -1627,7 +1609,11 @@ pub fn build_with(
 }
 
 fn cell(v: &str) -> String {
-    if v.contains([',', '"', '\n']) { format!("\"{}\"", v.replace('"', "\"\"")) } else { v.to_string() }
+    if v.contains([',', '"', '\n']) {
+        format!("\"{}\"", v.replace('"', "\"\""))
+    } else {
+        v.to_string()
+    }
 }
 
 fn expectation(r: &Row) -> String {
@@ -1665,7 +1651,9 @@ impl Plan {
                     x.max.to_string(),
                 ),
                 Expect::Logic(l) => match l.thresholds() {
-                    Some((vil, vih)) => ("V".into(), String::new(), vil.to_string(), vih.to_string()),
+                    Some((vil, vih)) => {
+                        ("V".into(), String::new(), vil.to_string(), vih.to_string())
+                    }
                     None => Default::default(),
                 },
                 Expect::Unknown(_) => Default::default(),
@@ -1674,8 +1662,11 @@ impl Plan {
                 Some(l) => (l.x.to_string(), l.y.to_string(), l.side.clone()),
                 None => Default::default(),
             };
-            let source =
-                r.source.iter().map(|s| format!("{} ({})", s.kind, s.confidence)).collect::<Vec<_>>();
+            let source = r
+                .source
+                .iter()
+                .map(|s| format!("{} ({})", s.kind, s.confidence))
+                .collect::<Vec<_>>();
             let expect = match &r.expect {
                 Expect::Unknown(u) if u != FIRMWARE => {
                     format!("unknown: {}", r.reason.clone().unwrap_or_default())
@@ -1833,7 +1824,10 @@ impl Comparison {
                     round(r.off_by.abs())
                 ),
                 (Verdict::Pass, Some(m)) => {
-                    format!("pass {} {}: {} {} within {} to {}", r.reference, r.net, m, r.unit, r.min, r.max)
+                    format!(
+                        "pass {} {}: {} {} within {} to {}",
+                        r.reference, r.net, m, r.unit, r.min, r.max
+                    )
                 }
                 (Verdict::Fail, Some(m)) => format!(
                     "FAIL {} {}: {} {} is {} {} {} the {} to {} range",
@@ -1848,7 +1842,10 @@ impl Comparison {
                     r.max
                 ),
                 (Verdict::NoExpectation, Some(m)) => {
-                    format!("skip {} {}: {} measured, the plan has no expectation", r.reference, r.net, m)
+                    format!(
+                        "skip {} {}: {} measured, the plan has no expectation",
+                        r.reference, r.net, m
+                    )
                 }
                 _ => format!("skip {} {}: not measured", r.reference, r.net),
             };
@@ -1898,14 +1895,14 @@ pub fn parse_measured(csv: &str) -> Result<Vec<(String, Option<f64>)>, String> {
             continue;
         }
         let raw = cells.get(m).map(|c| c.trim()).unwrap_or_default();
-        let value = if raw.is_empty() {
-            None
-        } else {
-            Some(
-                raw.parse::<f64>()
-                    .map_err(|_| format!("line {}: `{raw}` for {reference} is not a number", i + 2))?,
-            )
-        };
+        let value =
+            if raw.is_empty() {
+                None
+            } else {
+                Some(raw.parse::<f64>().map_err(|_| {
+                    format!("line {}: `{raw}` for {reference} is not a number", i + 2)
+                })?)
+            };
         out.push((reference.to_string(), value));
     }
     Ok(out)
@@ -1987,7 +1984,9 @@ impl Plan {
             .collect();
         let unmatched = measured
             .iter()
-            .filter(|(r, v)| v.is_some() && !self.rows.iter().any(|x| x.reference.eq_ignore_ascii_case(r)))
+            .filter(|(r, v)| {
+                v.is_some() && !self.rows.iter().any(|x| x.reference.eq_ignore_ascii_case(r))
+            })
             .map(|(r, _)| r.clone())
             .collect();
         Comparison { rows, unmatched }
