@@ -6,6 +6,17 @@ All notable changes to agentee are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+- `route --reroute --allow-worse` (MCP `allow_worse`) writes the board also when a net has more open connections than before.
+
+### Changed
+- `route --reroute` writes nothing when a net would have more open connections than before, and lists the nets under `worse`.
+- `route --dry-run --reroute` routes without the old copper, as the run that writes does.
+
+### Fixed
+- `route --nets '*' --reroute` no longer deletes the tracks and vias of plane nets, which it does not route again.
+- `route --reroute` no longer deletes the old tracks and vias when it stops with an error, as with a mistyped via name.
+
 ## [0.6.0] - 2026-12-28
 
 ### Added
