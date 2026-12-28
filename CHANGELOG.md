@@ -6,6 +6,10 @@ All notable changes to agentee are listed here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- `check` reports an error on a layout when the project has no board, instead of dropping it and exiting 0.
+
 ## [0.5.1] - 2026-12-23
 
 ### Fixed

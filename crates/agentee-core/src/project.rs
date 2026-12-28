@@ -548,7 +548,11 @@ impl Project {
             sch_files.iter().flat_map(|(_, s)| s.sheets.iter().cloned()).collect();
         for (f, file) in sch_files {
             let mut d = Diags::new(&file.name);
-            let board = self.pick_board(file.board.as_deref(), &mut d);
+            let board = if file.board.is_none() && self.boards.is_empty() {
+                None
+            } else {
+                self.pick_board(file.board.as_deref(), &mut d)
+            };
             let lib = Library {
                 symbols: self.symbols.iter().map(|e| (e.name.as_str(), &e.item)).collect(),
                 footprints: self.footprints.iter().map(|e| (e.name.as_str(), &e.item)).collect(),
@@ -933,7 +937,13 @@ impl Project {
             }
             None => match self.boards.as_slice() {
                 [one] => Some(&one.item),
-                [] => None,
+                [] => {
+                    d.error(
+                        "board",
+                        "no board in the project, add one with `agentee new board NAME`",
+                    );
+                    None
+                }
                 _ => {
                     d.error("board", "several boards in the project, name one with `board`");
                     None
