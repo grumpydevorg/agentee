@@ -8,6 +8,7 @@ All notable changes to agentee are listed here. The format follows
 
 ### Fixed
 - The layout editor shows the layer you are routing on, so a track drawn on `B.Cu` after a via is no longer invisible.
+- The layout toolbar wraps the free/snap toggle to the next row in a 1280x800 window instead of drawing it off screen.
 - `check` reports an error on a layout when the project has no board, instead of dropping it and exiting 0.
 - `route` with only some nets named goes around pads across an isolation barrier instead of dropping the track.
 - `check` and `library verify` hold a plated round hole inside an SMD pad of the same number (thermal vias) to the via annular ring, not the component hole ring.

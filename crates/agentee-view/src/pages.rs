@@ -980,23 +980,13 @@ fn layout_view(
             ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
             ui.add_space(8.0);
             let mut three = st.view_3d;
-            ui.push_id("view-mode", |ui| {
-                segments(ui, &mut three, &[(false, "2d", None), (true, "3d", None)]);
-            });
+            segments(ui, &mut three, &[(false, "2d", None), (true, "3d", None)]);
             st.view_3d = three;
             if st.view_3d {
-                ui.push_id("parts", |ui| {
-                    segments(
-                        ui,
-                        &mut st.show_parts,
-                        &[(false, "board", None), (true, "parts", None)],
-                    );
-                });
+                segments(ui, &mut st.show_parts, &[(false, "board", None), (true, "parts", None)]);
             } else {
                 let mut back = st.view.flip;
-                ui.push_id("view-side", |ui| {
-                    segments(ui, &mut back, &[(false, "front", None), (true, "back", None)]);
-                });
+                segments(ui, &mut back, &[(false, "front", None), (true, "back", None)]);
                 if back != st.view.flip {
                     st.view.flip = back;
                     st.pcb_layers.mirror();

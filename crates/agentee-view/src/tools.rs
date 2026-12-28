@@ -669,18 +669,16 @@ pub fn toolbar(ui: &mut Ui, project: &Project, i: usize, ed: &mut Editor) {
     let ctx = ui.ctx().clone();
     divider(ui);
     let mut tool = ed.tool;
-    ui.push_id("tool", |ui| {
-        segments(
-            ui,
-            &mut tool,
-            &[
-                (Tool::View, "pan", None),
-                (Tool::Select, "select", None),
-                (Tool::Route, "route", None),
-                (Tool::Via, "via", None),
-            ],
-        );
-    });
+    segments(
+        ui,
+        &mut tool,
+        &[
+            (Tool::View, "pan", None),
+            (Tool::Select, "select", None),
+            (Tool::Route, "route", None),
+            (Tool::Via, "via", None),
+        ],
+    );
     if tool != ed.tool {
         ed.tool = tool;
         ed.draft = None;
@@ -699,9 +697,7 @@ pub fn toolbar(ui: &mut Ui, project: &Project, i: usize, ed: &mut Editor) {
         choice(ui, "grid", &mut grid, GRIDS.into_iter().map(|g| (g, format!("{} mm", trim(g, 3)))));
     });
     ed.grid = grid;
-    ui.push_id("snap", |ui| {
-        segments(ui, &mut ed.snap, &[(false, "free", None), (true, "snap", None)]);
-    });
+    segments(ui, &mut ed.snap, &[(false, "free", None), (true, "snap", None)]);
     divider(ui);
     let busy = crate::engine::running(ed);
     let undo = Btn::new("undo").outline(VALUE).enabled(ed.can_undo());
@@ -1000,5 +996,40 @@ fn via_props(
     }
     if ui.add(Btn::new("delete via").outline(FAULT)).clicked() {
         ed.delete_via(ctx, project, i, s, v.at);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_toolbar_stays_inside_a_narrow_row() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/preamp");
+        let project = Project::load(&dir).unwrap();
+        let mut ed = Editor::open(&project, 0).unwrap();
+        let ctx = egui::Context::default();
+        egui_bench::install(&ctx);
+        for width in (320..=1000).step_by(10) {
+            let width = width as f32;
+            let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(width, 600.0));
+            let input = egui::RawInput { screen_rect: Some(screen), ..Default::default() };
+            let mut out = ctx.run_ui(input, |ui| {
+                ui.horizontal_wrapped(|ui| toolbar(ui, &project, 0, &mut ed));
+            });
+            out.textures_delta.clear();
+            let mut seen = 0;
+            for shape in out.shapes {
+                if let egui::Shape::Text(t) = shape.shape {
+                    let text = t.galley.text();
+                    if ["FREE", "SNAP", "PAN", "VIA"].contains(&text) {
+                        let right = t.pos.x + t.galley.rect.right();
+                        assert!(right <= width, "{text} ends at {right} in {width}");
+                        seen += 1;
+                    }
+                }
+            }
+            assert_eq!(seen, 4, "at {width}");
+        }
     }
 }
