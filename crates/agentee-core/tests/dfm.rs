@@ -1522,6 +1522,23 @@ fn doubled_tracks_of_a_net_are_joined_and_not_dropped() {
             .sum();
         assert!((length - 12.0).abs() < 1e-6, "{first:?}, {second:?}: {:?}", r.tracks);
     }
+    let across = agentee_core::route::RoutedTrack {
+        net: "B".into(),
+        ..new(None, &[[8.0, 7.0], [10.0, 7.0]])
+    };
+    let r = agentee_core::route::RouteResult {
+        connections: 3,
+        routed: 3,
+        tracks: vec![
+            across,
+            new(None, &[[6.0, 5.0], [9.0, 5.0], [9.0, 9.0]]),
+            new(None, &[[6.0, 5.0], [14.0, 5.0]]),
+        ],
+        ..Default::default()
+    };
+    let r = agentee_core::route::hold_to_rules(layout, board, r);
+    let whole = |t: &agentee_core::route::RoutedTrack| t.points == [[6.0, 5.0], [14.0, 5.0]];
+    assert!(r.tracks.iter().any(whole), "it is cut for a track that is dropped: {:?}", r.tracks);
 }
 
 #[test]

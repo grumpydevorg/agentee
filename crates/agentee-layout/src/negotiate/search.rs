@@ -637,9 +637,8 @@ impl Query<'_> {
         let near =
             |a: usize, b: usize| (self.rules.apart(hole(a), hole(b)) / grid.g).ceil() as usize + 2;
         // The rules find any two holes through a shared dielectric that are too close, but not two
-        // that only meet on a layer.
-        let class = &rule.vias[..rule.class_vias];
-        let may_meet = class.iter().any(|&a| class.iter().any(|&b| self.rules.meet(a, b)));
+        // that only meet on a layer. A via in a pad may be of any type, not only of the class.
+        let may_meet = rule.vias.iter().any(|&a| rule.vias.iter().any(|&b| self.rules.meet(a, b)));
         let mut hit = None;
         let mut popped = 0u64;
         while let Some(Node { f, i }) = heap.pop() {
