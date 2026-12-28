@@ -151,7 +151,7 @@ struct Slot {
     parent: u32,
     stamp: u32,
     dir: u8,
-    /// Whether steps to other cells were worked out from here.
+    /// Whether steps to other cells were worked out from here that need its last via to stay.
     left: bool,
     via: LastVia,
 }
@@ -636,6 +636,10 @@ impl Query<'_> {
             end_tags.iter().filter_map(|(&k, &tag)| via_of(tag).map(|(_, vk)| (k, vk))).collect();
         let near =
             |a: usize, b: usize| (self.rules.apart(hole(a), hole(b)) / grid.g).ceil() as usize + 2;
+        // The rules find any two holes through a shared dielectric that are too close, but not two
+        // that only meet on a layer.
+        let class = &rule.vias[..rule.class_vias];
+        let may_meet = class.iter().any(|&a| class.iter().any(|&b| self.rules.meet(a, b)));
         let mut hit = None;
         let mut popped = 0u64;
         while let Some(Node { f, i }) = heap.pop() {
@@ -654,7 +658,7 @@ impl Query<'_> {
                 hit = Some(k);
                 break;
             }
-            slots[k].left = true;
+            slots[k].left = may_meet;
             let step = |cost: f32, dir: u8, via: LastVia| Slot {
                 cost,
                 parent: k as u32,
