@@ -551,14 +551,19 @@ impl Footprint {
                         small_drills.push((&p.number, dr.min()));
                     }
                     let ring = ((p.size.0 - dr.size().0) / 2.0).min((p.size.1 - dr.size().1) / 2.0);
-                    if ring < rules.min_pth_annular_ring {
-                        d.error(
-                            &at,
-                            format!(
-                                "annular ring {ring} is under the fab minimum {}",
-                                rules.min_pth_annular_ring
-                            ),
-                        );
+                    let via_in_pad = matches!(dr, Drill::Round(_))
+                        && self.pads.iter().any(|s| {
+                            s.kind == PadKind::Smd
+                                && s.number == p.number
+                                && s.contains(p.at.to_mm())
+                        });
+                    let (floor, rule) = if via_in_pad {
+                        (rules.min_annular_ring, "via in pad minimum")
+                    } else {
+                        (rules.min_pth_annular_ring, "fab minimum")
+                    };
+                    if ring < floor {
+                        d.error(&at, format!("annular ring {ring} is under the {rule} {floor}"));
                     }
                 }
                 _ => {}
