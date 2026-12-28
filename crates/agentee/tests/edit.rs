@@ -727,6 +727,99 @@ fn untrack_takes_only_the_named_net_or_span() {
 }
 
 #[test]
+fn untrack_takes_one_layer_and_never_guesses_between_two() {
+    let d = dir("untrack-layer");
+    std::fs::write(
+        d.join("b.board.toml"),
+        "name = \"b\"\nfab = \"jlcpcb\"\n[outline]\nsize = [30, 20]\n[stackup]\npreset = \"jlcpcb-2l-1.6mm\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        d.join("t.sch.toml"),
+        "name = \"t\"\nboard = \"b\"\n[[parts]]\nref = \"R1\"\nsymbol = \"R\"\nvalue = \"1k\"\nat = [10.16, 20.32]\n\
+         [[nets]]\nname = \"A\"\npins = [\"R1.1\"]\n",
+    )
+    .unwrap();
+    let layout = "name = \"t\"\nboard = \"b\"\nschematic = \"t\"\n\
+         [[tracks]]\nnet = \"A\"\nlayer = \"F.Cu\"\npoints = [[1, 1], [2, 1]]\n\
+         [[tracks]]\nnet = \"A\"\nlayer = \"B.Cu\"\npoints = [[1, 1], [2, 1]]\n";
+    std::fs::write(d.join("t.pcb.toml"), layout).unwrap();
+    let untrack = |rest: &[&str]| run(&d, &[&["edit", "pcb", "t", "untrack"], rest].concat());
+
+    let (_, err, ok) = untrack(&["1,1", "2,1"]);
+    assert!(!ok && err.contains("F.Cu and B.Cu") && err.contains("--layer"), "{err}");
+    let (_, err, ok) = untrack(&["1,1", "2,1", "--layer", "Fr.Cu"]);
+    assert!(!ok && err.contains("not a copper layer"), "{err}");
+    assert_eq!(sch(&d, "t.pcb.toml"), layout, "a refused command writes nothing");
+
+    let (out, _, _) = untrack(&["1,1", "2,1", "--layer", "F.Cu"]);
+    assert!(out.contains("cut the span from 1 tracks"), "{out}");
+    let pcb = sch(&d, "t.pcb.toml");
+    assert!(!pcb.contains("F.Cu") && pcb.contains("B.Cu"), "{pcb}");
+    let (_, err, ok) = untrack(&["A", "--layer", "F.Cu"]);
+    assert!(!ok && err.contains("no track of net `A` on F.Cu"), "{err}");
+}
+
+#[test]
+fn fab_refuses_errors_in_what_the_layout_is_made_of_and_nothing_else() {
+    fn copy(from: &Path, to: &Path) {
+        std::fs::create_dir_all(to).unwrap();
+        for e in std::fs::read_dir(from).unwrap().flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                copy(&p, &to.join(e.file_name()));
+            } else if p.extension().is_some_and(|x| x == "toml") {
+                std::fs::copy(&p, to.join(e.file_name())).unwrap();
+            }
+        }
+    }
+    let d = std::env::temp_dir().join(format!("agentee-fab-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    copy(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/lna"), &d);
+    let (_, err, ok) = run(&d, &["fab", "lna", "--out", "good"]);
+    assert!(ok, "{err}");
+
+    let hole = d.join("footprints/MountingHole_2.2mm_M2_Pad_Via.fp.toml");
+    let text = std::fs::read_to_string(&hole).unwrap();
+    std::fs::write(&hole, text.replace("size = [0.7, 0.7]", "size = [0.42, 0.42]")).unwrap();
+    let refused = |what: &str| {
+        let (_, err, ok) = run(&d, &["fab", "lna", "--out", "bad"]);
+        assert!(!ok && err.contains(what), "{what}: {err}");
+        assert!(!d.join("bad").exists(), "no files for a board that was refused");
+    };
+    refused("footprint MountingHole_2.2mm_M2_Pad_Via: ");
+    std::fs::write(&hole, text).unwrap();
+
+    let board = std::fs::read_to_string(d.join("lna.board.toml")).unwrap();
+    let thin = "\n[[vias]]\nname = \"thin\"\ndrill = \"0.3mm\"\ndiameter = \"0.36mm\"\n";
+    std::fs::write(d.join("lna.board.toml"), format!("{board}{thin}")).unwrap();
+    refused("board lna: ");
+    std::fs::write(d.join("lna.board.toml"), &board).unwrap();
+
+    let sheet = std::fs::read_to_string(d.join("lna.sch.toml")).unwrap();
+    let ghost = "\n[[nets]]\nname = \"GHOST\"\npins = [\"U1.99\"]\n";
+    std::fs::write(d.join("lna.sch.toml"), format!("{sheet}{ghost}")).unwrap();
+    refused("schematic lna: ");
+    std::fs::write(d.join("lna.sch.toml"), &sheet).unwrap();
+
+    // A second board with stricter rules places the same footprints.
+    let other = |t: &str| {
+        t.replace("name = \"lna\"", "name = \"gen\"")
+            .replace("board = \"lna\"", "board = \"gen\"")
+            .replace("schematic = \"lna\"", "schematic = \"gen\"")
+    };
+    let pcb = std::fs::read_to_string(d.join("lna.pcb.toml")).unwrap();
+    std::fs::write(d.join("gen.board.toml"), other(&board).replace("jlcpcb\"", "generic\""))
+        .unwrap();
+    std::fs::write(d.join("gen.sch.toml"), other(&sheet)).unwrap();
+    std::fs::write(d.join("gen.pcb.toml"), other(&pcb)).unwrap();
+    let (_, err, ok) = run(&d, &["fab", "gen", "--out", "strict"]);
+    assert!(!ok && err.contains("annular ring"), "{err}");
+    let (_, err, ok) = run(&d, &["fab", "lna", "--out", "again"]);
+    assert!(ok, "lna is held to another board's rules: {err}");
+}
+
+#[test]
 fn label_sets_and_clears_the_silk_reference() {
     let d = dir("label");
     std::fs::write(

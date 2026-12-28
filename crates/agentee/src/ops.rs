@@ -823,12 +823,7 @@ pub fn fab(p: &Project, name: &str, out: &std::path::Path) -> Result<Value, Stri
         return Err(format!("`{name}` is not a layout"));
     };
     let entry = &p.layouts[i];
-    let errors: Vec<String> = entry
-        .diags
-        .iter()
-        .filter(|d| d.severity == Severity::Error)
-        .map(|d| d.message.clone())
-        .collect();
+    let errors = p.layout_faults(i);
     if !errors.is_empty() {
         return Err(format!("{} has errors, fix them first: {}", entry.name, errors.join("; ")));
     }

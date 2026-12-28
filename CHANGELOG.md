@@ -6,7 +6,12 @@ All notable changes to agentee are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+- `edit pcb untrack` takes `--layer`.
+
 ### Changed
+- `edit pcb untrack X,Y X,Y` refuses a span that has tracks on more than one layer instead of cutting all of them.
+- `fab` refuses a layout when its board, its schematic, or a symbol or footprint it uses has errors, not only the layout itself.
 - `agentee view` runs one job at a time and takes no edits while the placer or the layout engine works out a new layout.
 
 ### Fixed

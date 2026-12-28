@@ -980,6 +980,61 @@ impl Project {
         self.footprints.iter().find(|f| f.item.name == name || f.item.name == short)
     }
 
+    /// The errors that stand between a layout and its fabrication: its own, and those of the
+    /// board, schematic, sheets, symbols and footprints it is made of. A footprint is held to the
+    /// rules of this layout's board only, whatever other boards of the project make of it.
+    pub fn layout_faults(&self, i: usize) -> Vec<String> {
+        fn add(out: &mut Vec<String>, whose: &str, d: &Diagnostic) {
+            let text = if whose.is_empty() {
+                d.message.clone()
+            } else {
+                format!("{whose}: {}", d.message)
+            };
+            if d.severity == Severity::Error && !out.contains(&text) {
+                out.push(text);
+            }
+        }
+        let l = &self.layouts[i];
+        let mut out = Vec::new();
+        l.diags.iter().for_each(|d| add(&mut out, "", d));
+        let board = self.boards.iter().find(|b| b.name == l.item.board);
+        if let Some(b) = board {
+            b.diags.iter().for_each(|d| add(&mut out, &format!("board {}", b.name), d));
+        }
+        if let Some(s) = self.schematics.iter().find(|s| s.name == l.item.schematic) {
+            let sheets = s.item.sheets.iter().map(|f| f.name.as_str());
+            let names: std::collections::BTreeSet<&str> = sheets.chain([s.name.as_str()]).collect();
+            for e in self.schematics.iter().filter(|e| names.contains(e.name.as_str())) {
+                e.diags.iter().for_each(|d| add(&mut out, &format!("schematic {}", e.name), d));
+            }
+            let used: std::collections::BTreeSet<&str> =
+                s.item.parts.iter().map(|p| p.symbol_name.as_str()).collect();
+            for e in self.symbols.iter().filter(|e| used.contains(e.name.as_str())) {
+                e.diags.iter().for_each(|d| add(&mut out, &format!("symbol {}", e.name), d));
+            }
+        }
+        let used: std::collections::BTreeSet<&str> =
+            l.item.parts.iter().map(|p| p.footprint_name.as_str()).collect();
+        for f in used.into_iter().filter_map(|n| self.footprint(n)) {
+            let under = |rules: &Rules| {
+                let mut d = Diags::new(&f.name);
+                f.item.check(rules, &mut d);
+                d.list
+            };
+            let by_some_board: Vec<Diagnostic> =
+                self.boards.iter().flat_map(|b| under(&b.item.rules)).collect();
+            let whose = format!("footprint {}", f.name);
+            let same = |a: &Diagnostic, b: &Diagnostic| a.at == b.at && a.message == b.message;
+            for d in f.diags.iter().filter(|d| !by_some_board.iter().any(|x| same(x, d))) {
+                add(&mut out, &whose, d);
+            }
+            for d in board.iter().flat_map(|b| under(&b.item.rules)) {
+                add(&mut out, &whose, &d);
+            }
+        }
+        out
+    }
+
     fn cross_check(&mut self) {
         let dupes = |names: Vec<&str>| -> Vec<String> {
             let mut seen = std::collections::HashSet::new();

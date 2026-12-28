@@ -357,7 +357,8 @@ the symbol is missing but a symbol in the project uses that footprint, that one 
 schematic lists, at any depth, and says which sheet it found it on. A net, layer or via name
 that is not in the schematic or its sheets is an error naming what is, so a typo never becomes a
 net or a placement of its own. `untrack NET` drops every track of that net; `untrack X,Y X,Y`
-(optionally after a net) cuts the span between two points of a track and keeps the rest.
+(optionally after a net) cuts the span between two points of a track and keeps the rest. `--layer`
+keeps either to one layer, and a span that has tracks on several layers needs it.
 
 **Board** (`class NAME --track-width ... --impedance ... --via ...`, `unclass`, `via NAME --drill
 ... --diameter ...`, `unvia`, `outline`, `cutout`, `stackup`, `domain NAME --classes ... --nets
