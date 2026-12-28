@@ -5,6 +5,11 @@ use agentee_layout::start::{Reset, reset};
 use std::path::Path;
 
 fn stripped(example: &str, extra: &str) -> (LayoutInputs, Layout) {
+    let (inputs, _, layout) = stripped_text(example, extra);
+    (inputs, layout)
+}
+
+fn stripped_text(example: &str, extra: &str) -> (LayoutInputs, String, Layout) {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples").join(example);
     let p = Project::load(&dir).unwrap();
     let i = p.layouts.iter().position(|l| l.item.name == example).unwrap();
@@ -12,7 +17,7 @@ fn stripped(example: &str, extra: &str) -> (LayoutInputs, Layout) {
     let text = std::fs::read_to_string(&p.layouts[i].path).unwrap() + extra;
     let text = reset(&text, &Reset { routing: true, ..Default::default() }).unwrap();
     let layout = inputs.resolve(&text).unwrap().item;
-    (inputs, layout)
+    (inputs, text, layout)
 }
 
 fn all() -> RouteOptions {
@@ -26,6 +31,44 @@ fn routes_every_lna_connection_within_the_rules() {
     assert_eq!(r.routed, r.connections, "{:?}", r.failed);
     assert!(r.failed.is_empty());
     assert_eq!(r.per_net.values().sum::<usize>(), r.routed);
+}
+
+fn open(l: &Layout, net: usize) -> usize {
+    l.ratsnest.iter().filter(|(_, _, n)| *n == net).count()
+}
+
+#[test]
+fn one_connection_joins_its_two_pads_and_nothing_else() {
+    use agentee_core::diag::Severity;
+    for example in ["lna", "hdi"] {
+        let (inputs, text, layout) = stripped_text(example, "");
+        let faults = |text: &str| {
+            let e = inputs.resolve(text).unwrap();
+            let n = e.diags.iter().filter(|d| d.severity == Severity::Error).count();
+            (e.item, n)
+        };
+        let before = faults(&text).1;
+        assert!(!layout.ratsnest.is_empty());
+        for &(a, b, net) in &layout.ratsnest {
+            let name = &layout.nets[net].name;
+            let r = agentee_layout::autoroute::join_pads(&layout, &inputs.board, net, (a, b));
+            let r = r.unwrap();
+            assert_eq!((r.connections, r.routed), (1, 1), "{example} {name}: {:?}", r.failed);
+            assert!(r.tracks.iter().all(|t| &t.net == name));
+            let (after, n) = faults(&format!("{text}\n{}", agentee_layout::routed_toml(&r)));
+            assert_eq!(open(&layout, net) - open(&after, net), 1, "{example} {name}");
+            assert!(n <= before, "{example} {name}: {n} errors, {before} before");
+        }
+    }
+}
+
+#[test]
+fn two_points_that_are_not_an_open_connection_are_refused() {
+    let (inputs, layout) = stripped("lna", "");
+    let (a, b, net) = layout.ratsnest[0];
+    let join = |ends| agentee_layout::autoroute::join_pads(&layout, &inputs.board, net, ends);
+    assert!(join((a, a)).is_err());
+    assert!(join((a, [b[0] + 0.3, b[1]])).is_err());
 }
 
 #[test]

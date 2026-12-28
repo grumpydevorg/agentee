@@ -261,6 +261,8 @@ pub struct Base {
     islands: Islands,
     zone: Vec<u16>,
     pub nets: Vec<usize>,
+    /// Set when only these two pads are to be joined, not the whole net.
+    only: Option<(P, P)>,
 }
 
 fn own_cells(grid: &Grid, rules: &Rules, n: usize, pads: &[PadRef]) -> HashSet<u32> {
@@ -314,6 +316,16 @@ impl Base {
         if wanted.is_empty() {
             return Err("no net matches".into());
         }
+        Base::of(layout, board, opts, wanted, None)
+    }
+
+    fn of(
+        layout: &Layout,
+        board: &Board,
+        opts: &Options,
+        wanted: Vec<usize>,
+        only: Option<(P, P)>,
+    ) -> Result<Base, String> {
         let islands = Islands::new(layout, &wanted, opts.pour_joins);
         let nets: Vec<usize> = wanted
             .iter()
@@ -347,7 +359,16 @@ impl Base {
         };
         let grid = Grid::build(layout, board, &rules, opts.grid, &fences);
         let zone = zone_map(layout, &grid);
-        Ok(Base { rules, grid, islands, zone, nets })
+        Ok(Base { rules, grid, islands, zone, nets, only })
+    }
+
+    /// The copper of a net that has to end up joined.
+    fn copper(&self, layout: &Layout, net: usize) -> Option<NetCopper> {
+        let all = conn::net_copper(layout, &self.islands, net);
+        match self.only {
+            Some((a, b)) => all.between(layout, &self.islands, a, b),
+            None => Some(all),
+        }
     }
 
     pub fn terminals(&self, layout: &Layout, net: usize) -> (Vec<Terminals>, bool) {
@@ -374,6 +395,21 @@ pub fn route(layout: &Layout, board: &Board, opts: &Options) -> Result<RouteResu
     Ok(route_on(layout, &base, opts, &Guide::default()).result)
 }
 
+/// Joins two pads of one net, the ends of a ratsnest line, and leaves the rest of it open.
+pub fn join_pads(
+    layout: &Layout,
+    board: &Board,
+    net: usize,
+    ends: (P, P),
+) -> Result<RouteResult, String> {
+    let opts = Options::default();
+    let base = Base::of(layout, board, &opts, vec![net], Some(ends))?;
+    if base.copper(layout, net).is_none() {
+        return Err(format!("{}: those are not two open pads", layout.nets[net].name));
+    }
+    Ok(route_on(layout, &base, &opts, &Guide::default()).result)
+}
+
 pub fn route_on(layout: &Layout, base: &Base, opts: &Options, guide: &Guide) -> Outcome {
     let t0 = Instant::now();
     let log = |m: String| {
@@ -384,15 +420,16 @@ pub fn route_on(layout: &Layout, base: &Base, opts: &Options, guide: &Guide) -> 
     let (rules, grid, islands, zone) = (&base.rules, &base.grid, &base.islands, &base.zone);
     let mut states: Vec<NetState> = Vec::new();
     for &n in &base.nets {
-        let copper = conn::net_copper(layout, islands, n);
+        let Some(copper) = base.copper(layout, n) else { continue };
         let pad_groups = (0..copper.groups).filter(|&g| copper.has_pad(g)).count();
         if pad_groups < 2 {
             continue;
         }
-        let pads = pads_of(&copper);
+        // Every pad of the net, also those not being joined: vias stay off them.
+        let pads = base.pads(layout, n);
         let mut lo = [f64::MAX; 2];
         let mut hi = [f64::MIN; 2];
-        for p in &pads {
+        for p in &pads_of(&copper) {
             lo = [lo[0].min(p.centre[0]), lo[1].min(p.centre[1])];
             hi = [hi[0].max(p.centre[0]), hi[1].max(p.centre[1])];
         }

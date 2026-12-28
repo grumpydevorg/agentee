@@ -1,15 +1,8 @@
 use crate::negotiate;
 use agentee_core::board::Board;
+use agentee_core::geom::P;
 use agentee_core::layout::{Layout, glob};
 use agentee_core::route::{self, RouteOptions, RouteResult};
-
-pub fn needs_grid_router(opts: &RouteOptions) -> bool {
-    opts.connection.is_some()
-        || !opts.corridors.is_empty()
-        || !opts.fences.is_empty()
-        || !opts.tiers.is_empty()
-        || !opts.class_order.is_empty()
-}
 
 fn targets(layout: &Layout, nets: &[String]) -> Vec<String> {
     let planes = agentee_core::tie::plane_nets(layout);
@@ -23,12 +16,25 @@ fn targets(layout: &Layout, nets: &[String]) -> Vec<String> {
         .collect()
 }
 
-fn negotiated(
+fn held(layout: &Layout, board: &Board, r: RouteResult) -> RouteResult {
+    route::drop_spare_vias(layout, board, route::hold_to_rules(layout, board, r))
+}
+
+/// Joins the two pads at the ends of a ratsnest line and leaves the rest of the net open.
+pub fn join_pads(
     layout: &Layout,
     board: &Board,
-    opts: &RouteOptions,
-    nets: Vec<String>,
+    net: usize,
+    ends: (P, P),
 ) -> Result<RouteResult, String> {
+    Ok(held(layout, board, negotiate::join_pads(layout, board, net, ends)?))
+}
+
+pub fn route(layout: &Layout, board: &Board, opts: &RouteOptions) -> Result<RouteResult, String> {
+    let nets = targets(layout, &opts.nets);
+    if nets.is_empty() {
+        return Err("no net matches".into());
+    }
     let n = negotiate::Options {
         nets,
         layers: opts.layers.clone(),
@@ -39,17 +45,5 @@ fn negotiated(
         via_in_pad: opts.via_in_pad,
         ..Default::default()
     };
-    let r = negotiate::route(layout, board, &n)?;
-    Ok(route::drop_spare_vias(layout, board, route::hold_to_rules(layout, board, r)))
-}
-
-pub fn route(layout: &Layout, board: &Board, opts: &RouteOptions) -> Result<RouteResult, String> {
-    if needs_grid_router(opts) {
-        return route::route(layout, board, opts);
-    }
-    let wanted = targets(layout, &opts.nets);
-    if wanted.is_empty() {
-        return Err("no net matches".into());
-    }
-    negotiated(layout, board, opts, wanted)
+    Ok(held(layout, board, negotiate::route(layout, board, &n)?))
 }

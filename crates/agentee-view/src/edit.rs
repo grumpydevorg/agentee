@@ -565,14 +565,16 @@ impl Editor {
             }
         };
         let layout = self.layout(project, i).clone();
-        let opts = agentee_core::route::RouteOptions {
-            nets: vec![layout.nets[net].name.clone()],
-            connection,
-            ..Default::default()
-        };
         let started = self.work.route(|| {
-            Task::spawn(ctx, move || {
-                agentee_layout::autoroute::route(&layout, &inputs.board, &opts)
+            Task::spawn(ctx, move || match connection {
+                Some(ends) => {
+                    agentee_layout::autoroute::join_pads(&layout, &inputs.board, net, ends)
+                }
+                None => {
+                    let nets = vec![layout.nets[net].name.clone()];
+                    let opts = agentee_core::route::RouteOptions { nets, ..Default::default() };
+                    agentee_layout::autoroute::route(&layout, &inputs.board, &opts)
+                }
             })
         });
         self.note = started.err();
