@@ -1,7 +1,7 @@
 use crate::board::Board;
 use crate::footprint::PadKind;
 use crate::geom::{self, P};
-use crate::layout::{Layout, NECKDOWN, glob};
+use crate::layout::{Layout, NECKDOWN, Track, glob};
 use crate::units::Length;
 use serde::Serialize;
 use std::cmp::Ordering;
@@ -704,6 +704,66 @@ pub fn drop_spare_vias(layout: &Layout, board: &Board, mut r: RouteResult) -> Ro
     r
 }
 
+/// The part of `a` to `b`, from 0 to 1, that runs along `c` to `d`.
+fn shared_run(a: P, b: P, c: P, d: P) -> Option<(f64, f64)> {
+    let (ux, uy) = (b[0] - a[0], b[1] - a[1]);
+    let len = ux.hypot(uy);
+    if len < 1e-9 {
+        return None;
+    }
+    let off = |p: P| ((p[0] - a[0]) * uy - (p[1] - a[1]) * ux).abs() / len;
+    if off(c) > 1e-4 || off(d) > 1e-4 {
+        return None;
+    }
+    let along = |p: P| ((p[0] - a[0]) * ux + (p[1] - a[1]) * uy) / (len * len);
+    let (s, t) = (along(c), along(d));
+    let (lo, hi) = (s.min(t).max(0.0), s.max(t).min(1.0));
+    (hi > lo).then_some((lo, hi))
+}
+
+/// The parts of a track that do not lie on copper of its net that is as wide or wider, or `None`
+/// if it lies on none for longer than that copper is wide. Two connections that leave a pad the
+/// same way lie on each other so. What is left still touches that copper.
+fn uncovered(t: &Track, laid: &[Track]) -> Option<Vec<Vec<P>>> {
+    let mut runs: Vec<Vec<P>> = vec![Vec::new()];
+    for w in t.points.windows(2) {
+        let (a, b) = (w[0], w[1]);
+        let len = crate::geom::dist(a, b);
+        let mut covered: Vec<(f64, f64)> = laid
+            .iter()
+            .filter(|o| o.net == t.net && o.layer == t.layer && o.width >= t.width - 1e-9)
+            .flat_map(|o| o.points.windows(2).map(|w| (w[0], w[1], o.width)))
+            .filter_map(|(c, d, wide)| {
+                shared_run(a, b, c, d).filter(|(lo, hi)| (hi - lo) * len > wide)
+            })
+            .collect();
+        covered.sort_by(|x, y| x.0.total_cmp(&y.0));
+        let at = |s: f64| match s {
+            0.0 => a,
+            1.0 => b,
+            _ => [a[0] + (b[0] - a[0]) * s, a[1] + (b[1] - a[1]) * s],
+        };
+        let mut from = 0.0;
+        for (lo, hi) in covered.into_iter().chain([(1.0, 1.0)]) {
+            if (lo - from) * len > 1e-6
+                && let Some(run) = runs.last_mut()
+            {
+                if run.is_empty() {
+                    run.push(at(from));
+                }
+                run.push(at(lo));
+            }
+            if hi > lo {
+                runs.push(Vec::new());
+            }
+            from = from.max(hi);
+        }
+    }
+    (runs.len() > 1).then(|| runs.into_iter().filter(|run| run.len() > 1).collect())
+}
+
+/// Drops the new tracks and vias that break a rule. A track that lies on copper of its net keeps
+/// the parts that do not.
 pub fn hold_to_rules(layout: &Layout, board: &Board, mut r: RouteResult) -> RouteResult {
     let fixed: Vec<crate::layout::Via> = layout
         .vias
@@ -731,6 +791,7 @@ pub fn hold_to_rules(layout: &Layout, board: &Board, mut r: RouteResult) -> Rout
             nets.push(n.clone());
         }
     }
+    let mut parts: Vec<RoutedTrack> = Vec::new();
     let mut drop_tracks = vec![false; r.tracks.len()];
     let mut drop_vias = vec![false; r.vias.len()];
     for name in nets {
@@ -748,6 +809,8 @@ pub fn hold_to_rules(layout: &Layout, board: &Board, mut r: RouteResult) -> Rout
                 },
             ));
         }
+        let width = |p: &Piece| if let Piece::Track(_, t) = p { t.width } else { 0.0 };
+        pieces.sort_by(|a, b| width(b).total_cmp(&width(a)));
         for (k, v) in r.vias.iter().enumerate().filter(|(_, v)| v.net == name) {
             match board.vias.iter().find(|s| s.name == v.via) {
                 Some(spec) => pieces
@@ -766,6 +829,37 @@ pub fn hold_to_rules(layout: &Layout, board: &Board, mut r: RouteResult) -> Rout
                 Piece::Track(k, _) => drop_tracks[*k] = true,
                 Piece::Via(k, _) => drop_vias[*k] = true,
             }
+        }
+        let mut laid: Vec<Track> = layout.tracks.iter().filter(|t| t.net == net).cloned().collect();
+        laid.extend(pieces.iter().enumerate().filter(|(i, _)| !dropped.contains(i)).filter_map(
+            |(_, p)| {
+                if let Piece::Track(_, t) = p { Some(t.clone()) } else { None }
+            },
+        ));
+        dropped.retain(|&i| {
+            let Piece::Track(k, t) = &pieces[i] else { return true };
+            let Some(runs) = uncovered(t, &laid) else { return true };
+            let rest: Vec<Piece> = runs
+                .into_iter()
+                .map(|points| Piece::Track(*k, Track { points, ..t.clone() }))
+                .collect();
+            let (mut lost, mut why) = (Vec::new(), None);
+            admit(&base, &mut kept, &rest, &mut lost, &mut why);
+            for (j, p) in rest.iter().enumerate() {
+                if let Piece::Track(k, t) = p
+                    && !lost.contains(&j)
+                {
+                    parts.push(RoutedTrack { points: t.points.clone(), ..r.tracks[*k].clone() });
+                    laid.push(t.clone());
+                }
+            }
+            if why.is_some() {
+                first = why;
+            }
+            !lost.is_empty()
+        });
+        if dropped.is_empty() {
+            continue;
         }
         let at = match &pieces[dropped[0]] {
             Piece::Track(_, t) => (t.points[0], *t.points.last().unwrap_or(&t.points[0])),
@@ -794,6 +888,7 @@ pub fn hold_to_rules(layout: &Layout, board: &Board, mut r: RouteResult) -> Rout
         k += 1;
         !drop_tracks[k - 1]
     });
+    r.tracks.extend(parts);
     let mut k = 0;
     r.vias.retain(|_| {
         k += 1;

@@ -13,6 +13,8 @@ All notable changes to agentee are listed here. The format follows
 
 ### Fixed
 
+- `route` and `layout` join tracks of a net that leave a pad the same way. They dropped one of them
+  for doubled copper, which left its connection open.
 - `edit sch add REF SYMBOL` works without a value, and new parts no longer land on top of large
   symbols. A batch error names its line.
 - `edit pcb` takes the only board and schematic as `check` does, and `board` and `schematic` can

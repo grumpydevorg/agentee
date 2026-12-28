@@ -1489,6 +1489,59 @@ fn the_router_picks_the_cheapest_class_via_that_spans_the_layer_change() {
 }
 
 #[test]
+fn doubled_tracks_of_a_net_are_joined_and_not_dropped() {
+    let p = load(&Fixture {
+        parts: &[("R1", "TWO", [5.0, 5.0]), ("R2", "TWO", [15.0, 5.0]), ("R3", "TWO", [10.0, 9.0])],
+        nets: &[("A", &["R1.2", "R2.1", "R3.1"]), ("B", &["R1.1"])],
+        ..Default::default()
+    });
+    let (layout, board) = (&p.layouts[0].item, &p.boards[0].item);
+    let new = |width: Option<f64>, points: &[[f64; 2]]| agentee_core::route::RoutedTrack {
+        net: "A".into(),
+        layer: "F.Cu".into(),
+        width,
+        points: points.to_vec(),
+    };
+    for (first, second) in [(None, None), (Some(0.5), None), (None, Some(0.5))] {
+        let r = agentee_core::route::RouteResult {
+            connections: 2,
+            routed: 2,
+            tracks: vec![
+                new(first, &[[6.0, 5.0], [9.0, 5.0], [9.0, 9.0]]),
+                new(second, &[[6.0, 5.0], [14.0, 5.0]]),
+            ],
+            ..Default::default()
+        };
+        let r = agentee_core::route::hold_to_rules(layout, board, r);
+        assert_eq!((r.routed, r.failed.len()), (2, 0), "{first:?}, {second:?}: {:?}", r.failed);
+        let length: f64 = r
+            .tracks
+            .iter()
+            .flat_map(|t| t.points.windows(2))
+            .map(|w| agentee_core::geom::dist(w[0], w[1]))
+            .sum();
+        assert!((length - 12.0).abs() < 1e-6, "{first:?}, {second:?}: {:?}", r.tracks);
+    }
+    let across = agentee_core::route::RoutedTrack {
+        net: "B".into(),
+        ..new(None, &[[8.0, 7.0], [10.0, 7.0]])
+    };
+    let r = agentee_core::route::RouteResult {
+        connections: 3,
+        routed: 3,
+        tracks: vec![
+            across,
+            new(None, &[[6.0, 5.0], [9.0, 5.0], [9.0, 9.0]]),
+            new(None, &[[6.0, 5.0], [14.0, 5.0]]),
+        ],
+        ..Default::default()
+    };
+    let r = agentee_core::route::hold_to_rules(layout, board, r);
+    let whole = |t: &agentee_core::route::RoutedTrack| t.points == [[6.0, 5.0], [14.0, 5.0]];
+    assert!(r.tracks.iter().any(whole), "it is cut for a track that is dropped: {:?}", r.tracks);
+}
+
+#[test]
 fn the_router_skips_class_vias_the_lamination_cannot_drill() {
     let wall = track("B", "F.Cu", "[[12.0, 0.1], [12.0, 19.9]]");
     let board = format!("{HDI_VIAS}{DEPTH_AND_SPLIT_VIAS}{HDI_VIA_TYPES}");
