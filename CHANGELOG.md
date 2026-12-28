@@ -6,6 +6,16 @@ All notable changes to agentee are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `edit pcb untrack --layer F.Cu` keeps `untrack NET` or `untrack X,Y X,Y` to the tracks of one
+  layer.
+
+### Changed
+
+- `edit pcb untrack X,Y X,Y` refuses a span that has tracks on more than one layer instead of
+  cutting all of them.
+
 ### Fixed
 
 - `edit sch add REF SYMBOL` works without a value, and new parts no longer land on top of large

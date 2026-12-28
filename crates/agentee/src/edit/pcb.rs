@@ -72,7 +72,7 @@ pub fn usage(name: &str) -> &'static str {
         "place" => "place REF [X,Y] [--rotation 90] [--bottom] [--locked]",
         "unplace" => "unplace REF ...",
         "track" => "track NET LAYER X,Y X,Y ... [--width 0.2mm]",
-        "untrack" => "untrack NET [X,Y X,Y] | X,Y X,Y",
+        "untrack" => "untrack NET [X,Y X,Y] | X,Y X,Y [--layer F.Cu]",
         "via" => "via NET X,Y [--via std] [--count 1] [--pitch 1.2,0]",
         "unvia" => "unvia NET X,Y | NET ...",
         "zone" => {
@@ -380,7 +380,12 @@ fn track(s: &mut Session, path: &Path, mut o: Opts) -> Result<Report, String> {
 fn untrack(s: &mut Session, path: &Path, mut o: Opts) -> Result<Report, String> {
     let mut words = o.rest();
     words.extend(o.words("point")?);
+    let layer = o.take("layer");
     o.done("untrack", 0)?;
+    if let Some(l) = &layer {
+        let board = board_name(s, path)?;
+        s.check_layer(Some(&board), l)?;
+    }
     let mut net: Option<String> = None;
     let mut ends: Vec<[f64; 2]> = Vec::new();
     for w in &words {
@@ -403,12 +408,15 @@ fn untrack(s: &mut Session, path: &Path, mut o: Opts) -> Result<Report, String> 
         .get_mut("tracks")
         .and_then(|v| v.as_array_of_tables_mut())
         .ok_or("this layout has no tracks")?;
-    let of_net = |t: &Table| net.as_deref().is_none_or(|n| text(t, "net").as_deref() == Some(n));
+    let is = |t: &Table, key: &str, want: &Option<String>| {
+        want.is_none() || text(t, key).as_deref() == want.as_deref()
+    };
     let before = a.len();
     let mut kept: Vec<Table> = Vec::new();
     let mut cut = 0usize;
+    let mut cut_on: Vec<String> = Vec::new();
     for t in a.iter() {
-        if !of_net(t) {
+        if !is(t, "net", &net) || !is(t, "layer", &layer) {
             kept.push(t.clone());
             continue;
         }
@@ -419,17 +427,25 @@ fn untrack(s: &mut Session, path: &Path, mut o: Opts) -> Result<Report, String> 
         match split_track(t, ends[0], ends[1]) {
             Some(parts) => {
                 cut += 1;
+                cut_on.extend(text(t, "layer").filter(|l| !cut_on.contains(l)));
                 kept.extend(parts);
             }
             None => kept.push(t.clone()),
         }
     }
     if cut == 0 {
+        let on = layer.map(|l| format!(" on {l}")).unwrap_or_default();
         return Err(match (&net, ends.is_empty()) {
-            (Some(n), true) => format!("no track of net `{n}`"),
-            (Some(n), false) => format!("no track of net `{n}` runs between those points"),
-            (None, _) => "no track runs between those points".into(),
+            (Some(n), true) => format!("no track of net `{n}`{on}"),
+            (Some(n), false) => format!("no track of net `{n}` runs between those points{on}"),
+            (None, _) => format!("no track runs between those points{on}"),
         });
+    }
+    if cut_on.len() > 1 {
+        return Err(format!(
+            "untrack: tracks on {} run between those points, name one with --layer",
+            cut_on.join(" and ")
+        ));
     }
     a.clear();
     for t in kept {
