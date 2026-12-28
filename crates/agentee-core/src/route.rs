@@ -31,26 +31,16 @@ impl Default for RouteOptions {
 }
 
 /// The nets that `patterns` ask a router for. A glob leaves the plane nets to their pour; only
-/// its own name takes one. Without patterns it is every net.
+/// its own name takes one.
 pub fn wanted_nets(layout: &Layout, patterns: &[String]) -> Vec<usize> {
     let planes = crate::tie::plane_nets(layout);
     (0..layout.nets.len())
         .filter(|&n| {
             let name = &layout.nets[n].name;
-            patterns.is_empty()
-                || patterns.iter().any(|g| g == name)
+            patterns.iter().any(|g| g == name)
                 || (!planes.contains(&n) && patterns.iter().any(|g| glob(g, name)))
         })
         .collect()
-}
-
-/// What happens to the copper that the nets already have.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum OldCopper {
-    Keep,
-    /// Only for a board with no more open connections than before.
-    Replace,
-    ReplaceAnyway,
 }
 
 #[derive(Clone, Debug, Serialize)]

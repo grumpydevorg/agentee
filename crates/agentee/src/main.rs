@@ -10,7 +10,6 @@ mod templates;
 
 use agentee_core::Severity;
 use agentee_core::project::Kind;
-use agentee_core::route::OldCopper;
 use clap::{Parser, Subcommand, ValueEnum};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -338,11 +337,11 @@ enum Cmd {
         /// Allow vias fully inside SMD pads (filled and capped), default keep them off every pad
         #[arg(long)]
         via_in_pad: bool,
-        /// Replace the existing tracks and vias of these nets. Writes nothing when the board would
-        /// have more open connections than before
+        /// Replace the existing tracks and vias of these nets. Writes nothing when a net would have
+        /// more open connections than before
         #[arg(long)]
         reroute: bool,
-        /// With --reroute, write the board also when it has more open connections than before
+        /// With --reroute, write the board also when a net has more open connections than before
         #[arg(long, requires = "reroute")]
         allow_worse: bool,
         /// Report without writing the file
@@ -1316,11 +1315,7 @@ fn run(cli: Cli) -> Result<bool, String> {
             dry_run,
         } => {
             let p = ops::load(&project)?;
-            let old = match (reroute, allow_worse) {
-                (false, _) => OldCopper::Keep,
-                (true, false) => OldCopper::Replace,
-                (true, true) => OldCopper::ReplaceAnyway,
-            };
+            let old = ops::OldCopper::new(reroute, allow_worse);
             let opts = agentee_core::route::RouteOptions {
                 nets,
                 layers,
