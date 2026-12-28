@@ -37,7 +37,7 @@ fn loaded_libraries(binary: &[u8]) -> BTreeSet<String> {
 
 #[test]
 fn deb_depends_on_every_library_the_binary_loads() {
-    let manifest: toml::Value = toml::from_str(include_str!("../Cargo.toml")).unwrap();
+    let manifest: toml::Value = toml::from_str(include_str!("../../Cargo.toml")).unwrap();
     let depends: BTreeSet<&str> = manifest["package"]["metadata"]["deb"]["depends"]
         .as_str()
         .unwrap()

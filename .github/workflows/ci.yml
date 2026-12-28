@@ -4,6 +4,8 @@ on:
   pull_request:
   push:
     branches: [master]
+    tags: ["v*"]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -20,3 +22,14 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y poppler-utils
       - run: cargo fmt --check
       - run: cargo test --workspace --release --locked
+  reference:
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --workspace --release --locked -- --ignored
+      - run: AGENTEE_PLACE_SEEDS=1-10 cargo test --workspace --release --locked place_rules

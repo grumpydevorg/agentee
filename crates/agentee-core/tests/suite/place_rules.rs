@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 type P = [f64; 2];
 
-const SEEDS: std::ops::RangeInclusive<u64> = 1..=10;
+const SEEDS: std::ops::RangeInclusive<u64> = 1..=3;
 
 fn seeds() -> std::ops::RangeInclusive<u64> {
     match std::env::var("AGENTEE_PLACE_SEEDS").ok().and_then(|s| {

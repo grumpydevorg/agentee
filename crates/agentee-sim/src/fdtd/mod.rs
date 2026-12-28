@@ -458,6 +458,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "full line FDTD reference run, minutes on an integrated GPU"]
     fn a_fifty_ohm_microstrip_is_matched_and_travels_at_the_right_speed() {
         if crate::gpu::gpu().is_none() {
             return;
@@ -504,6 +505,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "full line FDTD reference run, minutes on an integrated GPU"]
     fn dielectric_loss_matches_the_microstrip_filling_factor() {
         if crate::gpu::gpu().is_none() {
             return;
@@ -533,6 +535,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "full line FDTD reference run, minutes on an integrated GPU"]
     fn copper_sheets_add_the_skin_effect_loss() {
         if crate::gpu::gpu().is_none() {
             return;
@@ -577,6 +580,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "full line FDTD reference run, minutes on an integrated GPU"]
     fn stripline_copper_loss_splits_over_both_faces() {
         if crate::gpu::gpu().is_none() {
             return;
@@ -638,6 +642,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "full line FDTD reference run, minutes on an integrated GPU"]
     fn a_symmetric_line_is_reciprocal_and_passive() {
         if crate::gpu::gpu().is_none() {
             return;
@@ -676,6 +681,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "full line FDTD reference run, minutes on an integrated GPU"]
     fn unlike_ports_stay_reciprocal() {
         if crate::gpu::gpu().is_none() {
             return;
@@ -695,6 +701,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "full line FDTD reference run, minutes on an integrated GPU"]
     fn a_square_ended_line_is_matched_at_fine_cells() {
         if crate::gpu::gpu().is_none() {
             return;
@@ -717,6 +724,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "full line FDTD reference run, minutes on an integrated GPU"]
     fn dispersive_lossy_line_stays_reciprocal() {
         if crate::gpu::gpu().is_none() {
             return;
