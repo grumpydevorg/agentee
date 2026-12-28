@@ -8,6 +8,7 @@ All notable changes to agentee are listed here. The format follows
 
 ### Fixed
 - `route` with only some nets named goes around pads across an isolation barrier instead of dropping the track.
+- `check` and `library verify` hold a plated round hole inside an SMD pad of the same number (thermal vias) to the via annular ring, not the component hole ring.
 
 ## [0.5.1] - 2026-12-23
 
