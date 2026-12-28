@@ -146,6 +146,8 @@ pub fn parse<T: serde::de::DeserializeOwned>(src: &str) -> Result<T, (String, St
     })
 }
 
+/// `file` with its sheets joined into it. One that includes itself is left out where it comes round
+/// again; the caller reports it, on every schematic of the loop.
 fn flatten(
     file: &SchematicFile,
     all: &[(PathBuf, SchematicFile)],
@@ -161,7 +163,6 @@ fn flatten(
     let mut sheets = Vec::new();
     for name in &file.sheets {
         if stack.contains(name) {
-            d.error("sheets", format!("sheet `{name}` includes itself"));
             continue;
         }
         let Some((_, child)) = all.iter().find(|(_, s)| &s.name == name) else {
@@ -579,6 +580,10 @@ impl Project {
                 netclasses: board.map(|b| b.netclasses.iter().map(|n| n.name.clone()).collect()),
             };
             let (whole, frames) = flatten(file, sch_files, &lib, &mut Vec::new(), &mut d, checked);
+            let includes = includes(file, sch_files);
+            if includes.contains(&file.name) {
+                d.error("sheets", format!("`{}` includes itself through its sheets", file.name));
+            }
             let mut item = if checked {
                 let mut item = whole.resolve(&lib, &mut d);
                 if let Some(b) = board {
@@ -595,7 +600,7 @@ impl Project {
                 whole.resolve_netlist(&lib, &mut d)
             };
             item.sheets = frames;
-            item.includes = includes(file, sch_files);
+            item.includes = includes;
             item.parent = sch_files
                 .iter()
                 .find(|(_, s)| s.sheets.contains(&file.name))
