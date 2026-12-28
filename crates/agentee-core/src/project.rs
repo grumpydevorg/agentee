@@ -570,17 +570,22 @@ impl Project {
         let sheet_names: std::collections::HashSet<String> =
             sch_files.iter().flat_map(|(_, s)| s.sheets.iter().cloned()).collect();
         for (f, file) in sch_files {
+            let library = |board: Option<&Board>| Library {
+                symbols: self.symbols.iter().map(|e| (e.name.as_str(), &e.item)).collect(),
+                footprints: self.footprints.iter().map(|e| (e.name.as_str(), &e.item)).collect(),
+                netclasses: board.map(|b| b.netclasses.iter().map(|n| n.name.clone()).collect()),
+            };
+            let layout = pcb_files.iter().map(|(_, l)| l).find(|l| match l.schematic.as_deref() {
+                Some(n) => n == file.name,
+                None => sch_files.len() == 1,
+            });
             let mut d = Diags::new(&file.name);
             let board = if file.board.is_none() && self.boards.is_empty() {
                 None
             } else {
                 self.pick_board(file.board.as_deref(), &mut d)
             };
-            let lib = Library {
-                symbols: self.symbols.iter().map(|e| (e.name.as_str(), &e.item)).collect(),
-                footprints: self.footprints.iter().map(|e| (e.name.as_str(), &e.item)).collect(),
-                netclasses: board.map(|b| b.netclasses.iter().map(|n| n.name.clone()).collect()),
-            };
+            let lib = library(board);
             let (whole, frames) = flatten(file, sch_files, &lib, &mut Vec::new(), &mut d, checked);
             let includes = includes(file, sch_files);
             if includes.contains(&file.name) {
@@ -592,11 +597,24 @@ impl Project {
                     item.add_class_rails(b);
                     crate::insulation::check_ratings(&item, b, &mut d);
                 }
-                let laid_out = pcb_files.iter().any(|(_, l)| match l.schematic.as_deref() {
-                    Some(n) => n == file.name,
-                    None => sch_files.len() == 1,
-                });
-                item.check_as(&lib, &mut d, sheet_names.contains(&file.name), laid_out);
+                let sheet = sheet_names.contains(&file.name);
+                item.check_as(&lib, &mut d, sheet, layout.is_some());
+                if let Some(l) = layout.filter(|_| sheet) {
+                    let board =
+                        board.or_else(|| self.pick_board(l.board.as_deref(), &mut Diags::new("")));
+                    let mut own = Diags::new(&file.name);
+                    let lib = library(board);
+                    let mut design = whole.resolve_netlist(&lib, &mut own);
+                    if let Some(b) = board {
+                        design.add_class_rails(b);
+                        crate::insulation::check_ratings(&design, b, &mut own);
+                    }
+                    design.check_as(&lib, &mut own, false, true);
+                    let known = |x: &Diagnostic| {
+                        d.list.iter().any(|y| y.at == x.at && y.message == x.message)
+                    };
+                    item.alone = own.list.into_iter().filter(|x| !known(x)).collect();
+                }
                 item
             } else {
                 whole.resolve_netlist(&lib, &mut d)

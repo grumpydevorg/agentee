@@ -19,6 +19,7 @@ All notable changes to agentee are listed here. The format follows
 - `route connection` in `agentee view` no longer puts a microvia on a buried via, or on one that is not filled.
 - `route` and `layout` fail when none of the vias of a net's class, or none named with `--via`, can be drilled in the lamination, instead of taking another via of the board.
 - `check` reports two boards, schematics or layouts of the same name as an error, since only the first is ever used.
+- A layout that places a sheet of another design by itself gets the electrical checks of that sheet as a whole design.
 - `agentee view` runs one job at a time and takes no edits while the placer or the layout engine works out a new layout.
 
 ### Fixed

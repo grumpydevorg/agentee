@@ -1,5 +1,5 @@
 use crate::board::{Board, Netclass};
-use crate::diag::Diags;
+use crate::diag::{Diagnostic, Diags};
 use crate::footprint::{Footprint, PadKind, PadShape};
 use crate::geom::{self, P, Transform};
 use crate::graphic::Bounds;
@@ -1088,6 +1088,11 @@ impl LayoutFile {
     pub fn resolve(&self, cx: &Context, d: &mut Diags) -> Layout {
         let board = cx.board;
         let sch = cx.schematic;
+        d.list.extend(sch.alone.iter().map(|x| Diagnostic {
+            item: self.name.clone(),
+            at: format!("schematic {} {}", sch.name, x.at),
+            ..x.clone()
+        }));
         let copper = board.stackup.copper_names();
         let outline = outline_of(board);
         if outline.is_empty() {

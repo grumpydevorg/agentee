@@ -1,4 +1,4 @@
-use crate::diag::Diags;
+use crate::diag::{Diagnostic, Diags};
 use crate::geom::{self, P, Transform};
 use crate::graphic::Bounds;
 use crate::symbol::{Pin, PinType, Symbol};
@@ -180,6 +180,10 @@ pub struct Schematic {
     /// Every schematic this one includes, at any depth, also those that draw nothing.
     #[serde(skip)]
     pub includes: Vec<String>,
+    /// What is wrong with a sheet of another design where a layout places it by itself. The layout
+    /// reports it.
+    #[serde(skip)]
+    pub alone: Vec<Diagnostic>,
     pub parent: Option<String>,
     pub rails: BTreeMap<String, [f64; 2]>,
     pub analog: Vec<PinRef>,
@@ -443,6 +447,7 @@ impl SchematicFile {
             parent: None,
             rails,
             analog,
+            alone: Vec::new(),
         }
     }
 }
