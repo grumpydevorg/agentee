@@ -664,6 +664,8 @@ impl Grid {
     }
 
     pub fn clearance_at(&self, i: usize, net: u16) -> (f64, f64) {
-        (self.d[i].foreign(net) as f64 / 1000.0, self.q[i].foreign(net) as f64 / 1000.0)
+        let iso = self.domain(net).and_then(|d| self.iso.get(d)?.get(i)).copied();
+        let q = self.q[i].foreign(net).min(iso.unwrap_or(u16::MAX));
+        (self.d[i].foreign(net) as f64 / 1000.0, q as f64 / 1000.0)
     }
 }
