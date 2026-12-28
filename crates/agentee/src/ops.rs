@@ -1474,8 +1474,27 @@ fn edit_toml(path: &Path) -> Result<toml_edit::DocumentMut, String> {
     text.parse().map_err(|e| format!("{}: {e}", path.display()))
 }
 
+/// Whether a use of a block in `doc` has a port on `net`.
+fn joined_by_block(doc: &toml_edit::DocumentMut, net: &str) -> bool {
+    let uses = doc.get("blocks").and_then(|v| v.as_array_of_tables()).into_iter().flatten();
+    uses.filter_map(|u| u.get("nets")?.as_table_like())
+        .any(|nets| nets.iter().any(|(_, outside)| outside.as_str() == Some(net)))
+}
+
 fn add_to_sheet(path: &Path, reference: &str, net: &str) -> Result<bool, String> {
     let mut doc = edit_toml(path)?;
+    let named = |t: &toml_edit::Table| t.get("name").and_then(|v| v.as_str()) == Some(net);
+    let nets = doc.get("nets").and_then(|v| v.as_array_of_tables());
+    if !nets.is_some_and(|a| a.iter().any(named)) && joined_by_block(&doc, net) {
+        // Only blocks have the net so far, so this sheet starts to list it.
+        let mut entry = toml_edit::Table::new();
+        entry["name"] = toml_edit::value(net);
+        entry["pins"] = toml_edit::value(toml_edit::Array::new());
+        let tables = || toml_edit::Item::ArrayOfTables(toml_edit::ArrayOfTables::new());
+        if let Some(nets) = doc.entry("nets").or_insert_with(tables).as_array_of_tables_mut() {
+            nets.push(entry);
+        }
+    }
     let Some(nets) = doc.get_mut("nets").and_then(|v| v.as_array_of_tables_mut()) else {
         return Ok(false);
     };
@@ -1675,11 +1694,6 @@ pub fn testpoints(root: &Path, name: &str, o: &TestpointOptions) -> Result<Value
         .flat_map(|s| s.item.parts.iter())
         .filter_map(|q| q.reference.strip_prefix("TP").and_then(|n| n.parse().ok()))
         .collect();
-    let mut next = || {
-        let n = (1..).find(|n| !used.contains(n)).unwrap_or(1);
-        used.push(n);
-        format!("TP{n}")
-    };
     let sheets = p.design_files(&layout.schematic);
     let mut placed = Vec::new();
     let mut failed = Vec::new();
@@ -1691,7 +1705,8 @@ pub fn testpoints(root: &Path, name: &str, o: &TestpointOptions) -> Result<Value
             );
             continue;
         };
-        let reference = next();
+        let number = (1..).find(|n| !used.contains(n)).unwrap_or(1);
+        let reference = format!("TP{number}");
         let mut sheet = None;
         if o.write {
             for path in &sheets {
@@ -1701,10 +1716,19 @@ pub fn testpoints(root: &Path, name: &str, o: &TestpointOptions) -> Result<Value
                 }
             }
             if sheet.is_none() {
-                failed.push(json!({ "net": net, "reason": "no schematic sheet lists this net" }));
+                let sch = p.schematics.iter().find(|e| e.name == layout.schematic);
+                let block = sch
+                    .and_then(|e| e.item.nets.iter().find(|n| n.name == net))
+                    .and_then(|n| n.block.as_deref());
+                let reason = match block {
+                    Some(b) => format!("it is inside block {b}; add the test point to the block"),
+                    None => "no schematic sheet lists this net".to_string(),
+                };
+                failed.push(json!({ "net": net, "reason": reason }));
                 continue;
             }
         }
+        used.push(number);
         placed.push((reference, net, at, sheet, s.stub, s.via.is_some()));
     }
     let base = json!({
@@ -2303,11 +2327,18 @@ pub fn pinswap(
         .map_err(|e| format!("{}: {e}", entry.path.display()))?;
     let file: agentee_core::layout::LayoutFile = agentee_core::project::parse(&text)
         .map_err(|(at, m)| format!("{}: {at}: {m}", entry.path.display()))?;
+    let files = p.pin_files(&layout.schematic, part);
+    if write && let Err(why) = &files {
+        return Err(why.clone());
+    }
     let r = agentee_layout::pinswap::run(layout, board, sch, &file, part, seed)?;
     let mut v = serde_json::to_value(&r).unwrap_or_default();
+    if let Err(why) = &files {
+        v["cannot_write"] = json!(why);
+    }
     if write && !r.swaps.is_empty() {
         let mut edited = Vec::new();
-        for path in p.design_files(&layout.schematic) {
+        for path in files.into_iter().flatten() {
             let Ok(src) = std::fs::read_to_string(&path) else { continue };
             let out = agentee_layout::pinswap::rewrite(&src, part, &r.swaps);
             if out != src {

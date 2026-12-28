@@ -1098,6 +1098,58 @@ class, may be on another sheet);
 the top schematic runs every check on the joined design and draws the sheets stacked top to
 bottom. The top file may hold parts and nets of its own too.
 
+### Blocks
+
+A block is a group of parts that does one job, like a power supply or an audio input. It is a
+schematic with `ports`, the nets it shares with the rest of the design:
+
+```toml
+name = "knob"                  # knob.sch.toml
+description = "A voltage from low to high as it turns."
+ports = ["high", "low", "out"]
+# parts and nets as in any schematic; each port names one of the nets
+```
+
+The schematic that needs one uses it. `nets` gives the net on every port and `refs` the reference
+on the board of every part, so a layout does not change when a block is added or moved:
+
+```toml
+[[blocks]]
+name = "knob1"
+use = "knob"
+nets = { high = "3V3", low = "GND", out = "VOLUME" }  # port = net of this schematic
+refs = { RV = "RV1" }                                 # part in the block = reference on the board
+```
+
+One use can differ from the block with `change`, by the reference in the block. It takes `value`,
+`footprint`, `dnp` and `fields`; what it leaves out stays as in the block, and so do the other uses:
+
+```toml
+change = { RV = { value = "50k" } }                   # this knob only
+```
+
+Position is not part of a block: the layout places each part by its board reference, so moving
+`RV1` moves no other knob.
+
+Unlike a sheet, a block can be used any number of times, and only its ports join by name. A net
+that is not a port belongs to the use. A layout calls it `knob1.wiper`, but no schematic can name
+it, so nothing outside joins it. This holds for ground too: give a block a port for each supply.
+Check warns of a power symbol that is not a port, and of a supply (a power symbol or a net with
+`rails`) that a block keeps to itself under the name of one of the design.
+
+- The class a block gives a port counts only when no sheet of the design gives the net one. When
+  two blocks disagree, give the net a `class` in the design, with `pins = []` if it has no other.
+- `rails` for a port are left out; the design says what the net carries.
+- On its own, a block is checked like a whole design, except that a port may lack a driver, a
+  supply or a pull. A layout that places the block itself reports the rest.
+- A block need not name a `board` when the project has several.
+- A block may use other blocks and sheets, but not itself.
+- Two uses can share a part with several units, such as a dual op amp, by giving the same
+  reference to different units of it.
+
+The checks, the placer and the router see the joined design, and the placer keeps the parts of a
+block together as it does those of a sheet.
+
 Check reports pins in two nets, pins in no net, single-pin nets, hand wires that miss a pin or
 touch another net's pin, overlapping parts, footprints whose pads do not cover the symbol's pins,
 the electrical rules below, and signal levels when `rails` is set.

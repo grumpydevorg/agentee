@@ -1,5 +1,5 @@
 use crate::diag::{Diags, Severity};
-use crate::schematic::{Net, PinRef, Schematic};
+use crate::schematic::{Net, Open, PinRef, Schematic};
 use crate::symbol::PinType;
 
 pub const UNSUPPLIED: &str = "erc-unsupplied";
@@ -68,12 +68,16 @@ fn parts_of(ps: &[&Pin]) -> usize {
     v.len()
 }
 
-pub fn check(s: &Schematic, d: &mut Diags) {
+pub fn check(s: &Schematic, outside: Open, d: &mut Diags) {
     for n in &s.nets {
         check_net(s, n, d);
+        if !outside.has(&n.name) {
+            check_missing(s, n, d);
+        }
     }
 }
 
+/// What is wrong whatever else joins the net.
 fn check_net(s: &Schematic, n: &Net, d: &mut Diags) {
     let at = format!("net {}", n.name);
     let all = pins(s, n);
@@ -131,6 +135,13 @@ fn check_net(s: &Schematic, n: &Net, d: &mut Diags) {
             ),
         );
     }
+}
+
+/// What the net lacks.
+fn check_missing(s: &Schematic, n: &Net, d: &mut Diags) {
+    let at = format!("net {}", n.name);
+    let all = pins(s, n);
+    let of = |f: &dyn Fn(&Pin) -> bool| -> Vec<&Pin> { all.iter().filter(|p| f(p)).collect() };
 
     let sources = of(&|p| !p.capacitor && !listens(p.kind));
     let caps = of(&|p| p.capacitor);

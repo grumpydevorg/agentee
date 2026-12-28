@@ -1,5 +1,5 @@
 use crate::diag::Diags;
-use crate::schematic::{PinRef, Schematic};
+use crate::schematic::{Open, PinRef, Schematic};
 use crate::symbol::{Levels, PinType, Threshold};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -166,7 +166,7 @@ impl Uf {
     }
 }
 
-pub fn check(s: &Schematic, d: &mut Diags) {
+pub fn check(s: &Schematic, open: Open, d: &mut Diags) {
     if s.rails.is_empty() {
         return;
     }
@@ -201,6 +201,9 @@ pub fn check(s: &Schematic, d: &mut Diags) {
     clusters.extend((0..s.nets.len()).filter(|&n| rail_of(n).is_some()).map(|n| vec![n]));
     let analog: HashSet<PinRef> = s.analog.iter().copied().collect();
     for nets in clusters {
+        if nets.iter().any(|&n| rail_of(n).is_none() && open.has(&s.nets[n].name)) {
+            continue;
+        }
         let Some(mut c) = build(s, &nets, &roles, &net_of, &analog, d) else { continue };
         evaluate(s, &mut c, d);
     }

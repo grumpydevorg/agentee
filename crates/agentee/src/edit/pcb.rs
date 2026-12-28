@@ -142,6 +142,107 @@ impl Session {
             .into_iter()
             .find(|(_, path)| self.read(path).is_ok_and(|d| part_index_of(d, reference)))
     }
+
+    /// The use of a block that puts `reference` on the board.
+    fn block_of(&self, root: &str, reference: &str) -> Option<String> {
+        self.sheet_tree(root)
+            .iter()
+            .filter_map(|(_, path)| self.read(path).ok())
+            .flat_map(uses)
+            .find(|u| u.refs.iter().any(|r| r == reference))
+            .map(|u| u.name)
+    }
+
+    /// The use of a block in `doc` that keeps the net `name` to itself.
+    pub(super) fn private(&self, doc: &DocumentMut, name: &str) -> Option<String> {
+        uses(doc).into_iter().find_map(|u| {
+            let own = name.strip_prefix(u.name.as_str())?.strip_prefix('.')?;
+            let port = u.nets.iter().any(|(port, _)| port == own);
+            let here = self.nets_of(&u.of, &mut Vec::new()).iter().any(|n| n == own);
+            (here && !port).then_some(u.name)
+        })
+    }
+
+    /// Every net of the design `root`, those inside its blocks too. `open` is the way down to it.
+    fn nets_of(&self, root: &str, open: &mut Vec<String>) -> Vec<String> {
+        if open.iter().any(|n| n == root) {
+            return Vec::new();
+        }
+        open.push(root.to_string());
+        let mut out = Vec::new();
+        for (_, path) in self.sheet_tree(root) {
+            let Ok(doc) = self.read(&path) else { continue };
+            let own = doc.get("nets").and_then(|v| v.as_array_of_tables());
+            out.extend(own.into_iter().flatten().filter_map(|t| text(t, "name")));
+            for u in uses(doc) {
+                let inner = self.nets_of(&u.of, open);
+                let ports: Vec<&String> = u.nets.iter().map(|(port, _)| port).collect();
+                out.extend(
+                    inner.iter().filter(|n| !ports.contains(n)).map(|n| format!("{}.{n}", u.name)),
+                );
+                out.extend(u.nets.into_iter().map(|(_, net)| net));
+            }
+        }
+        open.pop();
+        out
+    }
+}
+
+/// A `[[blocks]]` entry of a schematic.
+pub(super) struct Use {
+    pub name: String,
+    pub of: String,
+    nets: Vec<(String, String)>,
+    pub refs: Vec<String>,
+    change: Value,
+}
+
+impl Use {
+    pub fn joins(&self, net: &str) -> bool {
+        self.nets.iter().any(|(_, outside)| outside == net)
+    }
+
+    pub fn show(&self) -> Value {
+        let nets: serde_json::Map<String, Value> =
+            self.nets.iter().map(|(port, net)| (port.clone(), json!(net))).collect();
+        json!({ "name": self.name, "use": self.of, "nets": nets, "refs": self.refs, "change": self.change })
+    }
+}
+
+pub(super) fn uses(doc: &DocumentMut) -> Vec<Use> {
+    let pairs = |t: &Table, key: &str| -> Vec<(String, String)> {
+        t.get(key)
+            .and_then(|v| v.as_table_like())
+            .into_iter()
+            .flat_map(|m| m.iter())
+            .filter_map(|(k, v)| Some((k.to_string(), v.as_str()?.to_string())))
+            .collect()
+    };
+    doc.get("blocks")
+        .and_then(|v| v.as_array_of_tables())
+        .into_iter()
+        .flatten()
+        .map(|t| Use {
+            name: text(t, "name").unwrap_or_default(),
+            of: text(t, "use").unwrap_or_default(),
+            nets: pairs(t, "nets"),
+            refs: pairs(t, "refs").into_iter().map(|(_, r)| r).collect(),
+            change: t.get("change").map(plain).unwrap_or_else(|| json!({})),
+        })
+        .collect()
+}
+
+/// A TOML value as JSON.
+fn plain(item: &Item) -> Value {
+    if let Some(t) = item.as_table_like() {
+        let fields: serde_json::Map<String, Value> =
+            t.iter().map(|(k, v)| (k.to_string(), plain(v))).collect();
+        return json!(fields);
+    }
+    match item.as_bool() {
+        Some(b) => json!(b),
+        None => json!(item.as_str()),
+    }
 }
 
 fn part_index_of(doc: &DocumentMut, reference: &str) -> bool {
@@ -173,16 +274,7 @@ fn net_matches(
     if tree.is_empty() {
         return Err(format!("no schematic named `{schematic}` in the project"));
     }
-    let mut nets: Vec<String> = Vec::new();
-    for (_, sheet) in &tree {
-        let Ok(doc) = s.read(sheet) else { continue };
-        let here = doc
-            .get("nets")
-            .and_then(|v| v.as_array_of_tables())
-            .map(|a| a.iter().filter_map(|t| text(t, "name")).collect::<Vec<_>>())
-            .unwrap_or_default();
-        nets.extend(here);
-    }
+    let mut nets = s.nets_of(&schematic, &mut Vec::new());
     nets.sort();
     nets.dedup();
     if nets.iter().any(|n| hit(n)) {
@@ -230,11 +322,13 @@ fn place(s: &mut Session, path: &Path, mut o: Opts) -> Result<Report, String> {
     o.done("place", 0)?;
     let schematic =
         s.read(path)?.get("schematic").and_then(|v| v.as_str()).unwrap_or_default().to_string();
-    let Some((sheet, _)) = s.sheet_of(&schematic, &reference) else {
+    let sheet = s.sheet_of(&schematic, &reference).map(|(sheet, _)| sheet);
+    let block = s.block_of(&schematic, &reference);
+    if sheet.is_none() && block.is_none() {
         return Err(format!(
             "`{reference}` is not a part of schematic `{schematic}` or of any sheet it lists"
         ));
-    };
+    }
     let existing =
         s.read(path)?.get("footprints").and_then(|v| v.as_array_of_tables()).and_then(|a| {
             a.iter().position(|t| text(t, "ref").as_deref() == Some(reference.as_str()))
@@ -279,7 +373,9 @@ fn place(s: &mut Session, path: &Path, mut o: Opts) -> Result<Report, String> {
     }
     let (x, y) = spot_at(&t);
     let mut log = vec![format!("{reference} placed at {x},{y}")];
-    if schematic != sheet {
+    if let Some(block) = &block {
+        log.push(format!("{reference} is a part of block {block}"));
+    } else if let Some(sheet) = sheet.as_ref().filter(|n| **n != schematic) {
         log.push(format!("{reference} is a part of sheet {sheet}"));
     }
     let doc = s.doc(path)?;
@@ -293,7 +389,11 @@ fn place(s: &mut Session, path: &Path, mut o: Opts) -> Result<Report, String> {
         }
         None => insert(doc, "footprints", t),
     }
-    Ok(Report { log, facts: vec![json!({ "ref": reference, "at": [x, y], "sheet": sheet })] })
+    let mut fact = json!({ "ref": reference, "at": [x, y], "sheet": sheet });
+    if let Some(block) = block {
+        fact["block"] = json!(block);
+    }
+    Ok(Report { log, facts: vec![fact] })
 }
 
 fn spot_at(t: &Table) -> (f64, f64) {

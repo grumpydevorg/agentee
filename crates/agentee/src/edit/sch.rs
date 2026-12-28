@@ -79,8 +79,11 @@ fn unit_number(u: &str) -> Result<i64, String> {
 fn refs(doc: &DocumentMut) -> Vec<String> {
     doc.get("parts")
         .and_then(|v| v.as_array_of_tables())
-        .map(|a| a.iter().filter_map(|t| text(t, "ref")).collect())
+        .map(|a| a.iter().filter_map(|t| text(t, "ref")).collect::<Vec<_>>())
         .unwrap_or_default()
+        .into_iter()
+        .chain(pcb::uses(doc).into_iter().flat_map(|u| u.refs))
+        .collect()
 }
 
 fn next_ref(doc: &DocumentMut, symbol: &str) -> String {
@@ -311,6 +314,9 @@ fn remove(s: &mut Session, path: &Path, mut o: Opts) -> Result<Report, String> {
                 a.retain(|t| text(t, "name").as_deref() != Some(w.as_str()));
             }
             log.push(format!("removed net {w}"));
+            for u in pcb::uses(doc).iter().filter(|u| u.joins(&w)) {
+                log.push(format!("block {} still has a port on net {w}", u.name));
+            }
             facts.push(json!({ "net": w, "removed": true }));
             continue;
         }
@@ -434,6 +440,12 @@ fn set_part(s: &mut Session, path: &Path, mut o: Opts) -> Result<Report, String>
     }
     o.done("set", 0)?;
     let doc = s.doc(path)?;
+    if let Some(u) = pcb::uses(doc).iter().find(|u| u.refs.iter().any(|r| r == &reference)) {
+        return Err(format!(
+            "`{reference}` is inside block {}; give this use a `change` for it, or edit `{}` for every use",
+            u.name, u.of
+        ));
+    }
     let placed = units_of(doc, &reference);
     if placed.is_empty() {
         return Err(format!("no part `{reference}` in this schematic"));
@@ -520,6 +532,13 @@ fn net(s: &mut Session, path: &Path, mut o: Opts) -> Result<Report, String> {
         Some(sheet) => s.target(Kind::Schematic, sheet)?,
         None => net_sheet(s, path, &name, &pins)?,
     };
+    for sheet in family(s, path) {
+        if let Some(block) = s.private(s.read(&sheet)?, &name) {
+            return Err(format!(
+                "`{name}` is a net inside block {block}; make it a port there to join it, or use another name"
+            ));
+        }
+    }
     let index = net_index(s.read(&here)?, &name);
     let mut joined = Joined { added: Vec::new(), moved: Vec::new() };
     let mut here_pins: Vec<String> = index
@@ -802,6 +821,12 @@ impl Session {
             .ok_or_else(|| format!("`{spec}` is REF.PIN, like U1.3 or U1.VCC"))?;
         let doc =
             self.docs.get(path).ok_or_else(|| format!("{} is not a schematic", path.display()))?;
+        if let Some(u) = pcb::uses(doc).iter().find(|u| u.refs.iter().any(|r| r == reference)) {
+            return Err(format!(
+                "`{reference}` is inside block {}; wire the block's port to the net in its `nets`",
+                u.name
+            ));
+        }
         let parts = doc
             .get("parts")
             .and_then(|v| v.as_array_of_tables())
@@ -876,6 +901,8 @@ pub fn show(s: &Session, path: &Path) -> Value {
             "wires_drawn": t.get("wires").and_then(|v| v.as_array()).map(|w| w.len()).unwrap_or(0),
         })).collect::<Vec<_>>()).unwrap_or_default(),
         "no_connect": texts(doc, "no_connect"),
+        "ports": texts(doc, "ports"),
+        "blocks": pcb::uses(doc).iter().map(pcb::Use::show).collect::<Vec<_>>(),
         "file": path.display().to_string(),
     })
 }

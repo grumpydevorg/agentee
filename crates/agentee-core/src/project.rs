@@ -1,13 +1,16 @@
+use crate::block::Inside;
 use crate::board::{Board, BoardFile, Rules, fab_rules};
 use crate::diag::{Diagnostic, Diags, Severity};
 use crate::footprint::{Footprint, FootprintFile, natural_cmp};
 use crate::graphic::Bounds;
 use crate::layout::{Context, Layout, LayoutFile};
-use crate::schematic::{Library, Schematic, SchematicFile};
+use crate::schematic::{Library, Open, Schematic, SchematicFile, SheetFrame};
 use crate::sim::{Sim, SimFile, SimResult};
 use crate::symbol::{Symbol, SymbolFile};
 use serde::Serialize;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 pub const BOARD_EXT: &str = ".board.toml";
 pub const SYMBOL_EXT: &str = ".sym.toml";
@@ -146,51 +149,135 @@ pub fn parse<T: serde::de::DeserializeOwned>(src: &str) -> Result<T, (String, St
     })
 }
 
-/// `file` with its sheets joined into it. One that includes itself is left out where it comes round
-/// again; the caller reports it, on every schematic of the loop.
-fn flatten(
-    file: &SchematicFile,
-    all: &[(PathBuf, SchematicFile)],
-    lib: &Library,
-    stack: &mut Vec<String>,
-    d: &mut Diags,
+/// Joins schematics with their sheets and blocks. One that is part of several is worked out once.
+struct Joiner<'a> {
+    all: &'a [(PathBuf, SchematicFile)],
+    lib: Library<'a>,
     routed: bool,
-) -> (SchematicFile, Vec<crate::schematic::SheetFrame>) {
-    if file.sheets.is_empty() {
-        return (file.clone(), Vec::new());
-    }
-    stack.push(file.name.clone());
-    let mut sheets = Vec::new();
-    for name in &file.sheets {
-        if stack.contains(name) {
-            continue;
+    open: Vec<&'a str>,
+    /// The outermost of `open` that was left out since `part` last asked, where it came round again.
+    cut: usize,
+    done: HashMap<&'a str, Rc<Joined>>,
+}
+
+struct Joined {
+    file: SchematicFile,
+    frames: Vec<SheetFrame>,
+    inside: Inside,
+    /// Of the drawing, for a schematic that is part of another.
+    bounds: Bounds,
+}
+
+impl<'a> Joiner<'a> {
+    /// `file` with its sheets and blocks joined into it. One that includes itself is left out where
+    /// it comes round again; the caller reports it, on every schematic of the loop.
+    fn join(&mut self, file: &'a SchematicFile, d: &mut Diags) -> Joined {
+        self.open.push(&file.name);
+        // A sheet joins as it is, a block as this use of it.
+        let mut parts: Vec<(Rc<Joined>, Option<(SchematicFile, Inside)>)> = Vec::new();
+        for name in &file.sheets {
+            if self.comes_round(name) {
+                continue;
+            }
+            let Some(sheet) = self.part(name) else {
+                d.error("sheets", format!("no schematic named `{name}`"));
+                continue;
+            };
+            if !sheet.file.ports.is_empty() {
+                d.error("sheets", format!("`{name}` has ports, use it in [[blocks]]"));
+                continue;
+            }
+            parts.push((sheet, None));
         }
-        let Some((_, child)) = all.iter().find(|(_, s)| &s.name == name) else {
-            d.error("sheets", format!("no schematic named `{name}`"));
-            continue;
-        };
-        let (child, _) = flatten(child, all, lib, stack, &mut Diags::new(name), routed);
-        let bounds = if routed {
-            child.resolve(lib, &mut Diags::new(name)).bounds()
-        } else {
-            child.resolve_netlist(lib, &mut Diags::new(name)).bounds()
-        };
-        sheets.push((child, bounds));
+        for (i, b) in file.blocks.iter().enumerate() {
+            let at = format!("block {}", b.name);
+            if b.name.is_empty() || b.name.contains('.') {
+                d.error(&at, "a block needs a name without a dot");
+                continue;
+            }
+            if file.blocks[..i].iter().any(|o| o.name == b.name) {
+                d.error(&at, "another block here has the same name");
+                continue;
+            }
+            if self.comes_round(&b.of) {
+                continue;
+            }
+            let Some(body) = self.part(&b.of) else {
+                d.error(&at, format!("no schematic named `{}`", b.of));
+                continue;
+            };
+            if body.file.ports.is_empty() {
+                d.error(&at, format!("`{}` has no `ports`, list it in `sheets` instead", b.of));
+                continue;
+            }
+            let used = b.expand(&body.file, d);
+            parts.push((body, Some(used)));
+        }
+        self.open.pop();
+
+        let parts: Vec<(&SchematicFile, &Inside, Bounds)> = parts
+            .iter()
+            .map(|(whole, used)| match used {
+                Some((file, inside)) => (file, inside, whole.bounds),
+                None => (&whole.file, &whole.inside, whole.bounds),
+            })
+            .collect();
+        let mut inside = Inside::default();
+        parts.iter().for_each(|(_, own, _)| inside.extend(own, d));
+        inside.guard(file, &Inside::default(), d);
+        parts.iter().for_each(|(f, own, _)| inside.guard(f, own, d));
+        let children: Vec<(&SchematicFile, Bounds)> =
+            parts.iter().map(|(f, _, bounds)| (*f, *bounds)).collect();
+        let (file, frames) = file.merge(&children, d);
+        inside.check_supplies(&file, d);
+        Joined { file, frames, inside, bounds: Bounds::EMPTY }
     }
-    stack.pop();
-    let refs: Vec<(&SchematicFile, Bounds)> = sheets.iter().map(|(s, b)| (s, *b)).collect();
-    file.merge(&refs, d)
+
+    fn comes_round(&mut self, name: &str) -> bool {
+        let at = self.open.iter().position(|n| *n == name);
+        self.cut = self.cut.min(at.unwrap_or(usize::MAX));
+        at.is_some()
+    }
+
+    fn part(&mut self, name: &str) -> Option<Rc<Joined>> {
+        if let Some(done) = self.done.get(name) {
+            return Some(done.clone());
+        }
+        let (_, file) = self.all.iter().find(|(_, s)| s.name == name)?;
+        let mut quiet = Diags::new(name);
+        let cut = std::mem::replace(&mut self.cut, usize::MAX);
+        let mut whole = self.join(file, &mut quiet);
+        // It lacks something only because of where it was asked for, so it is no good elsewhere.
+        let lacking = self.cut < self.open.len();
+        self.cut = if lacking { cut.min(self.cut) } else { cut };
+        let drawn = if self.routed {
+            whole.file.resolve(&self.lib, &mut quiet)
+        } else {
+            whole.file.resolve_netlist(&self.lib, &mut quiet)
+        };
+        whole.bounds = drawn.bounds();
+        let whole = Rc::new(whole);
+        if !lacking {
+            self.done.insert(&file.name, whole.clone());
+        }
+        Some(whole)
+    }
+}
+
+/// The schematics `file` is made of directly: its sheets and the blocks it uses.
+fn children(file: &SchematicFile) -> impl Iterator<Item = &String> {
+    file.sheets.iter().chain(file.blocks.iter().map(|b| &b.of))
 }
 
 fn includes(file: &SchematicFile, all: &[(PathBuf, SchematicFile)]) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
-    let mut open: Vec<&String> = file.sheets.iter().collect();
+    let mut open: Vec<&String> = children(file).collect();
     while let Some(name) = open.pop() {
         if out.contains(name) {
             continue;
         }
         out.push(name.clone());
-        open.extend(all.iter().filter(|(_, s)| &s.name == name).flat_map(|(_, s)| &s.sheets));
+        open.extend(all.iter().filter(|(_, s)| &s.name == name).flat_map(|(_, s)| children(s)));
     }
     out
 }
@@ -358,6 +445,11 @@ impl Project {
                 footprints: p.footprints.iter().map(|e| (e.name.as_str(), &e.item)).collect(),
                 heat: crate::place::thermal_heat(sim_files.iter().map(|s| &s.1), &file.name),
             };
+            d.list.extend(schematic.alone.iter().map(|x| Diagnostic {
+                item: file.name.clone(),
+                at: format!("schematic {} {}", schematic.name, x.at),
+                ..x.clone()
+            }));
             let item = file.resolve(&cx, &mut d);
             p.layouts.push(Entry { name: item.name.clone(), diags: tag(d, &f), path: f, item });
         }
@@ -569,20 +661,51 @@ impl Project {
         pcb_files: &[(PathBuf, LayoutFile)],
         checked: bool,
     ) {
-        let sheet_names: std::collections::HashSet<String> =
-            sch_files.iter().flat_map(|(_, s)| s.sheets.iter().cloned()).collect();
+        let sheet_names: HashSet<&String> = sch_files.iter().flat_map(|(_, s)| &s.sheets).collect();
+        let symbols = std::mem::take(&mut self.symbols);
+        let footprints = std::mem::take(&mut self.footprints);
+        let library = |board: Option<&Board>| Library {
+            symbols: symbols.iter().map(|e| (e.name.as_str(), &e.item)).collect(),
+            footprints: footprints.iter().map(|e| (e.name.as_str(), &e.item)).collect(),
+            netclasses: board.map(|b| b.netclasses.iter().map(|n| n.name.clone()).collect()),
+        };
+        let mut joiner = Joiner {
+            all: sch_files,
+            lib: library(None),
+            routed: checked,
+            open: Vec::new(),
+            cut: usize::MAX,
+            done: HashMap::new(),
+        };
         for (f, file) in sch_files {
             let mut d = Diags::new(&file.name);
-            let board = self.pick_board(file.board.as_deref(), &mut d);
-            let lib = Library {
-                symbols: self.symbols.iter().map(|e| (e.name.as_str(), &e.item)).collect(),
-                footprints: self.footprints.iter().map(|e| (e.name.as_str(), &e.item)).collect(),
-                netclasses: board.map(|b| b.netclasses.iter().map(|n| n.name.clone()).collect()),
+            let layout = pcb_files.iter().map(|(_, l)| l).find(|l| match l.schematic.as_deref() {
+                Some(n) => n == file.name,
+                None => sch_files.len() == 1,
+            });
+            // A block goes on any board, so it need not name one of several.
+            let anywhere = !file.ports.is_empty() && file.board.is_none();
+            let board = if anywhere && self.boards.len() > 1 {
+                None
+            } else {
+                self.pick_board(file.board.as_deref(), &mut d)
             };
-            let (whole, frames) = flatten(file, sch_files, &lib, &mut Vec::new(), &mut d, checked);
+            let lib = library(board);
+            let Joined { file: whole, frames, inside, .. } = joiner.join(file, &mut d);
+            crate::block::check_names(&whole, &mut d);
             let includes = includes(file, sch_files);
             if includes.contains(&file.name) {
-                d.error("sheets", format!("`{}` includes itself through its sheets", file.name));
+                d.error(
+                    "name",
+                    format!("`{}` includes itself through its sheets or blocks", file.name),
+                );
+            }
+            for (i, port) in file.ports.iter().enumerate() {
+                if file.ports[..i].contains(port) {
+                    d.error("ports", format!("`{port}` is listed twice"));
+                } else if !whole.nets.iter().any(|n| n.name.as_written() == Some(port)) {
+                    d.error("ports", format!("no net is named `{port}`"));
+                }
             }
             let mut item = if checked {
                 let mut item = whole.resolve(&lib, &mut d);
@@ -590,20 +713,43 @@ impl Project {
                     item.add_class_rails(b);
                     crate::insulation::check_ratings(&item, b, &mut d);
                 }
-                let laid_out = pcb_files.iter().any(|(_, l)| match l.schematic.as_deref() {
-                    Some(n) => n == file.name,
-                    None => sch_files.len() == 1,
-                });
-                item.check_as(&lib, &mut d, sheet_names.contains(&file.name), laid_out);
+                let open = if sheet_names.contains(&file.name) {
+                    Open::Everything
+                } else if file.ports.is_empty() {
+                    Open::Nothing
+                } else {
+                    Open::Ports(&file.ports)
+                };
+                let part = open != Open::Nothing;
+                item.check_as(&lib, &mut d, open, layout.is_some() && !part);
+                if let Some(l) = layout.filter(|_| part) {
+                    let board =
+                        board.or_else(|| self.pick_board(l.board.as_deref(), &mut Diags::new("")));
+                    let mut own = Diags::new(&file.name);
+                    let lib = library(board);
+                    let mut design = whole.resolve_netlist(&lib, &mut own);
+                    if let Some(b) = board {
+                        design.add_class_rails(b);
+                        crate::insulation::check_ratings(&design, b, &mut own);
+                    }
+                    design.check_as(&lib, &mut own, Open::Nothing, true);
+                    let known = |x: &Diagnostic| {
+                        d.list.iter().any(|y| y.at == x.at && y.message == x.message)
+                    };
+                    item.alone = own.list.into_iter().filter(|x| !known(x)).collect();
+                }
                 item
             } else {
                 whole.resolve_netlist(&lib, &mut d)
             };
             item.sheets = frames;
             item.includes = includes;
+            item.joins = file.sheets.clone();
+            item.uses = file.blocks.iter().map(|b| b.of.clone()).collect();
+            item.inside = inside.refs;
             item.parent = sch_files
                 .iter()
-                .find(|(_, s)| s.sheets.contains(&file.name))
+                .find(|(_, s)| children(s).any(|n| *n == file.name))
                 .map(|(_, s)| s.name.clone());
             self.schematics.push(Entry {
                 name: item.name.clone(),
@@ -612,6 +758,9 @@ impl Project {
                 item,
             });
         }
+        drop(joiner);
+        self.symbols = symbols;
+        self.footprints = footprints;
     }
 
     fn check_testplans(&mut self) {
@@ -1010,13 +1159,53 @@ impl Project {
         self.footprints.iter().find(|f| f.item.name == name || f.item.name == short)
     }
 
-    /// The files of the design `root`: its schematic and every sheet joined into it.
+    /// The files to rewrite when pins of `part` change places in the design `root`.
+    pub fn pin_files(&self, root: &str, part: &str) -> Result<Vec<PathBuf>, String> {
+        let design = self.design(root);
+        if let Some(block) = design.first().and_then(|e| e.item.inside.get(part)) {
+            return Err(format!(
+                "{part} is inside block {block}; its pins are the same in every use, so change them in the block's own schematic"
+            ));
+        }
+        let find = |name: &str| self.schematics.iter().find(|e| e.name == name);
+        for of in self.schematics.iter().flat_map(|e| &e.item.uses) {
+            let sheets = find(of).map(|e| &e.item.includes);
+            let shared = design.iter().find(|e| {
+                sheets.is_some_and(|s| s.contains(&e.name))
+                    && e.item.parts.iter().any(|p| p.reference == part)
+            });
+            if let Some(e) = shared {
+                return Err(format!(
+                    "{part} is on sheet {}, which is also part of block {of}; its pins would change there too",
+                    e.name
+                ));
+            }
+        }
+        Ok(design.into_iter().map(|e| e.path.clone()).collect())
+    }
+
+    /// The files that hold a design's parts under their references on the board: its schematic and
+    /// the sheets it joins. A block's file is not one of them, its references are its own.
     pub fn design_files(&self, root: &str) -> Vec<PathBuf> {
-        let sheets = self.schematics.iter().find(|e| e.name == root).map(|e| &e.item.includes);
-        std::iter::once(root)
-            .chain(sheets.into_iter().flatten().map(String::as_str))
-            .filter_map(|n| self.schematics.iter().find(|e| e.name == n).map(|e| e.path.clone()))
-            .collect()
+        self.design(root).into_iter().map(|e| e.path.clone()).collect()
+    }
+
+    fn design(&self, root: &str) -> Vec<&Entry<Schematic>> {
+        let mut names = vec![root];
+        let mut out = Vec::new();
+        let mut k = 0;
+        while k < names.len() {
+            if let Some(e) = self.schematics.iter().find(|e| e.name == names[k]) {
+                out.push(e);
+                for n in &e.item.joins {
+                    if !names.contains(&n.as_str()) {
+                        names.push(n);
+                    }
+                }
+            }
+            k += 1;
+        }
+        out
     }
 
     /// The errors that stand between a layout and its fabrication: its own, and those of the

@@ -8,6 +8,7 @@ All notable changes to agentee are listed here. The format follows
 
 ### Added
 - `edit pcb untrack` takes `--layer`.
+- Blocks: a schematic with `ports` can be used any number of times with `[[blocks]]`, each use with its own nets, references and changed values.
 
 ### Changed
 - `route --reroute` writes nothing when the board would have more open connections than before, and lists the nets under `worse`. `--allow-worse` writes it anyway.
@@ -19,6 +20,7 @@ All notable changes to agentee are listed here. The format follows
 - `route connection` in `agentee view` no longer puts a microvia on a buried via, or on one that is not filled.
 - `route` and `layout` fail when none of the vias of a net's class, or none named with `--via`, can be drilled in the lamination, instead of taking another via of the board.
 - `check` reports two boards, schematics or layouts of the same name as an error, since only the first is ever used.
+- A layout that places a sheet of another design by itself gets the electrical checks of that sheet as a whole design.
 - `agentee view` runs one job at a time and takes no edits while the placer or the layout engine works out a new layout.
 
 ### Fixed

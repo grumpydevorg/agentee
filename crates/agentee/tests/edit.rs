@@ -468,6 +468,89 @@ fn an_unknown_item_is_refused_with_the_names_it_has() {
 }
 
 #[test]
+fn a_part_of_a_block_can_be_placed_and_its_nets_named() {
+    let d = dir("block");
+    std::fs::write(
+        d.join("b.board.toml"),
+        "name = \"b\"\nfab = \"jlcpcb\"\n[outline]\nsize = [30, 20]\n[stackup]\npreset = \"jlcpcb-2l-1.6mm\"\n\
+         [[netclasses]]\nname = \"Default\"\ntrack_width = \"0.2mm\"\nclearance = \"0.15mm\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        d.join("rr.sch.toml"),
+        "name = \"rr\"\nports = [\"in\", \"out\"]\n\
+         [[parts]]\nref = \"RA\"\nsymbol = \"R\"\nat = [10.16, 10.16]\n\
+         [[parts]]\nref = \"RB\"\nsymbol = \"R\"\nat = [30.48, 10.16]\n\
+         [[nets]]\nname = \"in\"\npins = [\"RA.1\"]\n\
+         [[nets]]\nname = \"mid\"\npins = [\"RA.2\", \"RB.1\"]\n\
+         [[nets]]\nname = \"out\"\npins = [\"RB.2\"]\n",
+    )
+    .unwrap();
+    let top = "name = \"top\"\nboard = \"b\"\n[[blocks]]\nname = \"f\"\nuse = \"rr\"\n\
+         nets = { in = \"A\", out = \"B\" }\nrefs = { RA = \"R1\", RB = \"R2\" }\n";
+    std::fs::write(d.join("top.sch.toml"), top).unwrap();
+    std::fs::write(d.join("p.pcb.toml"), "name = \"p\"\nboard = \"b\"\nschematic = \"top\"\n")
+        .unwrap();
+
+    let (out, err, _) = run(&d, &["edit", "pcb", "p", "place", "R2", "12,8"]);
+    assert!(out.contains("R2 is a part of block f"), "{out}{err}");
+    let (_, err, ok) = run(&d, &["edit", "pcb", "p", "place", "RA", "12,8"]);
+    assert!(
+        !ok && err.contains("not a part of schematic `top`"),
+        "a name of the block's own: {err}"
+    );
+    let track = |net: &str| run(&d, &["edit", "pcb", "p", "track", net, "F.Cu", "1,1", "2,1"]);
+    for net in ["A", "f.mid"] {
+        let (_, err, _) = track(net);
+        assert!(!err.contains("is not a net"), "{net}: {err}");
+    }
+    for net in ["mid", "in"] {
+        let (_, err, ok) = track(net);
+        assert!(!ok && err.contains("is not a net"), "{net}: {err}");
+    }
+
+    let (_, err, ok) = run(&d, &["edit", "sch", "top", "connect", "R1.2", "A"]);
+    assert!(!ok && err.contains("inside block f"), "{err}");
+    let (_, err, ok) = run(&d, &["edit", "sch", "top", "set", "R1", "4k7"]);
+    assert!(!ok && err.contains("inside block f; give this use a `change`"), "{err}");
+    assert_eq!(sch(&d, "top.sch.toml"), top);
+    let (_, err, ok) = run(&d, &["edit", "sch", "top", "net", "f.mid"]);
+    assert!(!ok && err.contains("`f.mid` is a net inside block f"), "{err}");
+    assert_eq!(sch(&d, "top.sch.toml"), top, "refused before it is written");
+
+    run(&d, &["edit", "pcb", "p", "place", "R1", "20,8"]);
+    let (out, err, _) = run(&d, &["testpoints", "p", "--nets", "A,B,f.mid", "--side", "F"]);
+    assert!(out.contains("it is inside block f; add the test point to the block"), "{out}{err}");
+    let probed = sch(&d, "top.sch.toml");
+    for net in ["A", "B"] {
+        assert!(probed.contains(&format!("name = \"{net}\"\npins = [\"TP")), "{net}: {probed}");
+    }
+    assert!(
+        probed.contains("\"TP2\"") && !probed.contains("\"TP3\""),
+        "none is left out: {probed}"
+    );
+
+    let (out, err, ok) = run(&d, &["pinswap", "p", "--part", "R2"]);
+    let found: serde_json::Value = serde_json::from_str(&out).unwrap_or_default();
+    let why = found["cannot_write"].as_str().unwrap_or_default();
+    assert!(ok && why.contains("R2 is inside block f"), "{out}{err}");
+    let (_, err, ok) = run(&d, &["pinswap", "p", "--part", "R2", "--write"]);
+    assert!(!ok && err.contains("R2 is inside block f"), "{err}");
+
+    let changed = format!("{top}change = {{ RA = {{ value = \"4k7\", dnp = true }} }}\n");
+    std::fs::write(d.join("top.sch.toml"), changed).unwrap();
+    let out = edit(&d, &["sch", "top", "--list", "--json"]);
+    let shown: serde_json::Value = serde_json::from_str(&out).unwrap();
+    let want = serde_json::json!({ "RA": { "value": "4k7", "dnp": true } });
+    assert_eq!(shown["blocks"][0]["change"], want, "{out}");
+
+    let taken = top.replace("\"R1\"", "\"U1\"").replace("\"R2\"", "\"U2\"");
+    std::fs::write(d.join("top.sch.toml"), taken).unwrap();
+    edit(&d, &["sch", "top", "add", "R"]);
+    assert!(sch(&d, "top.sch.toml").contains("ref = \"U3\""), "U1 and U2 are taken");
+}
+
+#[test]
 fn a_part_on_a_child_sheet_can_be_placed() {
     let d = dir("hier");
     std::fs::write(
@@ -806,6 +889,15 @@ fn fab_refuses_errors_in_what_the_layout_is_made_of_and_nothing_else() {
     std::fs::write(d.join("lna.sch.toml"), top).unwrap();
     std::fs::write(d.join("mid.sch.toml"), "name = \"mid\"\nsheets = [\"deep\"]\n").unwrap();
     std::fs::write(d.join("deep.sch.toml"), "name = \"deep\"\nsheets = [\"ghost\"]\n").unwrap();
+    refused("schematic deep: no schematic named `ghost`");
+    // The same two levels down inside a block.
+    let block = "\n[[blocks]]\nname = \"m\"\nuse = \"mid\"\nnets = { a = \"RF_IN\" }\n";
+    std::fs::write(d.join("lna.sch.toml"), format!("{sheet}{block}")).unwrap();
+    std::fs::write(
+        d.join("mid.sch.toml"),
+        "name = \"mid\"\nports = [\"a\"]\nsheets = [\"deep\"]\n[[nets]]\nname = \"a\"\npins = []\n",
+    )
+    .unwrap();
     refused("schematic deep: no schematic named `ghost`");
     std::fs::remove_file(d.join("mid.sch.toml")).unwrap();
     std::fs::remove_file(d.join("deep.sch.toml")).unwrap();

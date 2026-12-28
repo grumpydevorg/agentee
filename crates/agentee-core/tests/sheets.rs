@@ -49,3 +49,23 @@ fn a_design_is_its_schematic_and_every_sheet_below_it() {
     assert_eq!(files("top"), ["top.sch.toml", "mid.sch.toml", "low.sch.toml"]);
     assert_eq!(files("other"), ["other.sch.toml"]);
 }
+
+#[test]
+fn a_net_named_twice_in_one_file_is_an_error_there() {
+    let twice = "[[nets]]\nname = \"X\"\npins = []\n[[nets]]\nname = \"X\"\npins = []\n";
+    let once = "[[nets]]\nname = \"X\"\npins = []\n";
+    let p = load(
+        "twice",
+        &[
+            ("alone", &format!("name = \"alone\"\n{twice}")),
+            ("sheet", &format!("name = \"sheet\"\n{twice}")),
+            ("top", &format!("name = \"top\"\nsheets = [\"sheet\", \"other\"]\n{once}")),
+            ("other", &format!("name = \"other\"\n{once}")),
+        ],
+    );
+    let used_twice = |name: &str| {
+        let e = p.schematics.iter().find(|s| s.name == name).unwrap();
+        e.diags.iter().filter(|d| d.message.contains("net name is used twice")).count()
+    };
+    assert_eq!(["alone", "sheet", "top", "other"].map(used_twice), [1, 1, 0, 0]);
+}

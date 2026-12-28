@@ -1233,7 +1233,7 @@ mod tests {
         let q1 = fp("TO-92").pads.iter().find(|p| p.number == "1").unwrap().clone();
         let off = q1.drill_offset.unwrap().to_mm();
         assert!((q1.at.to_mm()[1] - 0.4).abs() < 1e-9 && (off[1] + 0.4).abs() < 1e-9, "{q1:?}");
-        let sig = b.schematic.nets.iter().find(|n| n.name == "SIG").unwrap();
+        let sig = b.schematic.nets.iter().find(|n| n.name.as_written() == Some("SIG")).unwrap();
         assert_eq!(sig.pins, vec!["Q1.1".to_string(), "R1.1".to_string()]);
         assert_eq!(b.layout.tracks.len(), 1);
     }
@@ -1417,7 +1417,8 @@ mod tests {
         }}"#;
         let b = import_board(&text, Some(pro), "t").unwrap();
         let class = |n: &str| {
-            b.schematic.nets.iter().find(|x| x.name == n).unwrap().class.clone().unwrap_or_default()
+            let net = b.schematic.nets.iter().find(|x| x.name.as_written() == Some(n)).unwrap();
+            net.class.clone().unwrap_or_default()
         };
         assert_eq!(class("GND"), "Ground");
         assert_eq!(class("+3V3"), "Power");

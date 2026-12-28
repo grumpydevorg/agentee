@@ -196,6 +196,11 @@ Past a few dozen parts, give each section its own schematic (power, MCU, RF, ...
 in a top schematic with `sheets = [...]`; the layout places the top one. Nets join across sheets
 by name.
 
+Parts that do one job together (a supply, an audio input, one of six knobs) are better a block: a
+schematic with `ports`, used with a `[[blocks]]` entry that gives `nets` for the ports and `refs`
+for the parts. It joins by its ports only and can be used more than once. When one use needs another
+value, give that use a `change`; do not copy the block. See Blocks in `docs/format.md`.
+
 Order of work, each stage passing check before the next:
 
 1. **Board spec.** Pick `fab` (`jlcpcb`, `generic`, or `hdi` for microvia boards) and a stackup

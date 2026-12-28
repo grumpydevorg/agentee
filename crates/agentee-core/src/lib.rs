@@ -1,4 +1,5 @@
 pub mod artwork;
+pub mod block;
 pub mod board;
 pub mod calc;
 pub mod circuit;

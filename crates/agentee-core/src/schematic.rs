@@ -1,10 +1,11 @@
-use crate::diag::Diags;
+use crate::block::{BlockUse, NetName};
+use crate::diag::{Diagnostic, Diags};
 use crate::geom::{self, P, Transform};
 use crate::graphic::Bounds;
 use crate::symbol::{Pin, PinType, Symbol};
 use crate::units::Point;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BinaryHeap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, BinaryHeap, HashMap, HashSet};
 
 pub const GRID_MM: f64 = 1.27;
 
@@ -43,14 +44,26 @@ pub struct PartFile {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct NetFile {
-    pub name: String,
+    pub name: NetName,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub class: Option<String>,
+    /// The classes blocks have for it through their ports. They count when no sheet gives one.
+    #[serde(skip)]
+    pub lent: BTreeSet<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub style: Option<NetStyle>,
     pub pins: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub wires: Vec<Vec<Point>>,
+}
+
+impl NetFile {
+    /// Leaves the class of a port to the design that uses the block.
+    pub fn lend_class(&mut self) {
+        if let Some(class) = self.class.take() {
+            self.lent = BTreeSet::from([class]);
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -69,8 +82,13 @@ pub struct SchematicFile {
     pub no_connect: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sheets: Vec<String>,
+    /// The nets a use of this schematic as a block joins. A schematic with ports is a block.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ports: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub blocks: Vec<BlockUse>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub rails: BTreeMap<String, RailFile>,
+    pub rails: BTreeMap<NetName, RailFile>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub analog: Vec<String>,
 }
@@ -160,6 +178,9 @@ pub struct PinRef {
 #[derive(Clone, Debug, Serialize)]
 pub struct Net {
     pub name: String,
+    /// The use of a block that keeps it to itself.
+    #[serde(skip)]
+    pub block: Option<String>,
     pub class: String,
     pub style: NetStyle,
     pub pins: Vec<PinRef>,
@@ -180,6 +201,19 @@ pub struct Schematic {
     /// Every schematic this one includes, at any depth, also those that draw nothing.
     #[serde(skip)]
     pub includes: Vec<String>,
+    /// The sheets this one names itself. Blocks are not among them.
+    #[serde(skip)]
+    pub joins: Vec<String>,
+    /// The schematics this one uses as blocks.
+    #[serde(skip)]
+    pub uses: Vec<String>,
+    /// Each part that comes from a block, with the use it is in.
+    #[serde(skip)]
+    pub inside: BTreeMap<String, String>,
+    /// What is wrong with it as a whole design, but not as a part of one. They are findings of a
+    /// layout that places it, and of nothing else.
+    #[serde(skip)]
+    pub alone: Vec<Diagnostic>,
     pub parent: Option<String>,
     pub rails: BTreeMap<String, [f64; 2]>,
     pub analog: Vec<PinRef>,
@@ -200,6 +234,26 @@ pub struct Library<'a> {
 
 fn short(name: &str) -> &str {
     name.rsplit(':').next().unwrap_or(name)
+}
+
+/// The nets that go on outside a schematic, so what they lack here may be there.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Open<'a> {
+    Nothing,
+    /// The ports of a block.
+    Ports(&'a [String]),
+    /// A sheet, which joins by any name. The design it is part of has the electrical checks.
+    Everything,
+}
+
+impl Open<'_> {
+    pub fn has(&self, net: &str) -> bool {
+        match self {
+            Open::Nothing => false,
+            Open::Ports(ports) => ports.iter().any(|p| p == net),
+            Open::Everything => true,
+        }
+    }
 }
 
 pub const SHEET_GAP_MM: f64 = 38.1;
@@ -243,10 +297,16 @@ impl SchematicFile {
             nets: Vec::new(),
             no_connect: Vec::new(),
             sheets: Vec::new(),
+            ports: self.ports.clone(),
+            blocks: Vec::new(),
             rails: BTreeMap::new(),
             analog: Vec::new(),
         };
-        let mut seen: HashMap<String, (usize, &str, usize)> = HashMap::new();
+        let mut names = HashSet::new();
+        for n in self.nets.iter().filter(|n| !names.insert(&n.name)) {
+            d.error(format!("net {}", n.name), "net name is used twice, merge the pin lists");
+        }
+        let mut seen: HashMap<NetName, (usize, &str, usize)> = HashMap::new();
         for (f, offset) in &sources {
             for p in &f.parts {
                 let mut p = p.clone();
@@ -287,6 +347,7 @@ impl SchematicFile {
                         if m.class.is_none() {
                             m.class = n.class.clone();
                         }
+                        m.lent.extend(n.lent.iter().cloned());
                         if n.style == Some(NetStyle::Power) {
                             m.style = Some(NetStyle::Power);
                         } else if m.style != Some(NetStyle::Power) {
@@ -390,7 +451,12 @@ impl SchematicFile {
         for (i, n) in self.nets.iter().enumerate() {
             let at = format!("nets[{i}] {}", n.name);
             let pins: Vec<PinRef> = n.pins.iter().filter_map(|s| find(s, d, &at)).collect();
-            let class = n.class.clone().unwrap_or_else(|| "Default".into());
+            if n.class.is_none() && n.lent.len() > 1 {
+                let classes = Vec::from_iter(n.lent.iter().cloned()).join(", ");
+                d.error(&at, format!("blocks have it as {classes}; give it a `class` here"));
+            }
+            let class = n.class.as_ref().or(n.lent.first());
+            let class = class.cloned().unwrap_or_else(|| "Default".into());
             if let Some(classes) = &lib.netclasses
                 && !classes.contains(&class)
             {
@@ -403,7 +469,8 @@ impl SchematicFile {
                 );
             }
             nets.push(Net {
-                name: n.name.clone(),
+                name: n.name.to_string(),
+                block: n.name.block().map(String::from),
                 class,
                 style: n.style.unwrap_or_default(),
                 pins,
@@ -422,10 +489,14 @@ impl SchematicFile {
                 d.error(&at, "a rail is volts, or [min, max] with min <= max");
                 continue;
             }
-            if !nets.iter().any(|n: &Net| &n.name == name) {
+            if !self.nets.iter().any(|n| &n.name == name) {
                 d.warn(&at, format!("no net is named {name}"));
+                // It may read like a net inside a block, which it is not.
+                if nets.iter().any(|n: &Net| n.name == name.to_string()) {
+                    continue;
+                }
             }
-            rails.insert(name.clone(), [lo, hi]);
+            rails.insert(name.to_string(), [lo, hi]);
         }
         Schematic {
             name: self.name.clone(),
@@ -436,6 +507,10 @@ impl SchematicFile {
             no_connect,
             sheets: Vec::new(),
             includes: Vec::new(),
+            joins: Vec::new(),
+            uses: Vec::new(),
+            inside: BTreeMap::new(),
+            alone: Vec::new(),
             parent: None,
             rails,
             analog,
@@ -489,10 +564,10 @@ impl Schematic {
     }
 
     pub fn check(&self, lib: &Library, d: &mut Diags) {
-        self.check_as(lib, d, false, true);
+        self.check_as(lib, d, Open::Nothing, true);
     }
 
-    pub fn check_as(&self, lib: &Library, d: &mut Diags, sheet: bool, laid_out: bool) {
+    pub fn check_as(&self, lib: &Library, d: &mut Diags, open: Open, laid_out: bool) {
         let mut seen: HashMap<(&str, u32), usize> = HashMap::new();
         for (i, p) in self.parts.iter().enumerate() {
             let at = format!("part {}", p.reference);
@@ -544,16 +619,13 @@ impl Schematic {
         let mut owner: HashMap<PinRef, usize> = HashMap::new();
         for (i, n) in self.nets.iter().enumerate() {
             let at = format!("net {}", n.name);
-            if self.nets.iter().filter(|m| m.name == n.name).count() > 1 {
-                d.error(&at, "net name is used twice, merge the pin lists");
-            }
-            if n.pins.len() == 1 && !sheet {
+            if n.pins.len() == 1 && !open.has(&n.name) {
                 d.warn(
                     &at,
                     format!("only one pin ({}), nothing to connect", self.pin_label(n.pins[0])),
                 );
             }
-            if n.class == "Default" && !sheet && laid_out && lib.netclasses.is_some() {
+            if n.class == "Default" && !open.has(&n.name) && laid_out && lib.netclasses.is_some() {
                 let others: Vec<&str> = lib
                     .netclasses
                     .iter()
@@ -582,9 +654,9 @@ impl Schematic {
                 self.check_wires(n, d);
             }
         }
-        if !sheet {
-            crate::erc::check(self, d);
-            crate::levels::check(self, d);
+        if open != Open::Everything {
+            crate::erc::check(self, open, d);
+            crate::levels::check(self, open, d);
         }
         for r in &self.no_connect {
             if owner.contains_key(r) {
@@ -1197,7 +1269,7 @@ pins = ["{part}.2"]
         let top: SchematicFile = toml::from_str("name = \"top\"\nsheets = [\"a\", \"b\"]").unwrap();
         let mut d = Diags::new("a");
         let sa = a.resolve(&lib, &mut d);
-        sa.check_as(&lib, &mut d, true, true);
+        sa.check_as(&lib, &mut d, Open::Everything, true);
         let noise = |d: &Diags| d.list.iter().filter(|x| !x.message.contains("footprint")).count();
         assert_eq!(noise(&d), 0, "{:?}", d.list);
         let bounds = |f: &SchematicFile| f.resolve(&lib, &mut Diags::new("x")).bounds();
@@ -1238,18 +1310,18 @@ pins = ["{part}.2"]
         let default_warnings =
             |d: &Diags| d.list.iter().filter(|x| x.message.contains("Default netclass")).count();
         let mut d = Diags::new("s");
-        s.check_as(&lib, &mut d, false, true);
+        s.check_as(&lib, &mut d, Open::Nothing, true);
         assert_eq!(default_warnings(&d), 2, "{:?}", d.list);
         assert!(d.list.iter().any(|x| x.message.contains("one of Signal")));
         let mut d = Diags::new("s");
-        s.check_as(&lib, &mut d, true, true);
+        s.check_as(&lib, &mut d, Open::Everything, true);
         assert_eq!(default_warnings(&d), 0);
         let mut d = Diags::new("s");
-        s.check_as(&lib, &mut d, false, false);
+        s.check_as(&lib, &mut d, Open::Nothing, false);
         assert_eq!(default_warnings(&d), 0);
         let boardless = Library { netclasses: None, ..lib };
         let mut d = Diags::new("s");
-        s.check_as(&boardless, &mut d, false, true);
+        s.check_as(&boardless, &mut d, Open::Nothing, true);
         assert_eq!(default_warnings(&d), 0);
     }
 
