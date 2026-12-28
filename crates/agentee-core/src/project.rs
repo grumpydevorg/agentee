@@ -184,6 +184,14 @@ fn flatten(
     file.merge(&refs, d)
 }
 
+fn refuse_same_names<T>(entries: &mut [Entry<T>], what: &str) {
+    let names: Vec<String> = entries.iter().map(|e| e.name.clone()).collect();
+    for e in entries.iter_mut().filter(|e| names.iter().filter(|n| **n == e.name).count() > 1) {
+        let message = format!("another {what} is also named `{}`", e.name);
+        push(e, Severity::Error, "name", message);
+    }
+}
+
 fn tag(mut d: Diags, path: &Path) -> Vec<Diagnostic> {
     for x in &mut d.list {
         x.file = Some(path.to_path_buf());
@@ -340,6 +348,9 @@ impl Project {
             let item = file.resolve(&cx, &mut d);
             p.layouts.push(Entry { name: item.name.clone(), diags: tag(d, &f), path: f, item });
         }
+        refuse_same_names(&mut p.boards, "board");
+        refuse_same_names(&mut p.schematics, "schematic");
+        refuse_same_names(&mut p.layouts, "layout");
         p.leave_placed_via_types_to_layouts();
         p.check_footprints();
         let cascade = |f: &SimFile| {

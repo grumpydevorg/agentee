@@ -15,6 +15,8 @@ All notable changes to agentee are listed here. The format follows
 - Unrouted pads, dropped routes, unplaced parts, overlapping symbols and thin silk now say what
   to change.
 - `layout` lists the connections it left open, naming the pads.
+- `check` reports two boards, schematics or layouts of the same name as an error, since only the
+  first is ever used.
 
 ## [0.6.0] - 2026-12-28
 

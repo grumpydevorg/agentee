@@ -869,6 +869,18 @@ fn untrack_takes_only_the_named_net_or_span() {
 }
 
 #[test]
+fn check_reports_two_boards_of_one_name() {
+    let d = dir("same-names");
+    let board = "name = \"b\"\nfab = \"jlcpcb\"\n[outline]\nsize = [30, 20]\n[stackup]\npreset = \"jlcpcb-2l-1.6mm\"\n";
+    std::fs::write(d.join("one.board.toml"), board).unwrap();
+    let (out, err, _) = run(&d, &["check", "."]);
+    assert!(!format!("{out}{err}").contains("also named"), "{out}{err}");
+    std::fs::write(d.join("two.board.toml"), board).unwrap();
+    let (out, err, ok) = run(&d, &["check", "."]);
+    assert!(!ok && format!("{out}{err}").contains("another board is also named `b`"), "{out}{err}");
+}
+
+#[test]
 fn label_sets_and_clears_the_silk_reference() {
     let d = dir("label");
     std::fs::write(
