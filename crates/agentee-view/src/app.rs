@@ -792,6 +792,9 @@ impl App {
                     ui.push_id(path, |ui| {
                         note(ui, path.display().to_string(), LEGEND);
                         crate::tools::conflict(ui, ed);
+                        if let Some(why) = ed.note.as_ref().or(ed.error.as_ref()) {
+                            note(ui, why, FAULT);
+                        }
                     });
                 }
                 footer(ui, |ui| {

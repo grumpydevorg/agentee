@@ -439,6 +439,10 @@ impl Editor {
             self.saved = Saved::Conflict { theirs: now };
             return;
         }
+        if let Err(e) = agentee_core::vfs::read_to_string(&self.path) {
+            self.error = Some(format!("{}: {e}", self.path.display()));
+            return;
+        }
         match now.parse() {
             Ok(doc) => {
                 self.doc = doc;
@@ -581,6 +585,9 @@ impl Editor {
         i: usize,
         nets: &[String],
     ) {
+        if self.paused() {
+            return;
+        }
         let inputs = match self.inputs(project, i) {
             Ok(x) => x,
             Err(e) => {

@@ -800,7 +800,20 @@ fn fab_refuses_errors_in_what_the_layout_is_made_of_and_nothing_else() {
     let ghost = "\n[[nets]]\nname = \"GHOST\"\npins = [\"U1.99\"]\n";
     std::fs::write(d.join("lna.sch.toml"), format!("{sheet}{ghost}")).unwrap();
     refused("schematic lna: ");
+
+    // A sheet two levels down that names a missing one: its parts would be left out in silence.
+    let top = sheet.replacen("name = \"lna\"\n", "name = \"lna\"\nsheets = [\"mid\"]\n", 1);
+    std::fs::write(d.join("lna.sch.toml"), top).unwrap();
+    std::fs::write(d.join("mid.sch.toml"), "name = \"mid\"\nsheets = [\"deep\"]\n").unwrap();
+    std::fs::write(d.join("deep.sch.toml"), "name = \"deep\"\nsheets = [\"ghost\"]\n").unwrap();
+    refused("schematic deep: no schematic named `ghost`");
+    std::fs::remove_file(d.join("mid.sch.toml")).unwrap();
+    std::fs::remove_file(d.join("deep.sch.toml")).unwrap();
     std::fs::write(d.join("lna.sch.toml"), &sheet).unwrap();
+
+    std::fs::write(d.join("aa.board.toml"), &board).unwrap();
+    refused("another board is also named `lna`");
+    std::fs::remove_file(d.join("aa.board.toml")).unwrap();
 
     // A second board with stricter rules places the same footprints.
     let other = |t: &str| {

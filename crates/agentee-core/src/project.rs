@@ -181,6 +181,27 @@ fn flatten(
     file.merge(&refs, d)
 }
 
+fn includes(file: &SchematicFile, all: &[(PathBuf, SchematicFile)]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut open: Vec<&String> = file.sheets.iter().collect();
+    while let Some(name) = open.pop() {
+        if out.contains(name) {
+            continue;
+        }
+        out.push(name.clone());
+        open.extend(all.iter().filter(|(_, s)| &s.name == name).flat_map(|(_, s)| &s.sheets));
+    }
+    out
+}
+
+fn refuse_same_names<T>(entries: &mut [Entry<T>], what: &str) {
+    let names: Vec<String> = entries.iter().map(|e| e.name.clone()).collect();
+    for e in entries.iter_mut().filter(|e| names.iter().filter(|n| **n == e.name).count() > 1) {
+        let message = format!("another {what} is also named `{}`", e.name);
+        push(e, Severity::Error, "name", message);
+    }
+}
+
 fn tag(mut d: Diags, path: &Path) -> Vec<Diagnostic> {
     for x in &mut d.list {
         x.file = Some(path.to_path_buf());
@@ -339,6 +360,9 @@ impl Project {
             let item = file.resolve(&cx, &mut d);
             p.layouts.push(Entry { name: item.name.clone(), diags: tag(d, &f), path: f, item });
         }
+        refuse_same_names(&mut p.boards, "board");
+        refuse_same_names(&mut p.schematics, "schematic");
+        refuse_same_names(&mut p.layouts, "layout");
         p.leave_placed_via_types_to_layouts();
         p.check_footprints();
         let cascade = |f: &SimFile| {
@@ -571,6 +595,7 @@ impl Project {
                 whole.resolve_netlist(&lib, &mut d)
             };
             item.sheets = frames;
+            item.includes = includes(file, sch_files);
             item.parent = sch_files
                 .iter()
                 .find(|(_, s)| s.sheets.contains(&file.name))
@@ -1002,15 +1027,17 @@ impl Project {
             b.diags.iter().for_each(|d| add(&mut out, &format!("board {}", b.name), d));
         }
         if let Some(s) = self.schematics.iter().find(|s| s.name == l.item.schematic) {
-            let sheets = s.item.sheets.iter().map(|f| f.name.as_str());
-            let names: std::collections::BTreeSet<&str> = sheets.chain([s.name.as_str()]).collect();
-            for e in self.schematics.iter().filter(|e| names.contains(e.name.as_str())) {
+            let part_of = |n: &String| *n == s.name || s.item.includes.contains(n);
+            for e in self.schematics.iter().filter(|e| part_of(&e.name)) {
                 e.diags.iter().for_each(|d| add(&mut out, &format!("schematic {}", e.name), d));
             }
             let used: std::collections::BTreeSet<&str> =
                 s.item.parts.iter().map(|p| p.symbol_name.as_str()).collect();
+            // A symbol's default footprint does not matter here: the schematic checks each part
+            // against the footprint it really has.
             for e in self.symbols.iter().filter(|e| used.contains(e.name.as_str())) {
-                e.diags.iter().for_each(|d| add(&mut out, &format!("symbol {}", e.name), d));
+                let own = e.diags.iter().filter(|d| d.at != "footprint");
+                own.for_each(|d| add(&mut out, &format!("symbol {}", e.name), d));
             }
         }
         let used: std::collections::BTreeSet<&str> =

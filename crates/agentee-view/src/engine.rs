@@ -283,6 +283,7 @@ pub fn poll(ed: &mut Editor, ctx: &egui::Context, project: &Project, i: usize) {
         },
         other => other,
     };
+    let busy = !ed.idle();
     // Taking the job leaves the editor idle, so every way out of here but `Running` frees it.
     match std::mem::take(&mut ed.work).0 {
         Kind::Idle => {}
@@ -331,6 +332,11 @@ pub fn poll(ed: &mut Editor, ctx: &egui::Context, project: &Project, i: usize) {
                 Step::Done(Err(e)) => ed.engine.error = Some(e),
                 Step::Died => ed.engine.error = Some(died("layout engine")),
             }
+        }
+    }
+    if busy && ed.idle() {
+        for said in [&mut ed.note, &mut ed.engine.error] {
+            said.take_if(|m| m == BUSY);
         }
     }
 }
@@ -761,5 +767,6 @@ mod tests {
         drop(release);
         wait(&mut e, &ctx, &p);
         assert_eq!(e.note.as_deref(), Some("released"));
+        assert_eq!(e.engine.error, None, "it still says to wait");
     }
 }
