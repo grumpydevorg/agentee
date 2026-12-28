@@ -558,13 +558,15 @@ impl Ctx<'_> {
             d <= REACH_CENTRE
                 || d <= geom::min_extent(&pad.outline) * std::f64::consts::FRAC_1_SQRT_2
         };
-        // The middle of a U or L shaped pad may lie off its copper.
+        // The middle of a U or L shaped pad may lie off its copper. The end itself is on the edge
+        // when the edge is on the grid, which is not a crossing.
         let n = pad.outline.len();
         let on_pad = || {
+            let near_end = [0, 1].map(|k| end[k] + (pad.centre[k] - end[k]) * 1e-6);
             inside(pad.centre)
                 && !(0..n).any(|k| {
                     let (a, b) = (pad.outline[k], pad.outline[(k + 1) % n]);
-                    geom::segments_intersect(pad.centre, end, a, b)
+                    geom::segments_intersect(pad.centre, near_end, a, b)
                 })
         };
         if far < 1e-9 || !near(far) || !on_pad() || !self.clear_line(l, pad.centre, end) {

@@ -2690,7 +2690,8 @@ text.
 5. `agentee check` until there are no errors, `agentee render NAME -o out.png` to look.
 6. `agentee view` keeps a live window open for a human, who can also move parts, route tracks
    and place vias there and save them into the layout.
-7. `agentee fab NAME -o fab/` writes the manufacturing package once the layout has no errors.
+7. `agentee fab NAME -o fab/` writes the manufacturing package once the layout, its board, its
+   schematic, and the symbols and footprints it uses have no errors.
 
 ### Rendering part of a design
 
