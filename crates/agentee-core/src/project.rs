@@ -158,8 +158,8 @@ struct Joiner<'a> {
     lib: Library<'a>,
     routed: bool,
     open: Vec<&'a str>,
-    /// The outermost of `open` that was left out since `part` last asked, where it came round again.
-    cut: usize,
+    /// Whether one of `open` came round again since `part` last asked.
+    looped: bool,
     done: HashMap<&'a str, Rc<Joined>>,
 }
 
@@ -237,9 +237,9 @@ impl<'a> Joiner<'a> {
     }
 
     fn comes_round(&mut self, name: &str) -> bool {
-        let at = self.open.iter().position(|n| *n == name);
-        self.cut = self.cut.min(at.unwrap_or(usize::MAX));
-        at.is_some()
+        let open = self.open.contains(&name);
+        self.looped |= open;
+        open
     }
 
     fn part(&mut self, name: &str) -> Option<Rc<Joined>> {
@@ -248,11 +248,11 @@ impl<'a> Joiner<'a> {
         }
         let (_, file) = self.all.iter().find(|(_, s)| s.name == name)?;
         let mut quiet = Diags::new(name);
-        let cut = std::mem::replace(&mut self.cut, usize::MAX);
+        let before = std::mem::take(&mut self.looped);
         let mut whole = self.join(file, &mut quiet);
-        // It lacks something only because of where it was asked for, so it is no good elsewhere.
-        let lacking = self.cut < self.open.len();
-        self.cut = if lacking { cut.min(self.cut) } else { cut };
+        // What a loop leaves out depends on where it was entered, so this is no good elsewhere.
+        let looped = self.looped;
+        self.looped |= before;
         let drawn = if self.routed {
             whole.file.resolve(&self.lib, &mut quiet)
         } else {
@@ -260,7 +260,7 @@ impl<'a> Joiner<'a> {
         };
         whole.bounds = drawn.bounds();
         let whole = Rc::new(whole);
-        if !lacking {
+        if !looped {
             self.done.insert(&file.name, whole.clone());
         }
         Some(whole)
@@ -670,7 +670,7 @@ impl Project {
             lib: library(None),
             routed: checked,
             open: Vec::new(),
-            cut: usize::MAX,
+            looped: false,
             done: HashMap::new(),
         };
         for (f, file) in sch_files {

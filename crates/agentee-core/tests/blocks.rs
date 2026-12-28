@@ -439,8 +439,17 @@ fn a_loop_does_not_leave_parts_out_of_a_design_beside_it() {
     let whole = top(
         "[[blocks]]\nname = \"k\"\nuse = \"a\"\nnets = { x = \"VCC\" }\nrefs = { R1 = \"R1\", R2 = \"R2\" }\n",
     );
-    let p = load("beside", &[("a", &a), ("b", &b), ("top", &whole)]);
-    assert_eq!(errors(&p, "top"), Vec::<String>::new());
+    // Files load by name, so one design comes before the loop and one after it.
+    let first = whole.replacen("\"top\"", "\"_top\"", 1);
+    let p = load("beside", &[("_top", &first), ("a", &a), ("b", &b), ("top", &whole)]);
+    for name in ["_top", "top"] {
+        assert_eq!(errors(&p, name), Vec::<String>::new(), "{name}");
+    }
+    for name in ["a", "b"] {
+        let e = errors(&p, name);
+        let own = |m: &&String| !m.contains("includes itself") && !m.contains("has no part");
+        assert_eq!(e.iter().filter(own).count(), 0, "{name}: {e:?}");
+    }
 }
 
 #[test]
