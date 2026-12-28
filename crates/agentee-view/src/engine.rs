@@ -96,7 +96,7 @@ enum Swap {
     None,
     Searching(String, Task<Result<PinSwap, String>>),
     Found(String, Result<PinSwap, String>),
-    Written(String, String),
+    Written(String, Result<String, String>),
 }
 
 #[derive(Default)]
@@ -627,7 +627,8 @@ pub fn pinswap(ui: &mut Ui, project: &Project, i: usize, ed: &mut Editor, part: 
         }
     });
     match &ed.engine.swap {
-        Swap::Written(who, n) if who == part => note(ui, n, LEGEND),
+        Swap::Written(who, Ok(n)) if who == part => note(ui, n, LEGEND),
+        Swap::Written(who, Err(e)) if who == part => status(ui, false, e),
         Swap::Found(who, Err(e)) if who == part => status(ui, false, e),
         Swap::Found(who, Ok(s)) if who == part => {
             readouts(
@@ -683,19 +684,19 @@ fn write_swaps(
     i: usize,
     part: &str,
     swaps: &[agentee_layout::pinswap::Swap],
-) -> String {
+) -> Result<String, String> {
     let mut written = 0;
     for path in project.design_files(&project.layouts[i].item.schematic) {
         let Ok(src) = agentee_core::vfs::read_to_string(&path) else { continue };
         let out = agentee_layout::pinswap::rewrite(&src, part, swaps);
         if out != src {
             if let Err(e) = agentee_core::vfs::write(&path, &out) {
-                return format!("{}: {e}", path.display());
+                return Err(format!("{}: {e}", path.display()));
             }
             written += 1;
         }
     }
-    format!("{} swaps written into {written} schematic files", swaps.len())
+    Ok(format!("{} swaps written into {written} schematic files", swaps.len()))
 }
 
 #[cfg(test)]

@@ -1024,8 +1024,10 @@ impl Project {
     /// The files of the design `root`: its schematic and every sheet joined into it.
     pub fn design_files(&self, root: &str) -> Vec<PathBuf> {
         let sheets = self.schematics.iter().find(|e| e.name == root).map(|e| &e.item.includes);
+        let below = sheets.into_iter().flatten().map(String::as_str);
+        // A design that includes itself has its own name among its sheets.
         std::iter::once(root)
-            .chain(sheets.into_iter().flatten().map(String::as_str))
+            .chain(below.filter(|n| *n != root))
             .filter_map(|n| self.schematics.iter().find(|e| e.name == n).map(|e| e.path.clone()))
             .collect()
     }

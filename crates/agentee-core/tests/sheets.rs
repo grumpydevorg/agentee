@@ -49,3 +49,13 @@ fn a_design_is_its_schematic_and_every_sheet_below_it() {
     assert_eq!(files("top"), ["top.sch.toml", "mid.sch.toml", "low.sch.toml"]);
     assert_eq!(files("other"), ["other.sch.toml"]);
 }
+
+#[test]
+fn a_design_that_includes_itself_has_each_file_once() {
+    let p = load(
+        "once",
+        &[("a", "name = \"a\"\nsheets = [\"b\"]\n"), ("b", "name = \"b\"\nsheets = [\"a\"]\n")],
+    );
+    assert_eq!(p.design_files("a").len(), 2);
+    assert_eq!(p.design_files("b").len(), 2);
+}
