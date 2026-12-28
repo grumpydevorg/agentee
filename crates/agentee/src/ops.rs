@@ -1469,23 +1469,6 @@ fn layout_index(p: &Project, name: &str) -> Result<usize, String> {
     }
 }
 
-fn design_sheets(p: &Project, root: &str) -> Vec<PathBuf> {
-    let mut names = vec![root.to_string()];
-    let mut k = 0;
-    while k < names.len() {
-        for e in &p.schematics {
-            if e.item.parent.as_deref() == Some(names[k].as_str()) && !names.contains(&e.name) {
-                names.push(e.name.clone());
-            }
-        }
-        k += 1;
-    }
-    names
-        .iter()
-        .filter_map(|n| p.schematics.iter().find(|e| &e.name == n).map(|e| e.path.clone()))
-        .collect()
-}
-
 fn edit_toml(path: &Path) -> Result<toml_edit::DocumentMut, String> {
     let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
     text.parse().map_err(|e| format!("{}: {e}", path.display()))
@@ -1697,7 +1680,7 @@ pub fn testpoints(root: &Path, name: &str, o: &TestpointOptions) -> Result<Value
         used.push(n);
         format!("TP{n}")
     };
-    let sheets = design_sheets(&p, &layout.schematic);
+    let sheets = p.design_files(&layout.schematic);
     let mut placed = Vec::new();
     let mut failed = Vec::new();
     for s in &spots {
@@ -2324,12 +2307,12 @@ pub fn pinswap(
     let mut v = serde_json::to_value(&r).unwrap_or_default();
     if write && !r.swaps.is_empty() {
         let mut edited = Vec::new();
-        for s in &p.schematics {
-            let Ok(src) = std::fs::read_to_string(&s.path) else { continue };
+        for path in p.design_files(&layout.schematic) {
+            let Ok(src) = std::fs::read_to_string(&path) else { continue };
             let out = agentee_layout::pinswap::rewrite(&src, part, &r.swaps);
             if out != src {
-                std::fs::write(&s.path, &out).map_err(|e| format!("{}: {e}", s.path.display()))?;
-                edited.push(s.path.display().to_string());
+                std::fs::write(&path, &out).map_err(|e| format!("{}: {e}", path.display()))?;
+                edited.push(path.display().to_string());
             }
         }
         v["written"] = json!(edited);

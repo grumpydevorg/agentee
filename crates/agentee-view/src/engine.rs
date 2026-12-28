@@ -641,7 +641,7 @@ pub fn pinswap(ui: &mut Ui, project: &Project, i: usize, ed: &mut Editor, part: 
             if !s.swaps.is_empty()
                 && ui.add(Key::new("write to the schematic").solid(READOUT)).clicked()
             {
-                let written = write_swaps(project, part, &s.swaps);
+                let written = write_swaps(project, i, part, &s.swaps);
                 ed.engine.swap = Swap::Written(part.to_string(), written);
             }
         }
@@ -678,14 +678,19 @@ fn start_swap(ed: &mut Editor, project: &Project, i: usize, part: &str, ctx: &eg
     ed.engine.swap = Swap::Searching(who, task);
 }
 
-fn write_swaps(project: &Project, part: &str, swaps: &[agentee_layout::pinswap::Swap]) -> String {
+fn write_swaps(
+    project: &Project,
+    i: usize,
+    part: &str,
+    swaps: &[agentee_layout::pinswap::Swap],
+) -> String {
     let mut written = 0;
-    for s in &project.schematics {
-        let Ok(src) = agentee_core::vfs::read_to_string(&s.path) else { continue };
+    for path in project.design_files(&project.layouts[i].item.schematic) {
+        let Ok(src) = agentee_core::vfs::read_to_string(&path) else { continue };
         let out = agentee_layout::pinswap::rewrite(&src, part, swaps);
         if out != src {
-            if let Err(e) = agentee_core::vfs::write(&s.path, &out) {
-                return format!("{}: {e}", s.path.display());
+            if let Err(e) = agentee_core::vfs::write(&path, &out) {
+                return format!("{}: {e}", path.display());
             }
             written += 1;
         }

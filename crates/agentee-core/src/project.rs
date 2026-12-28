@@ -1010,6 +1010,15 @@ impl Project {
         self.footprints.iter().find(|f| f.item.name == name || f.item.name == short)
     }
 
+    /// The files of the design `root`: its schematic and every sheet joined into it.
+    pub fn design_files(&self, root: &str) -> Vec<PathBuf> {
+        let sheets = self.schematics.iter().find(|e| e.name == root).map(|e| &e.item.includes);
+        std::iter::once(root)
+            .chain(sheets.into_iter().flatten().map(String::as_str))
+            .filter_map(|n| self.schematics.iter().find(|e| e.name == n).map(|e| e.path.clone()))
+            .collect()
+    }
+
     /// The errors that stand between a layout and its fabrication: its own, and those of the
     /// board, schematic, sheets, symbols and footprints it is made of. A footprint is held to the
     /// rules of this layout's board only, whatever other boards of the project make of it.
