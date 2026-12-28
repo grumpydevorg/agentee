@@ -145,7 +145,7 @@ fn build(base: &Base, tile: f64, model: &Model, cfg: &EngineFile) -> Graph {
         if h == f64::MAX {
             continue;
         }
-        let need = Need { d: um(h + cmin + rules.slack), q: um(h + rules.slack), hole: 0 };
+        let need = Need { d: um(h + cmin + rules.slack), q: um(h + rules.slack) };
         let pitch = (2.0 * h + cmin) as f32;
         let free = |fx: usize, fy: usize| {
             fx < grid.w && fy < grid.h && grid.open(l * plane + fy * grid.w + fx, need)
@@ -172,11 +172,8 @@ fn build(base: &Base, tile: f64, model: &Model, cfg: &EngineFile) -> Graph {
         }
     }
     if let Some((vk, v)) = rules.vias.iter().enumerate().min_by(|a, b| a.1.r.total_cmp(&b.1.r)) {
-        let need = Need {
-            d: um(v.dr + rules.hole_cu + rules.slack),
-            q: um(v.r + cmin + rules.slack),
-            hole: um(v.dr + rules.hole_gap + rules.slack),
-        };
+        let need =
+            Need { d: um(v.hole.r + rules.hole_cu + rules.slack), q: um(v.r + cmin + rules.slack) };
         let pitch = 2.0 * v.r + cmin;
         let per = (grid.g * grid.g / (pitch * pitch)) as f32;
         for y in 0..ny {

@@ -1,4 +1,5 @@
 use super::grid::{Shape, touch};
+use super::rules::Hole;
 use agentee_core::geom::{self, P};
 use agentee_core::layout::{Layout, ViaSource, ZoneFill};
 use std::collections::HashMap;
@@ -7,7 +8,7 @@ use std::collections::HashMap;
 pub enum Item {
     Pad { shapes: Vec<Shape>, layers: Vec<usize>, centre: P, pitch: Option<f64> },
     Seg { layer: usize, shape: Shape },
-    Via { at: P, r: f64, drill: f64, layers: Vec<usize> },
+    Via { at: P, r: f64, hole: Hole, layers: Vec<usize> },
     Island { zone: usize, label: u32, layer: usize },
 }
 
@@ -193,7 +194,8 @@ pub fn net_copper(layout: &Layout, islands: &Islands, net: usize) -> NetCopper {
         layout.vias.iter().filter(|v| v.net == net && !matches!(v.source, ViaSource::Stitch(_)))
     {
         let layers: Vec<usize> = v.layers.iter().filter_map(|c| layer_of(c)).collect();
-        items.push(Item::Via { at: v.at, r: v.diameter / 2.0, drill: v.drill / 2.0, layers });
+        let hole = Hole::of(v, &layout.copper);
+        items.push(Item::Via { at: v.at, r: v.diameter / 2.0, hole, layers });
         part_of.push(None);
     }
     let solid = items.len();

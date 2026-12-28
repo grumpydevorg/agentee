@@ -2160,7 +2160,7 @@ fn clashes(p: &Piece, si: usize, states: &[NetState], rules: &Rules) -> bool {
                     segs.iter().any(|&(l, a, b, h)| {
                         let d = geom::point_segment_distance(v, a, b) - h;
                         o.layers.contains(&l)
-                            && (d - o.r < gap(l) || d - o.dr < rules.hole_cu - 1e-4)
+                            && (d - o.r < gap(l) || d - o.hole.r < rules.hole_cu - 1e-4)
                     })
                 })
             };
@@ -2174,10 +2174,10 @@ fn clashes(p: &Piece, si: usize, states: &[NetState], rules: &Rules) -> bool {
                         .filter(|l| b.layers.contains(l))
                         .map(|&l| gap(l))
                         .reduce(f64::max);
-                    let holes = d - a.dr - b.r < rules.hole_cu - 1e-4
-                        || d - b.dr - a.r < rules.hole_cu - 1e-4;
+                    let holes = d - a.hole.r - b.r < rules.hole_cu - 1e-4
+                        || d - b.hole.r - a.r < rules.hole_cu - 1e-4;
                     c.is_some_and(|c| d - a.r - b.r < c || holes)
-                        || d - a.dr - b.dr < rules.hole_gap - 1e-4
+                        || d < rules.apart(&a.hole, &b.hole) - 1e-4
                 })
             });
             tt || vv || via_seg(&p.vias, &theirs) || via_seg(&q.vias, &mine)
@@ -2202,7 +2202,7 @@ fn piece_items(rules: &Rules, pieces: &[&Piece]) -> Vec<Item> {
         }
         for &(at, k) in &p.vias {
             let o = &rules.vias[k];
-            out.push(Item::Via { at, r: o.r, drill: o.dr, layers: o.layers.clone() });
+            out.push(Item::Via { at, r: o.r, hole: o.hole, layers: o.layers.clone() });
         }
     }
     out
@@ -2452,17 +2452,17 @@ fn search_piece(
                 grid.inside(x, y) && win.contains(x as usize, y as usize)
             })
             .collect();
-        let holes: Vec<(P, f64)> = nc
+        let holes: Vec<(P, rules::Hole)> = nc
             .items
             .iter()
             .filter_map(|it| match it {
-                Item::Via { at, drill, .. } => Some((*at, *drill)),
+                Item::Via { at, hole, .. } => Some((*at, *hole)),
                 _ => None,
             })
             .chain(
                 pieces
                     .iter()
-                    .flat_map(|p| p.vias.iter().map(|&(at, k)| (at, env.rules.vias[k].dr))),
+                    .flat_map(|p| p.vias.iter().map(|&(at, k)| (at, env.rules.vias[k].hole))),
             )
             .collect();
         let ctx = Ctx {
@@ -2556,18 +2556,11 @@ fn search_piece(
                                 continue;
                             }
                             let cost = a.cost;
-                            let landed = a.via.is_some();
                             access.push(a);
                             let tag = access.len() as u32;
                             for i3 in cells {
                                 if mine {
-                                    sources.push(Source {
-                                        at: i3,
-                                        cost,
-                                        tag,
-                                        via_only: false,
-                                        landed,
-                                    });
+                                    sources.push(Source { at: i3, cost, tag, via_only: false });
                                 } else {
                                     targets.push((i3, tag));
                                 }
@@ -2584,7 +2577,6 @@ fn search_piece(
                         cost: 0.0,
                         tag: 0,
                         via_only: necked || !legal(c),
-                        landed: false,
                     });
                 } else if !necked {
                     targets.push((c, 0));
@@ -2625,8 +2617,8 @@ fn search_piece(
                 return true;
             };
             source_vias.iter().all(|&(v, kv)| {
-                let d = geom::dist(v, at);
-                d < 1e-6 || d >= env.rules.vias[k].dr + env.rules.vias[kv].dr + env.rules.hole_gap
+                let (a, b) = (&env.rules.vias[k].hole, &env.rules.vias[kv].hole);
+                env.rules.fits(a, b, geom::dist(v, at))
             })
         });
         if sources.is_empty() {
@@ -2667,6 +2659,7 @@ fn search_piece(
             outside: env.opts.corridor_cost as f32,
             gain: env.opts.prefer_gain as f32,
             own: &st.own,
+            access: &access,
             holes: &holes,
             old: env.jacobi.then_some(st.fp.as_ref()).flatten(),
             partner,

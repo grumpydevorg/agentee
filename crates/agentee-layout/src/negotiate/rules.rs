@@ -11,11 +11,26 @@ const PLANE_SHARE: f64 = 0.5;
 const SHADOW_CRIT: f64 = 0.8;
 pub const SHADOW_GAP: f64 = 0.3;
 
+/// A drilled hole: its radius, and the first and last copper layer it passes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Hole {
+    pub r: f64,
+    pub from: usize,
+    pub to: usize,
+}
+
+impl Hole {
+    pub fn of(via: &agentee_core::layout::Via, copper: &[String]) -> Hole {
+        let (from, to) = via.span_of(copper).unwrap_or((0, copper.len().saturating_sub(1)));
+        Hole { r: via.drill / 2.0, from, to }
+    }
+}
+
 pub struct ViaOpt {
     pub name: String,
     pub layers: Vec<usize>,
     pub r: f64,
-    pub dr: f64,
+    pub hole: Hole,
     pub cost: f64,
     pub in_pad: bool,
 }
@@ -26,11 +41,39 @@ impl ViaOpt {
     }
 }
 
+/// One via of a ladder: its place in `NetRule::vias`, the layer it reaches, and how far its
+/// centre is from the via before it.
+#[derive(Clone, Copy, Debug)]
+pub struct Rung {
+    pub via: usize,
+    pub layer: usize,
+    pub gap: f64,
+}
+
+/// A change of layer that takes several vias side by side, as a microvia next to a buried via.
+/// It is one move of the search: a cell keeps its cheapest way in only, which is a via right
+/// there, and from that no second via fits.
+#[derive(Clone, Debug)]
+pub struct Ladder {
+    pub from: usize,
+    pub first: Rung,
+    rest: Vec<Rung>,
+}
+
+impl Ladder {
+    pub fn rungs(&self) -> impl Iterator<Item = &Rung> {
+        std::iter::once(&self.first).chain(&self.rest)
+    }
+
+    pub fn last(&self) -> &Rung {
+        self.rest.last().unwrap_or(&self.first)
+    }
+}
+
 #[derive(Clone, Copy)]
 pub struct Need {
     pub d: u16,
     pub q: u16,
-    pub hole: u16,
 }
 
 pub struct NetRule {
@@ -40,6 +83,7 @@ pub struct NetRule {
     pub track: Vec<bool>,
     pub vias: Vec<usize>,
     pub class_vias: usize,
+    pub ladders: Vec<Ladder>,
     pub neck: f64,
     pub narrowest: Vec<f64>,
     pub crit: f64,
@@ -75,7 +119,7 @@ impl PartZone {
 
 pub struct ViaBucket {
     pub r: f64,
-    pub dr: f64,
+    pub hole: Hole,
     pub c: f64,
     pub layers: Vec<usize>,
     pub domain: Option<usize>,
@@ -87,7 +131,7 @@ pub struct Rules {
     pub buckets: Vec<Bucket>,
     pub via_buckets: Vec<ViaBucket>,
     pub slack: f64,
-    pub hole_gap: f64,
+    hole_gap: f64,
     pub hole_cu: f64,
     pub pth_cu: f64,
     pub inner_pth_cu: f64,
@@ -129,6 +173,72 @@ pub fn um(v: f64) -> u16 {
 }
 
 impl Rules {
+    /// How far apart the centres of two holes are at least. Holes through a shared dielectric
+    /// keep the fab's gap. Holes that only meet on a layer are staggered, so they do not overlap.
+    pub fn apart(&self, a: &Hole, b: &Hole) -> f64 {
+        match a.from.max(b.from).cmp(&a.to.min(b.to)) {
+            std::cmp::Ordering::Less => a.r + b.r + self.hole_gap,
+            std::cmp::Ordering::Equal => a.r + b.r,
+            std::cmp::Ordering::Greater => 0.0,
+        }
+    }
+
+    /// Whether two holes of a net fit at `d` between their centres. The same hole at the same
+    /// spot is one hole.
+    pub fn fits(&self, a: &Hole, b: &Hole, d: f64) -> bool {
+        (d < 1e-6 && a == b) || d >= self.apart(a, b) - 1e-6
+    }
+
+    /// Every way through two or more of `vias` that goes on in one direction, over layers in
+    /// `track`. `spare` is what a via may move from its cell.
+    fn ladders(&self, vias: &[usize], track: &[bool], spare: f64) -> Vec<Ladder> {
+        let mut out = Vec::new();
+        for from in 0..track.len() {
+            for down in [false, true] {
+                self.climb(vias, track, spare, (from, down), &mut Vec::new(), &mut out);
+            }
+        }
+        out
+    }
+
+    fn climb(
+        &self,
+        vias: &[usize],
+        track: &[bool],
+        spare: f64,
+        (from, down): (usize, bool),
+        rungs: &mut Vec<Rung>,
+        out: &mut Vec<Ladder>,
+    ) {
+        let last = rungs.last().copied();
+        let at = last.map_or(from, |r| r.layer);
+        for (via, &k) in vias.iter().enumerate() {
+            let o = &self.vias[k];
+            let start = if down { o.hole.from } else { o.hole.to };
+            let gap = match last {
+                None => 0.0,
+                Some(_) if start != at => continue,
+                Some(r) => self.apart(&self.vias[vias[r.via]].hole, &o.hole) + spare,
+            };
+            if !o.layers.contains(&at) {
+                continue;
+            }
+            for &layer in o.layers.iter().filter(|&&l| if down { l > at } else { l < at }) {
+                rungs.push(Rung { via, layer, gap });
+                if let [first, rest @ ..] = &rungs[..]
+                    && !rest.is_empty()
+                {
+                    out.push(Ladder { from, first: *first, rest: rest.to_vec() });
+                }
+                let end = if down { o.hole.to } else { o.hole.from };
+                if layer == end && track[layer] {
+                    self.climb(vias, track, spare, (from, down), rungs, out);
+                }
+                rungs.pop();
+            }
+        }
+    }
+
     pub fn new(
         layout: &Layout,
         board: &Board,
@@ -158,7 +268,7 @@ impl Rules {
                 name: v.name.clone(),
                 layers: v.copper_layers(copper).iter().filter_map(|c| layer_of(c)).collect(),
                 r: v.diameter.to_mm() / 2.0,
-                dr: v.drill.to_mm() / 2.0,
+                hole: Hole::of(&agentee_core::layout::Via::of(v, 0, [0.0; 2], copper), copper),
                 cost: v.cost,
                 in_pad: opts.via_in_pad && v.drill.to_mm() <= r.max_filled_via_drill.to_mm() + 1e-6,
             });
@@ -372,7 +482,7 @@ impl Rules {
                 let o = &rules.vias[k];
                 let found = rules.via_buckets.iter().position(|b| {
                     um(b.r) == um(o.r)
-                        && um(b.dr) == um(o.dr)
+                        && b.hole == o.hole
                         && um(b.c) == um(band)
                         && b.layers == o.layers
                         && b.domain == domain
@@ -380,7 +490,7 @@ impl Rules {
                 via_bucket.push(found.unwrap_or_else(|| {
                     rules.via_buckets.push(ViaBucket {
                         r: o.r,
-                        dr: o.dr,
+                        hole: o.hole,
                         c: band,
                         layers: o.layers.clone(),
                         domain,
@@ -391,7 +501,7 @@ impl Rules {
             let need_at = |c: f64| -> Vec<Need> {
                 width
                     .iter()
-                    .map(|w| Need { d: um(w / 2.0 + c + slack), q: um(w / 2.0 + slack), hole: 0 })
+                    .map(|w| Need { d: um(w / 2.0 + c + slack), q: um(w / 2.0 + slack) })
                     .collect()
             };
             let need = need_at(clearance);
@@ -401,9 +511,8 @@ impl Rules {
                 .map(|&k| {
                     let o = &rules.vias[k];
                     Need {
-                        d: um((o.dr + rules.hole_cu).max(o.r + clearance) + slack),
+                        d: um((o.hole.r + rules.hole_cu).max(o.r + clearance) + slack),
                         q: um(o.r + slack),
-                        hole: um(o.dr + rules.hole_gap + slack),
                     }
                 })
                 .collect();
@@ -417,6 +526,7 @@ impl Rules {
                 })
                 .collect();
             let shadows = rules.casts[n];
+            let ladders = rules.ladders(&net_vias[..class_vias], &track, 0.71 * opts.grid);
             rules.nets[n] = Some(NetRule {
                 width,
                 clearance,
@@ -424,6 +534,7 @@ impl Rules {
                 track,
                 vias: net_vias,
                 class_vias,
+                ladders,
                 neck,
                 narrowest,
                 crit,
@@ -482,8 +593,11 @@ impl Rules {
             .chain(rules.pairs.iter().map(|p| &p.rule))
             .flat_map(|r| r.width.iter().map(|w| w / 2.0))
             .fold(0.0, f64::max);
-        let via_reach =
-            rules.vias.iter().map(|o| (o.r + max_c).max(o.dr + rules.hole_cu)).fold(0.0, f64::max);
+        let via_reach = rules
+            .vias
+            .iter()
+            .map(|o| (o.r + max_c).max(o.hole.r + rules.hole_cu))
+            .fold(0.0, f64::max);
         rules.reach = (widest + max_c).max(via_reach) + slack + opts.grid;
         Ok(rules)
     }

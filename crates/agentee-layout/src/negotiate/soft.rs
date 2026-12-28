@@ -235,7 +235,7 @@ impl Soft {
                 rules.via_buckets.iter().enumerate().filter(|(_, v)| own && v.layers.contains(&l))
             {
                 let gap = c.clearance.max(vb.c).max(rules.iso.apart(c.domain, vb.domain, l));
-                let r = (h + vb.r + gap).max(h + vb.dr + rules.hole_cu) + slack;
+                let r = (h + vb.r + gap).max(h + vb.hole.r + rules.hole_cu) + slack;
                 reach.push((true, vi, r, None));
             }
             let (across, crit_only) =
@@ -260,7 +260,7 @@ impl Soft {
                 rules.buckets.iter().enumerate().filter(|(_, bk)| o.layers.contains(&bk.layer))
             {
                 let gap = c.clearance.max(bk.c).max(rules.iso.apart(c.domain, bk.domain, bk.layer));
-                let r = (o.r + bk.h + gap).max(o.dr + rules.hole_cu + bk.h);
+                let r = (o.r + bk.h + gap).max(o.hole.r + rules.hole_cu + bk.h);
                 reach.push((false, bi, r + slack, None));
             }
             for (vi, vb) in rules.via_buckets.iter().enumerate() {
@@ -272,12 +272,15 @@ impl Soft {
                 let shares = shared.count() > 0;
                 let copper = if shares {
                     (o.r + vb.r + c.clearance.max(vb.c).max(apart))
-                        .max(o.dr + rules.hole_cu + vb.r)
-                        .max(vb.dr + rules.hole_cu + o.r)
+                        .max(o.hole.r + rules.hole_cu + vb.r)
+                        .max(vb.hole.r + rules.hole_cu + o.r)
                 } else {
                     0.0
                 };
-                reach.push((true, vi, copper.max(o.dr + vb.dr + rules.hole_gap) + slack, None));
+                let r = copper.max(rules.apart(&o.hole, &vb.hole));
+                if r > 0.0 {
+                    reach.push((true, vi, r + slack, None));
+                }
             }
             reach.sort_by(|x, y| y.2.total_cmp(&x.2));
             stamp(&Shape::Circle(at, 0.0), &reach, &mut tracks, &mut vias);

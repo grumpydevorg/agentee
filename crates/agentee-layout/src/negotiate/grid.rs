@@ -1,4 +1,4 @@
-use super::rules::{Isolation, Need, Rules, um};
+use super::rules::{Hole, Isolation, Need, Rules, um};
 use agentee_core::geom::{self, P};
 use agentee_core::layout::{Layout, ViaSource};
 
@@ -191,7 +191,6 @@ pub struct Grid {
     pub nl: usize,
     d: Vec<Near>,
     q: Vec<Near>,
-    hole: Vec<u16>,
     via_block: Vec<u32>,
     fence: Vec<u16>,
     fence_nets: Vec<Vec<u16>>,
@@ -399,11 +398,22 @@ impl Grid {
         }
     }
 
-    fn stamp_hole(&mut self, c: P, dr: f64, reach: f64) {
-        let mut hits = Vec::new();
-        self.near(&Shape::Circle(c, dr), reach, |x, y, d| hits.push((y * self.w + x, d)));
-        for (k, d) in hits {
-            self.hole[k] = self.hole[k].min(um(d));
+    fn stamp_hole(&mut self, c: P, hole: Hole, rules: &Rules) {
+        for (k, via) in rules.vias.iter().enumerate() {
+            let apart = rules.apart(&hole, &via.hole);
+            if apart == 0.0 {
+                continue;
+            }
+            let reach = apart - hole.r + rules.slack;
+            let mut hits = Vec::new();
+            self.near(&Shape::Circle(c, hole.r), reach + self.g, |x, y, d| {
+                if um(d) <= um(reach) {
+                    hits.push(y * self.w + x);
+                }
+            });
+            for i in hits {
+                self.via_block[i] |= 1 << k;
+            }
         }
     }
 
@@ -430,7 +440,6 @@ impl Grid {
             nl,
             d: vec![Near::FAR; nl * w * h],
             q: vec![Near::FAR; nl * w * h],
-            hole: vec![u16::MAX; w * h],
             via_block: vec![0; w * h],
             fence: vec![0; w * h],
             fence_nets: Vec::new(),
@@ -520,17 +529,16 @@ impl Grid {
                 grid.stamp(&shape, &layers, net, clr, own_rating, reach);
             }
         }
-        let hole_reach =
-            rules.vias.iter().map(|o| o.dr).fold(0.0, f64::max) + rules.hole_gap + rules.slack + g;
         for part in &layout.parts {
             for pad in &part.pads {
                 if let Some((c, s, _)) = pad.drill {
-                    grid.stamp_hole(c, s[0].min(s[1]) / 2.0, hole_reach);
+                    let hole = Hole { r: s[0].min(s[1]) / 2.0, from: 0, to: nl - 1 };
+                    grid.stamp_hole(c, hole, rules);
                 }
             }
         }
         for v in &fixed {
-            grid.stamp_hole(v.at, v.drill / 2.0, hole_reach);
+            grid.stamp_hole(v.at, Hole::of(v, &layout.copper), rules);
         }
         for z in layout.zones.iter().filter(|_| std::env::var("AGENTEE_POUR").is_ok()) {
             let Some(l) = layer_of(&z.layer) else { continue };
@@ -582,7 +590,7 @@ impl Grid {
     fn block_smd(&mut self, layout: &Layout, rules: &Rules) {
         let layer_of = |n: &str| layout.copper.iter().position(|c| c == n);
         for (k, via) in rules.vias.iter().enumerate() {
-            let reach = via.r.max(via.dr + rules.hole_smd) + 1e-3 + rules.slack;
+            let reach = via.r.max(via.hole.r + rules.hole_smd) + 1e-3 + rules.slack;
             for part in &layout.parts {
                 for pad in part.pads.iter().filter(|p| p.drill.is_none()) {
                     if !pad
@@ -683,10 +691,7 @@ impl Grid {
         need: Need,
     ) -> bool {
         let who = who.into();
-        if self.via_block[c2] & (1 << k) != 0
-            || self.hole[c2] <= need.hole
-            || !self.fence_ok(c2, who)
-        {
+        if self.via_block[c2] & (1 << k) != 0 || !self.fence_ok(c2, who) {
             return false;
         }
         let plane = self.plane();
@@ -702,7 +707,7 @@ impl Grid {
     }
 
     pub fn via_open(&self, c2: usize, layers: &[usize], k: usize, need: Need) -> bool {
-        if self.via_block[c2] & (1 << k) != 0 || self.hole[c2] <= need.hole {
+        if self.via_block[c2] & (1 << k) != 0 {
             return false;
         }
         let plane = self.plane();

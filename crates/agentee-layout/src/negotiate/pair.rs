@@ -1,5 +1,5 @@
 use super::grid::{Grid, Who};
-use super::rules::{Bucket, Need, NetRule, Rules, um};
+use super::rules::{Bucket, Hole, Need, NetRule, Rules, ViaOpt, um};
 use super::search::{BLOCKED, Query, Source, Window};
 use super::shape::{Seg, simplify};
 use super::soft::{Copper, Footprint, Piece, Run, Soft};
@@ -23,7 +23,7 @@ pub struct PairRule {
 pub struct Partner {
     pub fp: Option<Footprint>,
     pub segs: Vec<Seg>,
-    pub vias: Vec<(P, f64, f64, Vec<usize>)>,
+    pub vias: Vec<(P, f64, Hole, Vec<usize>)>,
     pub clear: f64,
     pub gap: f64,
     pub hole_cu: f64,
@@ -74,7 +74,7 @@ pub fn rule(
     }
     let need: Vec<Need> = width
         .iter()
-        .map(|w| Need { d: um(w / 2.0 + band + slack), q: um(w / 2.0 + slack), hole: 0 })
+        .map(|w| Need { d: um(w / 2.0 + band + slack), q: um(w / 2.0 + slack) })
         .collect();
     let rule = NetRule {
         width: width.clone(),
@@ -83,6 +83,7 @@ pub fn rule(
         track,
         vias: Vec::new(),
         class_vias: 0,
+        ladders: Vec::new(),
         neck: rp.neck,
         narrowest: width,
         crit: rp.crit.max(rn.crit),
@@ -114,7 +115,7 @@ impl Partner {
             }
             for &(at, k) in &p.vias {
                 let o = &rules.vias[k];
-                vias.push((at, o.r, o.dr, o.layers.clone()));
+                vias.push((at, o.r, o.hole, o.layers.clone()));
             }
         }
         Partner {
@@ -140,27 +141,28 @@ impl Partner {
         self.segs
             .iter()
             .any(|&(sl, a, b, sh)| sl == l && geom::point_segment_distance(at, a, b) < h + sh + gap)
-            || self.vias.iter().any(|(v, r, dr, ls)| {
+            || self.vias.iter().any(|(v, r, hole, ls)| {
                 let d = geom::dist(at, *v);
-                ls.contains(&l) && (d < h + r + gap || d < h + dr + self.hole_cu - 1e-4)
+                ls.contains(&l) && (d < h + r + gap || d < h + hole.r + self.hole_cu - 1e-4)
             })
     }
 
-    pub fn near_via(&self, at: P, r: f64, dr: f64, layers: &[usize], hole_gap: f64) -> bool {
+    pub fn near_via(&self, at: P, o: &ViaOpt, rules: &Rules) -> bool {
         let gap = self.clear - 1e-4;
+        let (r, dr, layers) = (o.r, o.hole.r, &o.layers);
         self.segs.iter().any(|&(sl, a, b, sh)| {
             layers.contains(&sl) && {
                 let d = geom::point_segment_distance(at, a, b) - sh;
                 d < r + gap || d < dr + self.hole_cu - 1e-4
             }
-        }) || self.vias.iter().any(|(v, vr, vdr, ls)| {
+        }) || self.vias.iter().any(|(v, vr, hole, ls)| {
             let d = geom::dist(at, *v);
             let shared = ls.iter().any(|l| layers.contains(l));
             (shared
                 && (d < r + vr + gap
                     || d < dr + vr + self.hole_cu - 1e-4
-                    || d < vdr + r + self.hole_cu - 1e-4))
-                || d < dr + vdr + hole_gap - 1e-4
+                    || d < hole.r + r + self.hole_cu - 1e-4))
+                || d < rules.apart(&o.hole, hole) - 1e-4
         })
     }
 
@@ -202,10 +204,10 @@ impl Partner {
                 }
             });
         }
-        for (v, r, dr, ls) in &self.vias {
+        for (v, r, hole, ls) in &self.vias {
             for &l in ls {
                 let h = width[l] / 2.0;
-                let reach = (h + r + self.clear).max(h + dr + self.hole_cu) + margin;
+                let reach = (h + r + self.clear).max(h + hole.r + self.hole_cu) + margin;
                 block(l, *v, *v, reach, &|c| {
                     if geom::dist(c, *v) < reach - 1e-4 { BLOCKED } else { 0 }
                 });
@@ -221,16 +223,13 @@ impl Partner {
                     sl == r.layer
                         && geom::segment_segment_distance(w[0], w[1], a, b) - h - sh
                             < self.clear - 1e-4
-                }) || self.vias.iter().any(|(v, vr, vdr, ls)| {
+                }) || self.vias.iter().any(|(v, vr, hole, ls)| {
                     let d = geom::point_segment_distance(*v, w[0], w[1]) - h;
                     ls.contains(&r.layer)
-                        && (d - vr < self.clear - 1e-4 || d - vdr < self.hole_cu - 1e-4)
+                        && (d - vr < self.clear - 1e-4 || d - hole.r < self.hole_cu - 1e-4)
                 })
             })
-        }) || p.vias.iter().any(|&(at, k)| {
-            let o = &rules.vias[k];
-            self.near_via(at, o.r, o.dr, &o.layers, rules.hole_gap)
-        })
+        }) || p.vias.iter().any(|&(at, k)| self.near_via(at, &rules.vias[k], rules))
     }
 }
 
@@ -376,7 +375,6 @@ fn centreline_inner(
                                 cost: d as f32,
                                 tag: 0,
                                 via_only: false,
-                                landed: false,
                             });
                         } else {
                             targets.push((i3, 0));
@@ -412,6 +410,7 @@ fn centreline_inner(
             outside: env.opts.corridor_cost as f32,
             gain: env.opts.prefer_gain as f32,
             own: &none,
+            access: &[],
             holes: &[],
             old: None,
             partner: None,

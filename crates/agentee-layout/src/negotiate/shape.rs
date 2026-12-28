@@ -41,7 +41,7 @@ pub struct Ctx<'a> {
     pub entry: &'a [P],
     pub entry_r: f64,
     pub own: &'a std::collections::HashSet<u32>,
-    pub holes: &'a [(P, f64)],
+    pub holes: &'a [(P, super::rules::Hole)],
     pub old: Option<&'a super::soft::Footprint>,
     pub partner: Option<&'a super::pair::Partner>,
     pub pads: &'a [PadRef],
@@ -56,11 +56,8 @@ impl Ctx<'_> {
     }
 
     fn hole_free(&self, at: P, k: usize) -> bool {
-        let dr = self.rules.vias[k].dr;
-        self.holes.iter().all(|&(c, r)| {
-            let d = geom::dist(c, at);
-            d < 1e-6 || d >= dr + r + self.rules.hole_gap + EXACT
-        })
+        let via = &self.rules.vias[k].hole;
+        self.holes.iter().all(|(c, hole)| self.rules.fits(hole, via, geom::dist(*c, at)))
     }
 
     fn planar(&self, l: usize, p: P) -> bool {

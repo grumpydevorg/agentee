@@ -1524,6 +1524,48 @@ fn the_router_uses_no_via_the_lamination_cannot_drill() {
 }
 
 #[test]
+fn the_router_staggers_microvias_in_a_tight_spot() {
+    let ring = |layer: &str, half: f64| {
+        let (a, b, c, d) = (6.0 - half, 6.0 + half, 5.0 - half, 5.0 + half);
+        track("B", layer, &format!("[[{a}, {c}], [{b}, {c}], [{b}, {d}], [{a}, {d}], [{a}, {c}]]"))
+    };
+    let micro = |name: &str, from: &str, to: &str| {
+        format!(
+            "[[vias]]\nname = \"{name}\"\ndrill = \"0.1mm\"\ndiameter = \"0.25mm\"\n\
+             type = \"microvia\"\nfill = \"filled_capped\"\nfrom = \"{from}\"\nto = \"{to}\"\n"
+        )
+    };
+    let vias = format!("{}{}", micro("u1", "F.Cu", "In1.Cu"), micro("u2", "In1.Cu", "In2.Cu"));
+    for half in [1.2, 0.8] {
+        let p = load(&Fixture {
+            preset: "hdi-8l-2n2",
+            board: &format!("{HDI_VIAS}{vias}"),
+            parts: &[("R1", "TWO", [5.0, 5.0]), ("R2", "TWO", [24.0, 5.0])],
+            nets: &[("A", &["R1.2", "R2.1"]), ("B", &["R1.1"])],
+            pcb: &format!("{}{}", ring("F.Cu", 0.85), ring("In1.Cu", half)),
+            ..Default::default()
+        });
+        let opts = agentee_core::route::RouteOptions {
+            nets: vec!["A".into()],
+            layers: vec!["F.Cu".into(), "In1.Cu".into(), "In2.Cu".into()],
+            grid: 0.05,
+            via: vec!["u1".into(), "u2".into()],
+            via_in_pad: true,
+            ..Default::default()
+        };
+        let r = agentee_layout::autoroute::route(&p.layouts[0].item, &p.boards[0].item, &opts);
+        let r = r.unwrap();
+        assert!(r.routed == 1, "{half}: {:?}", r.failed);
+        for (i, a) in r.vias.iter().enumerate() {
+            for b in &r.vias[..i] {
+                let d = agentee_core::geom::dist(a.at, b.at);
+                assert!(d >= 0.1 - 1e-6, "{half}: {} and {} overlap at {d}", a.via, b.via);
+            }
+        }
+    }
+}
+
+#[test]
 fn the_router_staggers_vias_the_fab_does_not_stack() {
     let walls = format!(
         "{}{}",
