@@ -1,5 +1,5 @@
 use super::grid::Grid;
-use super::rules::{Ladder, NetRule, Rules};
+use super::rules::{NetRule, Place, Rules};
 use super::soft::Soft;
 use agentee_core::geom::{self, P};
 use std::cmp::Ordering;
@@ -10,6 +10,7 @@ pub const DIRS: [(i64, i64); 8] =
 const START: u8 = 8;
 const LANDED: u8 = 9;
 const VIA_ONLY: u8 = 10;
+const WALKED: u8 = 11;
 pub const BLOCKED: i8 = i8::MIN;
 
 #[derive(Clone, Copy, Debug)]
@@ -94,6 +95,7 @@ pub struct Query<'a> {
     pub own: &'a std::collections::HashSet<u32>,
     /// The ways out of and into the pads. The tag of a source or a target is its place here, from 1.
     pub access: &'a [super::shape::Access],
+    pub sites: &'a super::shape::Sites,
     pub holes: &'a [(P, super::rules::Hole)],
     pub old: Option<&'a super::soft::Footprint>,
     pub partner: Option<&'a super::pair::Partner>,
@@ -108,11 +110,39 @@ pub struct Source {
     pub via_only: bool,
 }
 
-/// How a landed cell was reached: by one via, or by a ladder of the net's rule in a direction.
+/// What stacking a via costs on top of it, in vias. It is the last resort: a stack is less
+/// reliable than vias side by side.
+const STACK_COST: f32 = 2.0;
+
+/// How a `LANDED` or `WALKED` cell was reached from its parent: some steps on the parent's layer,
+/// then a via or none.
 #[derive(Clone, Copy)]
-enum Change {
-    Via(usize),
-    Ladder { ladder: usize, dir: usize },
+struct Hop {
+    dir: usize,
+    steps: usize,
+    via: Option<usize>,
+}
+
+/// The last via on the way to a cell: its kind, whether it is on another via, and its cell in the
+/// window, in 5, 1 and 26 bits.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct LastVia(u32);
+
+impl LastVia {
+    const NONE: LastVia = LastVia(u32::MAX);
+
+    fn new(kind: usize, stacked: bool, cell: usize) -> LastVia {
+        debug_assert!(kind < 32 && cell < (1 << 26) - 1);
+        LastVia((cell as u32) << 6 | u32::from(stacked) << 5 | kind as u32)
+    }
+
+    fn get(self) -> Option<(usize, bool, usize)> {
+        (self != LastVia::NONE).then_some((
+            (self.0 & 31) as usize,
+            self.0 & 32 != 0,
+            (self.0 >> 6) as usize,
+        ))
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -121,11 +151,11 @@ struct Slot {
     parent: u32,
     stamp: u32,
     dir: u8,
-    /// The last via on the way here, and its cell.
-    via: Option<(u8, u32)>,
+    via: LastVia,
 }
 
-const FRESH: Slot = Slot { cost: f32::INFINITY, parent: u32::MAX, stamp: 0, dir: START, via: None };
+const FRESH: Slot =
+    Slot { cost: f32::INFINITY, parent: u32::MAX, stamp: 0, dir: START, via: LastVia::NONE };
 const TARGET: u8 = 1;
 const BLOCK: usize = 4;
 const MINE: u8 = 2;
@@ -232,12 +262,6 @@ fn bend(d0: u8, d1: usize, cost: f64) -> Option<f64> {
     }
 }
 
-/// The steps in direction `d` that cover `gap` on a grid of pitch `g`.
-fn steps(gap: f64, d: usize, g: f64) -> usize {
-    let step = if d % 2 == 1 { g * std::f64::consts::SQRT_2 } else { g };
-    (gap / step - 1e-9).ceil() as usize
-}
-
 impl Query<'_> {
     #[inline]
     fn lean(&self, j: usize) -> f32 {
@@ -312,6 +336,14 @@ impl Query<'_> {
         }
         if !any_target {
             return None;
+        }
+        // Copper of the net in the cell is an end by itself, whatever else is there.
+        if !end_tags.is_empty() {
+            for &(t, _) in self.targets.iter().filter(|(_, tg)| *tg == 0) {
+                if let Some(k) = local(t) {
+                    end_tags.remove(&k);
+                }
+            }
         }
         if let Some(fp) = self.old {
             let at = |c: u32| {
@@ -439,8 +471,9 @@ impl Query<'_> {
         for s in &self.sources {
             let Some(k) = local(s.at) else { continue };
             if s.cost < slot(slots, epoch, k).cost {
-                let via = via_of(s.tag).map(|(_, vk)| (vk as u8, (k % area) as u32));
-                let dir = if via.is_some() {
+                let via = via_of(s.tag)
+                    .map_or(LastVia::NONE, |(_, vk)| LastVia::new(vk, false, k % area));
+                let dir = if via != LastVia::NONE {
                     LANDED
                 } else if s.via_only {
                     VIA_ONLY
@@ -453,26 +486,27 @@ impl Query<'_> {
             }
         }
         let mut no_via = vec![0u32; if self.holes.is_empty() { 0 } else { area }];
-        for (&(c, own), &vk) in
-            self.holes.iter().flat_map(|h| rule.vias.iter().map(move |vk| (h, vk)))
-        {
-            let reach = self.rules.apart(&own, hole(vk)) + 0.002;
+        for &(c, own) in self.holes {
+            let widest =
+                rule.vias.iter().map(|&vk| self.rules.apart(&own, hole(vk))).fold(0.0, f64::max);
+            let reach = widest + grid.g;
             let (x0, y0, x1, y1) = grid.span(c, c, reach);
             if x1 == usize::MAX || y1 == usize::MAX {
                 continue;
             }
             for y in y0.max(w.y0)..=y1.min(w.y1) {
                 for x in x0.max(w.x0)..=x1.min(w.x1) {
-                    let d = geom::dist(grid.center(x, y), c);
-                    if !self.rules.fits(&own, hole(vk), d) {
-                        no_via[(y - w.y0) * ww + (x - w.x0)] |= 1 << vk;
+                    let d = geom::dist(self.sites.at(grid, x, y), c);
+                    for &vk in &rule.vias {
+                        if !self.rules.fits(&own, hole(vk), d) {
+                            no_via[(y - w.y0) * ww + (x - w.x0)] |= 1 << vk;
+                        }
                     }
                 }
             }
         }
         let bend_cost = self.bend_cost;
-        let mut changes: std::collections::HashMap<usize, Change> =
-            std::collections::HashMap::new();
+        let mut hops: std::collections::HashMap<usize, Hop> = std::collections::HashMap::new();
         let open = |l: usize, x: i64, y: i64| {
             if x < 0 || y < 0 || x >= ww as i64 || y >= wh as i64 {
                 return false;
@@ -520,7 +554,7 @@ impl Query<'_> {
             let vb = rule.via_bucket[vi];
             let old = vi < 4 && flag(flags, epoch, k2) & (OLD_VIA << vi) != 0;
             let theirs = self.partner.is_some_and(|p| p.has_via(vb, c2));
-            let at = grid.center(x + w.x0, y + w.y0);
+            let at = self.sites.at(grid, x + w.x0, y + w.y0);
             if self.partner.is_some_and(|p| p.near_via(at, o, self.rules)) {
                 return None;
             }
@@ -537,28 +571,44 @@ impl Query<'_> {
                         + cong * (hist + self.pres * count)),
             )
         };
-        let climb = |ladder: &Ladder, d: usize, x: usize, y: usize| -> Option<(usize, f32)> {
-            let (dx, dy) = DIRS[d];
-            let (mut x, mut y, mut l, mut cost) = (x, y, ladder.from, 0.0);
-            for rung in ladder.rungs() {
-                for _ in 0..steps(rung.gap, d, grid.g) {
-                    let (nx, ny) = (x as i64 + dx, y as i64 + dy);
-                    let square = d % 2 == 0 || (open(l, nx, y as i64) && open(l, x as i64, ny));
-                    if !square || !open(l, nx, ny) {
-                        return None;
-                    }
-                    (x, y) = (nx as usize, ny as usize);
-                    cost += track_cost(l, x, y, d);
-                }
-                if !lands(rung.layer, x, y) {
-                    return None;
-                }
-                cost +=
-                    via_cost(rung.via, l, rung.layer, x, y)? + rung.extra * self.via_cost as f32;
-                l = rung.layer;
-            }
-            Some((l * area + y * ww + x, cost))
+        let site = |k2: usize| self.sites.at(grid, k2 % ww + w.x0, k2 / ww + w.y0);
+        let extra = |p: Place| match p {
+            Place::Beside => 0.0,
+            Place::On => STACK_COST * self.via_cost as f32,
         };
+        // How via `vk` at `k2` may follow the last one.
+        let follows = |last: LastVia, vk: usize, k2: usize| -> Option<Place> {
+            let Some((from, stacked, at)) = last.get() else { return Some(Place::Beside) };
+            let d = if at == k2 { 0.0 } else { geom::dist(site(at), site(k2)) };
+            self.rules.follows(from, vk, stacked, d)
+        };
+        // What the via at an end adds for a way in with this last via, or `None` where the two do
+        // not go together. Such a way in is not kept, so it cannot hide one that does.
+        let arrives = |last: LastVia, j: usize| -> Option<f32> {
+            if flag(flags, epoch, j) & TARGET == 0 || last == LastVia::NONE {
+                return Some(0.0);
+            }
+            let end = end_tags.get(&j).and_then(|&tag| via_of(tag));
+            let Some((_, vk)) = end else { return Some(0.0) };
+            if last.get().is_some_and(|(from, _, at)| from == vk && at == j % area) {
+                return Some(0.0);
+            }
+            follows(last, vk, j % area).map(extra)
+        };
+        // One step on a layer in direction `d`.
+        let walk = |l: usize, d: usize, (x, y): (usize, usize)| -> Option<((usize, usize), f32)> {
+            let (nx, ny) = (x as i64 + DIRS[d].0, y as i64 + DIRS[d].1);
+            let square = d % 2 == 0 || (open(l, nx, y as i64) && open(l, x as i64, ny));
+            if !square || !open(l, nx, ny) {
+                return None;
+            }
+            let to = (nx as usize, ny as usize);
+            Some((to, track_cost(l, to.0, to.1, d)))
+        };
+        let ends: Vec<(usize, usize)> =
+            end_tags.iter().filter_map(|(&k, &tag)| via_of(tag).map(|(_, vk)| (k, vk))).collect();
+        let near =
+            |a: usize, b: usize| (self.rules.apart(hole(a), hole(b)) / grid.g).ceil() as usize + 2;
         let mut hit = None;
         let mut popped = 0u64;
         while let Some(Node { f, i }) = heap.pop() {
@@ -572,23 +622,13 @@ impl Query<'_> {
             let l = k / area;
             let k2 = k % area;
             let (lx, ly) = (k2 % ww, k2 / ww);
-            let (x, y) = (lx + w.x0, ly + w.y0);
             let d0 = me.dir;
-            let last = me.via.map(|(vk, at)| {
-                let at = at as usize;
-                let from = grid.center(at % ww + w.x0, at / ww + w.y0);
-                (hole(vk as usize), geom::dist(from, grid.center(x, y)))
-            });
-            let clear_of_last =
-                |vk: usize| last.is_none_or(|(via, d)| self.rules.fits(via, hole(vk), d));
             if flag(flags, epoch, k) & TARGET != 0 {
-                let end = via_of(end_tags.get(&k).copied().unwrap_or(0));
-                if end.is_none_or(|(_, vk)| clear_of_last(vk)) {
-                    hit = Some(k);
-                    break;
-                }
+                hit = Some(k);
+                break;
             }
-            if planar(l, k2) && d0 != VIA_ONLY {
+            let walks = planar(l, k2) && d0 != VIA_ONLY;
+            if walks {
                 let free = DIRS.map(|(dx, dy)| open(l, lx as i64 + dx, ly as i64 + dy));
                 for (d, (dx, dy)) in DIRS.iter().enumerate() {
                     if !free[d] {
@@ -601,7 +641,8 @@ impl Query<'_> {
                     let (nx, ny) = ((lx as i64 + dx) as usize, (ly as i64 + dy) as usize);
                     let j2 = ny * ww + nx;
                     let j = l * area + j2;
-                    let c = here + track_cost(l, nx, ny, d) + turn as f32;
+                    let Some(end) = arrives(me.via, j) else { continue };
+                    let c = here + track_cost(l, nx, ny, d) + turn as f32 + end;
                     if c < slot(slots, epoch, j).cost {
                         slots[j] = Slot {
                             cost: c,
@@ -614,7 +655,75 @@ impl Query<'_> {
                     }
                 }
             }
-            if !self.vias || d0 == LANDED {
+            // A cell keeps only its cheapest way in. Next to a via that is one more via right
+            // there, from which the next via or the one at an end is too close. So the steps
+            // away from a via are one move with what comes after them.
+            if let Some((from, ..)) = me.via.get().filter(|_| walks) {
+                for &(j, vk) in ends.iter().filter(|(j, _)| j / area == l) {
+                    let (ex, ey) = (j % area % ww, j % area / ww);
+                    let (dx, dy) = (ex as i64 - lx as i64, ey as i64 - ly as i64);
+                    let n = dx.abs().max(dy.abs()) as usize;
+                    let straight = dx == 0 || dy == 0 || dx.abs() == dy.abs();
+                    if n == 0 || !straight || n > near(from, vk) {
+                        continue;
+                    }
+                    let Some(end) = arrives(me.via, j) else { continue };
+                    let Some(d) = DIRS.iter().position(|&s| s == (dx.signum(), dy.signum())) else {
+                        continue;
+                    };
+                    let mut at = ((lx, ly), here + end);
+                    let there = (0..n).all(|_| {
+                        walk(l, d, at.0).is_some_and(|(to, c)| {
+                            at = (to, at.1 + c);
+                            true
+                        })
+                    });
+                    if there && at.1 < slot(slots, epoch, j).cost {
+                        let (cost, parent) = (at.1, k as u32);
+                        slots[j] = Slot { cost, parent, stamp: epoch, dir: WALKED, via: me.via };
+                        hops.insert(j, Hop { dir: d, steps: n, via: None });
+                        heap.push(Node { f: cost + h(j % area), i: j as u32 });
+                    }
+                }
+                for (vi, &vk) in rule.vias.iter().enumerate().take(rule.class_vias) {
+                    if !self.vias
+                        || !self.rules.vias[vk].layers.contains(&l)
+                        || !self.rules.meet(from, vk)
+                        || follows(me.via, vk, k2) == Some(Place::Beside)
+                    {
+                        continue;
+                    }
+                    for d in 0..DIRS.len() {
+                        let mut at = ((lx, ly), here);
+                        for n in 1..=near(from, vk) {
+                            let Some((to, c)) = walk(l, d, at.0) else { break };
+                            at = (to, at.1 + c);
+                            let to2 = to.1 * ww + to.0;
+                            if follows(me.via, vk, to2) != Some(Place::Beside) {
+                                continue;
+                            }
+                            for &l2 in self.rules.vias[vk].layers.iter().filter(|&&l2| l2 != l) {
+                                let j = l2 * area + to2;
+                                let via = LastVia::new(vk, false, to2);
+                                if !lands(l2, to.0, to.1) {
+                                    continue;
+                                }
+                                let Some(end) = arrives(via, j) else { continue };
+                                let Some(step) = via_cost(vi, l, l2, to.0, to.1) else { continue };
+                                let (cost, parent) = (at.1 + step + end, k as u32);
+                                if cost < slot(slots, epoch, j).cost {
+                                    slots[j] =
+                                        Slot { cost, parent, stamp: epoch, dir: LANDED, via };
+                                    hops.insert(j, Hop { dir: d, steps: n, via: Some(vk) });
+                                    heap.push(Node { f: cost + h(to2), i: j as u32 });
+                                }
+                            }
+                            break;
+                        }
+                    }
+                }
+            }
+            if !self.vias {
                 continue;
             }
             for l2 in 0..nl {
@@ -622,48 +731,26 @@ impl Query<'_> {
                     continue;
                 }
                 let j = l2 * area + k2;
-                let mut best: Option<(f32, usize)> = None;
+                let mut best: Option<(f32, usize, LastVia)> = None;
                 for (vi, &vk) in rule.vias.iter().enumerate().take(rule.class_vias) {
-                    if !self.rules.vias[vk].joins(l, l2) || !clear_of_last(vk) {
+                    if !self.rules.vias[vk].joins(l, l2) {
                         continue;
                     }
+                    let Some(place) = follows(me.via, vk, k2) else { continue };
+                    let via = LastVia::new(vk, place == Place::On, k2);
+                    let Some(end) = arrives(via, j) else { continue };
                     let Some(c) = via_cost(vi, l, l2, lx, ly) else { continue };
+                    let c = c + extra(place) + end;
                     if best.is_none_or(|b| c < b.0) {
-                        best = Some((c, vk));
+                        best = Some((c, vk, via));
                     }
                 }
-                let Some((step, vk)) = best else { continue };
+                let Some((step, vk, via)) = best else { continue };
                 let c = here + step;
                 if c < slot(slots, epoch, j).cost {
-                    slots[j] = Slot {
-                        cost: c,
-                        parent: k as u32,
-                        stamp: epoch,
-                        dir: LANDED,
-                        via: Some((vk as u8, k2 as u32)),
-                    };
-                    changes.insert(j, Change::Via(vk));
+                    slots[j] = Slot { cost: c, parent: k as u32, stamp: epoch, dir: LANDED, via };
+                    hops.insert(j, Hop { dir: 0, steps: 0, via: Some(vk) });
                     heap.push(Node { f: c + h(k2), i: j as u32 });
-                }
-            }
-            for (li, ladder) in rule.ladders.iter().enumerate().filter(|(_, r)| r.from == l) {
-                if !clear_of_last(rule.vias[ladder.first.via]) {
-                    continue;
-                }
-                for d in 0..DIRS.len() {
-                    let Some((j, step)) = climb(ladder, d, lx, ly) else { continue };
-                    let c = here + step;
-                    if c < slot(slots, epoch, j).cost {
-                        slots[j] = Slot {
-                            cost: c,
-                            parent: k as u32,
-                            stamp: epoch,
-                            dir: LANDED,
-                            via: Some((rule.vias[ladder.last().via] as u8, (j % area) as u32)),
-                        };
-                        changes.insert(j, Change::Ladder { ladder: li, dir: d });
-                        heap.push(Node { f: c + h(j % area), i: j as u32 });
-                    }
                 }
             }
         }
@@ -673,39 +760,27 @@ impl Query<'_> {
         let mut vias = Vec::new();
         let mut c = end;
         loop {
-            let mut l = c / area;
             let k2 = c % area;
             let (mut x, mut y) = (k2 % ww + w.x0, k2 / ww + w.y0);
             let sc = slot(slots, epoch, c);
-            let change = (sc.dir == LANDED && sc.parent != u32::MAX)
-                .then(|| changes.get(&c).copied())
+            let hop = (matches!(sc.dir, LANDED | WALKED) && sc.parent != u32::MAX)
+                .then(|| hops.get(&c).copied())
                 .flatten();
-            match change {
+            match hop {
                 None => {
-                    cells.push((l, x, y));
+                    cells.push((c / area, x, y));
                     vias.push(None);
                 }
-                Some(Change::Via(vk)) => {
-                    cells.push((l, x, y));
-                    vias.push(Some(vk));
-                }
-                Some(Change::Ladder { ladder, dir }) => {
-                    let ladder = &rule.ladders[ladder];
-                    let (dx, dy) = DIRS[dir];
-                    let starts: Vec<usize> = std::iter::once(ladder.from)
-                        .chain(ladder.rungs().map(|r| r.layer))
-                        .collect();
-                    let climbed: Vec<_> = ladder.rungs().zip(starts).collect();
-                    for (rung, start) in climbed.into_iter().rev() {
-                        cells.push((l, x, y));
-                        vias.push(Some(rule.vias[rung.via]));
-                        l = start;
-                        for _ in 0..steps(rung.gap, dir, grid.g) {
-                            cells.push((l, x, y));
-                            vias.push(None);
-                            x = (x as i64 - dx) as usize;
-                            y = (y as i64 - dy) as usize;
-                        }
+                Some(hop) => {
+                    if hop.via.is_some() {
+                        cells.push((c / area, x, y));
+                        vias.push(hop.via);
+                    }
+                    for _ in 0..hop.steps {
+                        cells.push((sc.parent as usize / area, x, y));
+                        vias.push(None);
+                        x = (x as i64 - DIRS[hop.dir].0) as usize;
+                        y = (y as i64 - DIRS[hop.dir].1) as usize;
                     }
                 }
             }

@@ -900,6 +900,7 @@ fn pad_access(
         .map(|p| p.centre)
         .collect();
     let ctx = Ctx {
+        sites: &Default::default(),
         grid,
         soft,
         rules,
@@ -2457,7 +2458,9 @@ fn search_piece(
                     .flat_map(|p| p.vias.iter().map(|&(at, k)| (at, env.rules.vias[k].hole))),
             )
             .collect();
+        let sites = shape::Sites::new(grid, env.rules, &st.pads);
         let ctx = Ctx {
+            sites: &sites,
             grid,
             soft: env.soft,
             rules: env.rules,
@@ -2652,6 +2655,7 @@ fn search_piece(
             gain: env.opts.prefer_gain as f32,
             own: &st.own,
             access: &access,
+            sites: &sites,
             holes: &holes,
             old: env.jacobi.then_some(st.fp.as_ref()).flatten(),
             partner,

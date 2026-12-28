@@ -45,6 +45,29 @@ pub struct Ctx<'a> {
     pub old: Option<&'a super::soft::Footprint>,
     pub partner: Option<&'a super::pair::Partner>,
     pub pads: &'a [PadRef],
+    pub sites: &'a Sites,
+}
+
+/// Where the vias of a net go. A via is at the centre of its cell, but in the cell that holds the
+/// centre of a pad it is at the pad's centre.
+#[derive(Default)]
+pub struct Sites(std::collections::HashMap<(usize, usize), P>);
+
+impl Sites {
+    pub fn new(grid: &Grid, rules: &Rules, pads: &[PadRef]) -> Sites {
+        let mut at = std::collections::HashMap::new();
+        for pad in pads.iter().filter(|_| rules.vias.iter().any(|v| v.in_pad)) {
+            let (x, y) = grid.cell(pad.centre);
+            if grid.inside(x, y) {
+                at.entry((x as usize, y as usize)).or_insert(pad.centre);
+            }
+        }
+        Sites(at)
+    }
+
+    pub fn at(&self, grid: &Grid, x: usize, y: usize) -> P {
+        self.0.get(&(x, y)).copied().unwrap_or_else(|| grid.center(x, y))
+    }
 }
 
 impl Ctx<'_> {
@@ -298,7 +321,7 @@ impl Ctx<'_> {
                 if !g.inside(x, y) {
                     break;
                 }
-                let site = g.center(x as usize, y as usize);
+                let site = self.sites.at(g, x as usize, y as usize);
                 let q2 = y as usize * g.w + x as usize;
                 for (vi, &k) in self.rule.vias.iter().enumerate() {
                     let o = &self.rules.vias[k];
@@ -401,12 +424,7 @@ impl Ctx<'_> {
                     let Some(o) = chosen.or_else(|| self.best_via((x, y), from, l)) else {
                         continue;
                     };
-                    let centred = pads.iter().find(|pd| {
-                        self.rules.vias[o].in_pad
-                            && g.cell(pd.centre) == (x as i64, y as i64)
-                            && pd.layers.iter().any(|q| *q == from || *q == l)
-                    });
-                    let at = centred.map(|pd| pd.centre).unwrap_or(p);
+                    let at = self.sites.at(g, x, y);
                     if let Some(last) = pts.last_mut() {
                         *last = at;
                     }

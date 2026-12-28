@@ -399,20 +399,22 @@ impl Grid {
     }
 
     fn stamp_hole(&mut self, c: P, hole: Hole, rules: &Rules) {
-        for (k, via) in rules.vias.iter().enumerate() {
-            let apart = rules.apart(&hole, &via.hole);
-            if apart == 0.0 {
-                continue;
-            }
-            let reach = apart - hole.r + rules.slack;
-            let mut hits = Vec::new();
-            self.near(&Shape::Circle(c, hole.r), reach + self.g, |x, y, d| {
-                if um(d) <= um(reach) {
-                    hits.push(y * self.w + x);
+        let reaches: Vec<f64> = rules
+            .vias
+            .iter()
+            .map(|via| rules.apart(&hole, &via.hole))
+            .map(|apart| if apart == 0.0 { f64::MIN } else { apart - hole.r + rules.slack })
+            .collect();
+        let widest = reaches.iter().copied().fold(0.0, f64::max);
+        let mut hits = Vec::new();
+        self.near(&Shape::Circle(c, hole.r), widest + self.g, |x, y, d| {
+            hits.push((y * self.w + x, d));
+        });
+        for (i, d) in hits {
+            for (k, &reach) in reaches.iter().enumerate() {
+                if reach > f64::MIN && um(d) <= um(reach) {
+                    self.via_block[i] |= 1 << k;
                 }
-            });
-            for i in hits {
-                self.via_block[i] |= 1 << k;
             }
         }
     }

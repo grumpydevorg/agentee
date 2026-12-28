@@ -41,39 +41,15 @@ impl ViaOpt {
     }
 }
 
-/// What stacking a via costs on top of it, in vias. It is the last resort: a stack is less
-/// reliable than vias side by side.
-const STACK_COST: f32 = 2.0;
-
-/// One via of a ladder: its place in `NetRule::vias`, the layer it reaches, how far its centre
-/// is from the via before it, and its cost on top of the via's own, in vias.
-#[derive(Clone, Copy, Debug)]
-pub struct Rung {
-    pub via: usize,
-    pub layer: usize,
-    pub gap: f64,
-    pub extra: f32,
+/// Where a via is that may follow another one of its net.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Place {
+    Beside,
+    On,
 }
 
-/// A change of layer that takes several vias, each beside or on the one before it.
-/// It is one move of the search: a cell keeps its cheapest way in only, which is a via right
-/// there, and from that no second via fits.
-#[derive(Clone, Debug)]
-pub struct Ladder {
-    pub from: usize,
-    pub first: Rung,
-    rest: Vec<Rung>,
-}
-
-impl Ladder {
-    pub fn rungs(&self) -> impl Iterator<Item = &Rung> {
-        std::iter::once(&self.first).chain(&self.rest)
-    }
-
-    pub fn last(&self) -> &Rung {
-        self.rest.last().unwrap_or(&self.first)
-    }
-}
+/// The layout file rounds to 0.1 um, so holes stay this much more than their least distance apart.
+const ROUNDING: f64 = 2e-4;
 
 #[derive(Clone, Copy)]
 pub struct Need {
@@ -88,7 +64,6 @@ pub struct NetRule {
     pub track: Vec<bool>,
     pub vias: Vec<usize>,
     pub class_vias: usize,
-    pub ladders: Vec<Ladder>,
     pub neck: f64,
     pub narrowest: Vec<f64>,
     pub crit: f64,
@@ -183,7 +158,7 @@ pub fn um(v: f64) -> u16 {
 /// layer, where the board allows it, the one underneath is filled with metal and is drilled no
 /// later than the one on top.
 fn may_stack(board: &Board, a: &Via, b: &Via, copper: &[String]) -> bool {
-    let single = |v: &Via| v.kind == ViaKind::Microvia && !v.stacked;
+    let single = |v: &Via| v.kind == ViaKind::Microvia && !v.stacked && !v.skip;
     if !board.rules.stacked_microvias || !single(a) || !single(b) {
         return false;
     }
@@ -222,63 +197,23 @@ impl Rules {
     /// Whether two holes of a net fit at `d` between their centres. The same hole at the same
     /// spot is one hole.
     pub fn fits(&self, a: &Hole, b: &Hole, d: f64) -> bool {
-        (d < 1e-6 && a == b) || d >= self.apart(a, b) - 1e-6
+        let apart = self.apart(a, b);
+        (d < 1e-6 && a == b) || apart == 0.0 || d >= apart + ROUNDING
     }
 
-    /// Every way through two or more of `vias` that goes on in one direction, over layers in
-    /// `track`. `spare` is what a via may move from its cell.
-    fn ladders(&self, vias: &[usize], track: &[bool], spare: f64) -> Vec<Ladder> {
-        let mut out = Vec::new();
-        for from in 0..track.len() {
-            for down in [false, true] {
-                self.climb(vias, track, spare, (from, down), &mut Vec::new(), &mut out);
-            }
+    /// How via `b` may follow via `a` with `d` between their centres, if it may. `stacked` says
+    /// that `a` is on a via itself: a stack is two high at most, since a taller one cracks.
+    pub fn follows(&self, a: usize, b: usize, stacked: bool, d: f64) -> Option<Place> {
+        if d < 1e-6 {
+            return (!stacked && self.stacks.contains(&(a, b))).then_some(Place::On);
         }
-        out
+        self.fits(&self.vias[a].hole, &self.vias[b].hole, d).then_some(Place::Beside)
     }
 
-    fn climb(
-        &self,
-        vias: &[usize],
-        track: &[bool],
-        spare: f64,
-        (from, down): (usize, bool),
-        rungs: &mut Vec<Rung>,
-        out: &mut Vec<Ladder>,
-    ) {
-        let last = rungs.last().copied();
-        let at = last.map_or(from, |r| r.layer);
-        for (via, &k) in vias.iter().enumerate() {
-            let o = &self.vias[k];
-            let start = if down { o.hole.from } else { o.hole.to };
-            let beside = match last {
-                None => 0.0,
-                Some(_) if start != at => continue,
-                Some(r) => self.apart(&self.vias[vias[r.via]].hole, &o.hole) + spare,
-            };
-            if !o.layers.contains(&at) {
-                continue;
-            }
-            // Two high at most: a taller stack is known to crack.
-            let on =
-                last.is_some_and(|r| r.extra == 0.0 && self.stacks.contains(&(vias[r.via], k)));
-            let places = [Some((beside, 0.0)), on.then_some((0.0, STACK_COST))];
-            for (gap, extra) in places.into_iter().flatten() {
-                for &layer in o.layers.iter().filter(|&&l| if down { l > at } else { l < at }) {
-                    rungs.push(Rung { via, layer, gap, extra });
-                    if let [first, rest @ ..] = &rungs[..]
-                        && !rest.is_empty()
-                    {
-                        out.push(Ladder { from, first: *first, rest: rest.to_vec() });
-                    }
-                    let end = if down { o.hole.to } else { o.hole.from };
-                    if layer == end && track[layer] {
-                        self.climb(vias, track, spare, (from, down), rungs, out);
-                    }
-                    rungs.pop();
-                }
-            }
-        }
+    /// Whether two vias meet on a layer and share no dielectric.
+    pub fn meet(&self, a: usize, b: usize) -> bool {
+        let (a, b) = (&self.vias[a].hole, &self.vias[b].hole);
+        a.from.max(b.from) == a.to.min(b.to)
     }
 
     pub fn new(
@@ -572,7 +507,6 @@ impl Rules {
                 })
                 .collect();
             let shadows = rules.casts[n];
-            let ladders = rules.ladders(&net_vias[..class_vias], &track, 0.71 * opts.grid);
             rules.nets[n] = Some(NetRule {
                 width,
                 clearance,
@@ -580,7 +514,6 @@ impl Rules {
                 track,
                 vias: net_vias,
                 class_vias,
-                ladders,
                 neck,
                 narrowest,
                 crit,

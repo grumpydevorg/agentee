@@ -339,9 +339,10 @@ that spans fewer layers), so with `["std", "uvia-top"]` a change from F.Cu to In
 microvia and a change to In2.Cu the through via. The board's other vias are there for the changes
 the listed ones do not make, at a higher cost. Where it takes two vias to change layer, it
 staggers them. With `stacked_microvias` it puts one microvia on another where staggered ones do
-not fit, two at most, and only on one whose `fill` is a filled type. It does not put a microvia
-on a buried via by itself. A class via the lamination cannot drill is left out; a class with none
-left, or `--via` naming only such vias, fails with the spans the lamination drills.
+not fit, two at most, and only on one whose `fill` is a filled type. It never puts a via on or
+under a buried, a skip or a controlled depth via. A class via the lamination cannot drill is left
+out; a class with none left, or `--via` naming only such vias, fails with the spans the lamination
+drills.
 
 ### Rules
 

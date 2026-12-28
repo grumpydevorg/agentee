@@ -14,7 +14,7 @@ All notable changes to agentee are listed here. The format follows
 - `edit pcb untrack X,Y X,Y` refuses a span that has tracks on more than one layer instead of cutting all of them.
 - `fab` refuses a layout when its board, its schematic, or a symbol or footprint it uses has errors, not only the layout itself.
 - `route connection` in `agentee view` uses the same router as `agentee route`. It is faster.
-- `route` puts one microvia on another where `stacked_microvias` is on, the one underneath is filled and staggered ones do not fit. It never stacked them before.
+- `route` and `layout` put one microvia on another where `stacked_microvias` is on, the one underneath is filled and staggered ones do not fit.
 - `route connection` in `agentee view` no longer puts a microvia on a buried via, or on one that is not filled.
 - `route` and `layout` fail when none of the vias of a net's class, or none named with `--via`, can be drilled in the lamination, instead of taking another via of the board.
 - `check` reports two boards, schematics or layouts of the same name as an error, since only the first is ever used.
@@ -31,7 +31,7 @@ All notable changes to agentee are listed here. The format follows
 - The preview in `add part` no longer shows the part chosen before while the next one loads.
 - `load the file` with a file that does not parse shows the error instead of closing the window.
 - `check` names the right track in the messages about loose ends, sharp corners, overlaps and clearances when an earlier track in the file has an error.
-- `route` staggers microvias in a tight spot, as the way out of a pad with copper all around it. It kept them as far apart as the largest drill of the board needs.
+- `route` and `layout` stagger microvias in a tight spot, as the way out of a pad with copper all around it. They kept them as far apart as the largest drill of the board needs.
 - A differential pair stays coupled through a keepout that lists both of its nets, and beside an isolation barrier.
 - `route` ends its tracks at the centre of large square and round pads again, not just inside their edge.
 - `route` with only some nets named goes around pads across an isolation barrier instead of dropping the track.

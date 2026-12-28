@@ -1523,12 +1523,37 @@ fn the_router_uses_no_via_the_lamination_cannot_drill() {
     }
 }
 
-/// Routes out of a pad with copper around it, `half` mm away on In1.Cu, with one microvia to
-/// In1.Cu and one from there to In2.Cu, filled as `under` says. Gives the distances between the
-/// vias, or `None` when there is no way out.
-fn out_of_a_tight_spot(half: f64, stack: bool, under: &str) -> Option<Vec<f64>> {
+/// A pad with copper around it, `half` mm away on In1.Cu.
+#[derive(Clone, Copy, Debug)]
+struct TightSpot {
+    half: f64,
+    pad: f64,
+    at: [f64; 2],
+    grid: f64,
+    /// Whether the search starts at the far pad.
+    from_afar: bool,
+    stack: bool,
+    /// The fill of the via underneath.
+    under: &'static str,
+}
+
+const TIGHT: TightSpot = TightSpot {
+    half: 0.8,
+    pad: 1.0,
+    at: [5.0, 5.0],
+    grid: 0.05,
+    from_afar: true,
+    stack: false,
+    under: "filled_capped",
+};
+
+/// Routes out of the pad with one microvia to In1.Cu and one from there to In2.Cu. Gives the
+/// distances between the vias, or `None` when there is no way out.
+fn out_of(spot: TightSpot) -> Option<Vec<f64>> {
+    let TightSpot { half, pad, at, grid, from_afar, stack, under } = spot;
     let ring = |layer: &str, half: f64| {
-        let (a, b, c, d) = (6.0 - half, 6.0 + half, 5.0 - half, 5.0 + half);
+        let (x, y) = (at[0] + 1.0, at[1]);
+        let (a, b, c, d) = (x - half, x + half, y - half, y + half);
         track("B", layer, &format!("[[{a}, {c}], [{b}, {c}], [{b}, {d}], [{a}, {d}], [{a}, {c}]]"))
     };
     let micro = |name: &str, from: &str, to: &str, fill: &str| {
@@ -1537,6 +1562,8 @@ fn out_of_a_tight_spot(half: f64, stack: bool, under: &str) -> Option<Vec<f64>> 
              type = \"microvia\"\nfill = \"{fill}\"\nfrom = \"{from}\"\nto = \"{to}\"\n"
         )
     };
+    let small = TWO_PADS.replace("size = [1.0, 1.0]", &format!("size = [{pad}, {pad}]"));
+    let (tight, far) = (("R1", "SPOT", at), ("R2", "TWO", [24.0, 5.0]));
     let p = load(&Fixture {
         preset: "hdi-8l-2n2",
         board: &format!(
@@ -1544,7 +1571,8 @@ fn out_of_a_tight_spot(half: f64, stack: bool, under: &str) -> Option<Vec<f64>> 
             micro("u1", "F.Cu", "In1.Cu", "filled_capped"),
             micro("u2", "In1.Cu", "In2.Cu", under)
         ),
-        parts: &[("R1", "TWO", [5.0, 5.0]), ("R2", "TWO", [24.0, 5.0])],
+        footprints: &[("TWO", TWO_PADS), ("SPOT", &small)],
+        parts: &if from_afar { [tight, far] } else { [far, tight] },
         nets: &[("A", &["R1.2", "R2.1"]), ("B", &["R1.1"])],
         pcb: &format!("{}{}", ring("F.Cu", 0.85), ring("In1.Cu", half)),
         ..Default::default()
@@ -1552,7 +1580,7 @@ fn out_of_a_tight_spot(half: f64, stack: bool, under: &str) -> Option<Vec<f64>> 
     let opts = agentee_core::route::RouteOptions {
         nets: vec!["A".into()],
         layers: vec!["F.Cu".into(), "In1.Cu".into(), "In2.Cu".into()],
-        grid: 0.05,
+        grid,
         via: vec!["u1".into(), "u2".into()],
         via_in_pad: true,
         ..Default::default()
@@ -1566,19 +1594,56 @@ fn out_of_a_tight_spot(half: f64, stack: bool, under: &str) -> Option<Vec<f64>> 
 
 #[test]
 fn the_router_staggers_microvias_in_a_tight_spot() {
-    for (half, stack) in [(1.2, false), (0.8, false), (1.2, true), (0.8, true)] {
-        let apart = out_of_a_tight_spot(half, stack, "filled_capped");
-        let apart = apart.unwrap_or_else(|| panic!("no way out at {half}"));
-        assert!(apart.iter().all(|&d| d >= 0.1 - 1e-6), "{half}, {stack}: {apart:?}");
+    for (half, pad, stack) in [(1.2, 1.0, false), (0.8, 1.0, true), (0.65, 0.3, true)] {
+        for from_afar in [true, false] {
+            let spot = TightSpot { half, pad, stack, from_afar, ..TIGHT };
+            let apart = out_of(spot).unwrap_or_else(|| panic!("no way out: {spot:?}"));
+            assert!(apart.iter().all(|&d| d >= 0.1), "{spot:?}: {apart:?}");
+        }
     }
 }
 
 #[test]
 fn the_router_stacks_filled_microvias_where_staggered_ones_do_not_fit() {
-    let apart = out_of_a_tight_spot(0.45, true, "filled_capped").unwrap();
-    assert!(apart.iter().any(|&d| d < 1e-6), "{apart:?}");
-    assert_eq!(out_of_a_tight_spot(0.45, false, "filled_capped"), None);
-    assert_eq!(out_of_a_tight_spot(0.45, true, "plugged"), None);
+    for from_afar in [true, false] {
+        let spot = TightSpot { half: 0.45, stack: true, from_afar, ..TIGHT };
+        let apart = out_of(spot).unwrap_or_else(|| panic!("no way out: {spot:?}"));
+        assert!(apart.iter().any(|&d| d < 1e-6), "{apart:?}");
+        assert_eq!(out_of(TightSpot { stack: false, ..spot }), None);
+        assert_eq!(out_of(TightSpot { under: "plugged", ..spot }), None);
+    }
+}
+
+#[test]
+fn two_microvias_never_overlap_in_part() {
+    let small = TightSpot { pad: 0.3, ..TIGHT };
+    let off = [5.049, 5.025];
+    let no_room = [TightSpot { half: 0.42, ..small }, TightSpot { half: 0.42, at: off, ..small }];
+    let staggered = [
+        TightSpot { half: 0.465, ..small },
+        TightSpot { half: 0.49, at: off, ..small },
+        TightSpot { half: 0.65, at: off, ..small },
+    ];
+    let stacked = [
+        TightSpot { half: 0.45, stack: true, ..small },
+        TightSpot { half: 0.45, stack: true, at: [5.02, 5.02], grid: 0.1, ..TIGHT },
+    ];
+    for from_afar in [true, false] {
+        let route = |spot: TightSpot| out_of(TightSpot { from_afar, ..spot });
+        for spot in no_room {
+            assert_eq!(route(spot), None, "{spot:?}, {from_afar}");
+        }
+        for spot in staggered {
+            let apart = route(spot).unwrap_or_else(|| panic!("no way out: {spot:?}, {from_afar}"));
+            assert!(apart.iter().all(|&d| d >= 0.1), "{spot:?}, {from_afar}: {apart:?}");
+        }
+        for spot in stacked {
+            let apart = route(spot).unwrap_or_else(|| panic!("no way out: {spot:?}, {from_afar}"));
+            assert!(apart.iter().any(|&d| d < 1e-6), "{spot:?}, {from_afar}: {apart:?}");
+            let legal = apart.iter().all(|&d| d < 1e-6 || d >= 0.1);
+            assert!(legal, "{spot:?}, {from_afar}: {apart:?}");
+        }
+    }
 }
 
 #[test]
