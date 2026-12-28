@@ -26,10 +26,6 @@ All notable changes to agentee are listed here. The format follows
 ### Fixed
 - `route --nets '*' --reroute` no longer deletes the tracks and vias of plane nets, which it does not route again.
 - `route --reroute` no longer deletes the old tracks when routing fails, as with a mistyped via name.
-- `check` reports an error on a layout when the project has no board, instead of dropping it and exiting 0.
-- `check` and `library verify` hold a plated round hole inside an SMD pad of the same number (thermal vias) to the via annular ring, not the component hole ring.
-- `check` on a single file loads the other files beside it, so it no longer reports false errors. A missing path and a wrong extension say so plainly.
-- `check` no longer reports clearance errors for gaps that sit exactly on the DRC epsilon (30 false errors on `examples/hackrf-pro`).
 - `check` reports schematics that include each other in a loop; the parts of one were left out in silence.
 - `pinswap` writes only the schematics of its own design, not others in the project with a part of the same name.
 - Saving in `agentee view` no longer overwrites a layout file that changed on disk; it asks which version to keep.
@@ -44,15 +40,21 @@ All notable changes to agentee are listed here. The format follows
 - A differential pair stays coupled through a keepout that lists both of its nets, and beside an isolation barrier.
 - `route` and `layout` join tracks of a net that leave a pad the same way. They dropped one of them for doubled copper, which left its connection open.
 - `route` ends its tracks at the centre of large square and round pads again, not just inside their edge.
-- `route` with only some nets named goes around pads across an isolation barrier instead of dropping the track.
 
-## [0.5.1] - 2026-12-23
-
-### Fixed
-- The AUR package (`agentee-bin`) declares the window libraries it loads at run time, so it starts on a clean Arch.
+## [0.6.0] - 2026-12-28
 
 ### Added
-- Releases ship a `.deb` for x86_64 and aarch64, published to apt.v0l.io, and an `agentee-bin` package for the AUR.
+- Releases ship a `.deb` for x86_64 and aarch64, published to apt.v0l.io, and an `agentee-bin` package for the AUR that declares the window libraries it loads at run time.
+
+### Fixed
+- The `.deb` depends on the window and graphics libraries, so `agentee view` starts on a clean Debian or Ubuntu.
+- The layout editor shows the layer you are routing on, so a track drawn on `B.Cu` after a via is no longer invisible.
+- The layout toolbar wraps the free/snap toggle to the next row in a 1280x800 window instead of drawing it off screen.
+- `check` reports an error on a layout when the project has no board, instead of dropping it and exiting 0.
+- `route` with only some nets named goes around pads across an isolation barrier instead of dropping the track.
+- `check` and `library verify` hold a plated round hole inside an SMD pad of the same number (thermal vias) to the via annular ring, not the component hole ring.
+- `check` on a single file loads the other files beside it, so it no longer reports false errors. A missing path and a wrong extension say so plainly.
+- `check` no longer reports clearance errors for gaps that sit exactly on the DRC epsilon (30 false errors on `examples/hackrf-pro`).
 
 ## [0.5.0] - 2026-11-16
 
@@ -234,7 +236,11 @@ First release.
 - An MCP server and an agent skill.
 - Demo, LNA, HDI and HackRF Pro examples.
 
-[Unreleased]: https://github.com/v0l/agentee/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/v0l/agentee/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/v0l/agentee/compare/v0.5.0...v0.6.0
+[0.5.0]: https://github.com/v0l/agentee/compare/v0.4.1...v0.5.0
+[0.4.1]: https://github.com/v0l/agentee/compare/v0.4.0...v0.4.1
+[0.4.0]: https://github.com/v0l/agentee/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/v0l/agentee/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/v0l/agentee/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/v0l/agentee/releases/tag/v0.1.0
