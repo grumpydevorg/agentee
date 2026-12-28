@@ -545,6 +545,10 @@ impl Layers {
         !self.hidden.iter().any(|h| h == l)
     }
 
+    pub fn show(&mut self, l: &str) {
+        self.hidden.retain(|h| h != l);
+    }
+
     pub fn mirror(&mut self) {
         for h in self.hidden.iter_mut() {
             let other = if let Some(rest) = h.strip_prefix("F.") {

@@ -1902,7 +1902,8 @@ fn rip_and_retry(
         .copied()
         .filter(|&si| {
             let st = &states[si];
-            st.joined < st.needed && st.failed.iter().any(|f| f.reason != DEAD && f.reason != SEALED)
+            st.joined < st.needed
+                && st.failed.iter().any(|f| f.reason != DEAD && f.reason != SEALED)
         })
         .collect();
     let probe_env = Env { jacobi: true, ..*env };

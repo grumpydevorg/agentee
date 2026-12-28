@@ -28,6 +28,9 @@ pub enum Kind {
 }
 
 impl Kind {
+    pub const ALL: [Kind; 6] =
+        [Kind::Board, Kind::Symbol, Kind::Footprint, Kind::Schematic, Kind::Layout, Kind::Sim];
+
     pub fn of(path: &Path) -> Option<Kind> {
         let name = path.file_name()?.to_str()?;
         if name.ends_with(BOARD_EXT) {
@@ -258,12 +261,10 @@ impl Project {
             (path.to_path_buf(), v)
         } else {
             if Kind::of(path).is_none() {
+                let [most @ .., last] = Kind::ALL.map(Kind::ext);
                 return Err(std::io::Error::new(
                     std::io::ErrorKind::InvalidInput,
-                    format!(
-                        "{} is not a {BOARD_EXT}, {SYMBOL_EXT} or {FOOTPRINT_EXT} file",
-                        path.display()
-                    ),
+                    format!("not a {} or {last} file", most.join(", ")),
                 ));
             }
             (path.parent().unwrap_or(Path::new(".")).to_path_buf(), vec![path.to_path_buf()])
@@ -573,7 +574,11 @@ impl Project {
             sch_files.iter().flat_map(|(_, s)| s.sheets.iter().cloned()).collect();
         for (f, file) in sch_files {
             let mut d = Diags::new(&file.name);
-            let board = self.pick_board(file.board.as_deref(), &mut d);
+            let board = if file.board.is_none() && self.boards.is_empty() {
+                None
+            } else {
+                self.pick_board(file.board.as_deref(), &mut d)
+            };
             let lib = Library {
                 symbols: self.symbols.iter().map(|e| (e.name.as_str(), &e.item)).collect(),
                 footprints: self.footprints.iter().map(|e| (e.name.as_str(), &e.item)).collect(),
@@ -963,7 +968,13 @@ impl Project {
             }
             None => match self.boards.as_slice() {
                 [one] => Some(&one.item),
-                [] => None,
+                [] => {
+                    d.error(
+                        "board",
+                        "no board in the project, add one with `agentee new board NAME`",
+                    );
+                    None
+                }
                 _ => {
                     d.error("board", "several boards in the project, name one with `board`");
                     None
@@ -1191,6 +1202,16 @@ impl Project {
             .chain((0..self.symbols.len()).map(ItemRef::Symbol))
             .chain((0..self.footprints.len()).map(ItemRef::Footprint))
             .collect()
+    }
+
+    pub fn retain_file(&mut self, file: &Path) {
+        self.boards.retain(|e| e.path == file);
+        self.symbols.retain(|e| e.path == file);
+        self.footprints.retain(|e| e.path == file);
+        self.schematics.retain(|e| e.path == file);
+        self.layouts.retain(|e| e.path == file);
+        self.sims.retain(|e| e.path == file);
+        self.failures.retain(|d| d.file.as_deref() == Some(file));
     }
 
     pub fn diagnostics(&self) -> Vec<&Diagnostic> {

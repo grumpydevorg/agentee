@@ -194,6 +194,41 @@ fn undo_and_redo_walk_the_edits() {
 }
 
 #[test]
+fn the_layer_being_routed_is_always_drawn() {
+    let dir = example("preamp");
+    let mut h = Harness::new(&dir);
+    let pad = part_at(&h.project, "R5");
+    let from = h.project.layouts[0]
+        .item
+        .tracks
+        .iter()
+        .map(|t| t.points[0])
+        .min_by(|a, b| {
+            agentee_core::geom::dist(*a, pad).total_cmp(&agentee_core::geom::dist(*b, pad))
+        })
+        .unwrap();
+    assert!(!h.st.pcb_layers.shows("B.Cu"));
+    h.key(Key::X, Modifiers::NONE);
+    h.click(from);
+    h.key(Key::V, Modifiers::NONE);
+    assert_eq!(h.ed().layer, "B.Cu");
+    assert!(h.st.pcb_layers.shows("B.Cu"), "after a via");
+    h.st.pcb_layers.toggle("B.Cu");
+    h.frame(vec![]);
+    assert!(h.st.pcb_layers.shows("B.Cu"), "while a draft is on it");
+    h.key(Key::Escape, Modifiers::NONE);
+    for key in [Key::PageDown, Key::PageUp] {
+        h.st.pcb_layers.hidden.extend(["F.Cu".into(), "B.Cu".into()]);
+        h.key(key, Modifiers::NONE);
+        let layer = h.ed().layer.clone();
+        assert!(h.st.pcb_layers.shows(&layer), "after {key:?} to {layer}");
+    }
+    h.st.pcb_layers.hidden.push(h.ed().layer.clone());
+    h.frame(vec![]);
+    assert!(!h.st.pcb_layers.shows(&h.ed().layer), "hiding it with no draft is allowed");
+}
+
+#[test]
 fn route_tool_draws_a_track_between_pads() {
     let dir = lna();
     let mut h = Harness::new(&dir);

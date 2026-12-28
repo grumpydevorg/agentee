@@ -553,7 +553,8 @@ mod tests {
         let trace = crate::xsection::Trace { width: w, diff_gap: None, coplanar_gap: None };
         let res = &crate::xsection::Resolution::FAST;
         let (g, _) = crate::xsection::build(&stack, &trace, res).unwrap();
-        let geom = crate::loss::wheeler(&stack, &trace, res, false, crate::gpu::gpu(), 1e-8).unwrap();
+        let geom =
+            crate::loss::wheeler(&stack, &trace, res, false, crate::gpu::gpu(), 1e-8).unwrap();
         let f0 = 3.5e9;
         let sweep = crate::loss::sweep(
             &g,
@@ -614,7 +615,8 @@ mod tests {
         let trace = crate::xsection::Trace { width: w, diff_gap: None, coplanar_gap: None };
         let res = &crate::xsection::Resolution::FAST;
         let (g, _) = crate::xsection::build(&stack, &trace, res).unwrap();
-        let geom = crate::loss::wheeler(&stack, &trace, res, false, crate::gpu::gpu(), 1e-8).unwrap();
+        let geom =
+            crate::loss::wheeler(&stack, &trace, res, false, crate::gpu::gpu(), 1e-8).unwrap();
         let sweep = crate::loss::sweep(
             &g,
             false,

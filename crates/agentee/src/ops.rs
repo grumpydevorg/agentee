@@ -15,10 +15,25 @@ pub fn load_footprints(path: &Path) -> Result<Project, String> {
 }
 
 pub fn load_checked(path: &Path) -> Result<Project, String> {
-    let mut p = load(path)?;
+    if !agentee_core::vfs::exists(path) {
+        return Err(format!("{}: does not exist", path.display()));
+    }
+    let file = match path.file_name() {
+        Some(name) if Kind::of(path).is_some() && !agentee_core::vfs::is_dir(path) => Some(name),
+        _ => None,
+    };
+    let dir = match (file, path.parent()) {
+        (Some(_), Some(d)) if !d.as_os_str().is_empty() => d,
+        (Some(_), _) => Path::new("."),
+        (None, _) => path,
+    };
+    let mut p = load(dir)?;
     agentee_sim::checks::apply(&mut p);
     crate::datasheets::apply_checks(&mut p);
     crate::library::apply_checks(&mut p);
+    if let Some(name) = file {
+        p.retain_file(&dir.join(name));
+    }
     Ok(p)
 }
 

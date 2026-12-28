@@ -27,7 +27,7 @@ impl Rule for CopperToEdge {
                 CuShape::Circle(o, ro) => (edge.contains(o), edge.distance(o) - ro, o),
                 CuShape::Poly(_) => continue,
             };
-            if !inside || to_edge + crate::layout::DRC_EPSILON < need {
+            if !inside || crate::layout::under_gap(to_edge, need) {
                 out.push(Violation {
                     rule: self.id(),
                     group: "edge".into(),

@@ -980,29 +980,20 @@ fn layout_view(
     st: &mut PageState,
     mut ed: Option<&mut crate::edit::Editor>,
 ) {
+    let active = ed.as_deref().map(|e| e.layer.clone());
     if st.panels {
         ui.add_space(6.0);
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
             ui.add_space(8.0);
             let mut three = st.view_3d;
-            ui.push_id("view-mode", |ui| {
-                segments(ui, &mut three, &[(false, "2d", None), (true, "3d", None)]);
-            });
+            segments(ui, &mut three, &[(false, "2d", None), (true, "3d", None)]);
             st.view_3d = three;
             if st.view_3d {
-                ui.push_id("parts", |ui| {
-                    segments(
-                        ui,
-                        &mut st.show_parts,
-                        &[(false, "board", None), (true, "parts", None)],
-                    );
-                });
+                segments(ui, &mut st.show_parts, &[(false, "board", None), (true, "parts", None)]);
             } else {
                 let mut back = st.view.flip;
-                ui.push_id("view-side", |ui| {
-                    segments(ui, &mut back, &[(false, "front", None), (true, "back", None)]);
-                });
+                segments(ui, &mut back, &[(false, "front", None), (true, "back", None)]);
                 if back != st.view.flip {
                     st.view.flip = back;
                     st.pcb_layers.mirror();
@@ -1044,12 +1035,17 @@ fn layout_view(
     let bounds = st.region.unwrap_or(project.layouts[i].item.bounds());
     let busy = ed.as_deref().is_some_and(crate::engine::running);
     let (resp, xf) = st.view.show_with(ui, &bounds, 30.0, ed.is_some() && !busy);
-    let canvas =
-        crate::tools::Canvas { project, index: i, layers: &st.pcb_layers, ratsnest: st.ratsnest };
+    let shown = st.pcb_layers.clone();
+    let canvas = crate::tools::Canvas { project, index: i, layers: &shown, ratsnest: st.ratsnest };
     let hover = if st.interactive { resp.hover_pos() } else { None };
     if let Some(ed) = ed.as_deref_mut().filter(|_| !busy) {
         canvas.interact(ui, &resp, &xf, &mut st.view, ed);
         canvas.keys(ui, ed, hover.map(|h| xf.mm(h)), &xf, resp.hovered());
+    }
+    if let Some(e) = ed.as_deref()
+        && (e.draft.is_some() || active.as_ref() != Some(&e.layer))
+    {
+        st.pcb_layers.show(&e.layer);
     }
     let l = match &ed {
         Some(e) => e.layout(project, i),

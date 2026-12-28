@@ -68,6 +68,40 @@ fn footprint_is_held_to_the_boards_that_place_it() {
     assert_eq!(ring_errors("both", true), 2);
 }
 
+fn via_in_pad_errors(name: &str, number: &str, at: [f64; 2], size: f64) -> Vec<String> {
+    let dir = project(name, false);
+    let fp = format!(
+        "name = \"THT_R\"\nmount = \"smd\"\n\
+         [[pads]]\nnumber = \"1\"\nkind = \"smd\"\nshape = \"roundrect\"\nat = [0.0, 0.0]\n\
+         size = [2.0, 0.8]\nrotation = 90.0\nlayers = [\"F.Cu\"]\n\
+         [[pads]]\nnumber = \"{number}\"\nkind = \"tht\"\nshape = \"circle\"\n\
+         at = [{}, {}]\nsize = [{size}, {size}]\ndrill = 0.3\nlayers = [\"*.Cu\"]\n\
+         [[pads]]\nnumber = \"2\"\nkind = \"smd\"\nshape = \"rect\"\nat = [4.0, 0.0]\n\
+         size = [1.0, 1.0]\nlayers = [\"F.Cu\"]\n",
+        at[0], at[1]
+    );
+    std::fs::write(dir.join("footprints/THT_R.fp.toml"), fp).unwrap();
+    let p = Project::load(&dir).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    p.footprints
+        .iter()
+        .filter(|f| f.name == "THT_R")
+        .flat_map(|f| &f.diags)
+        .filter(|d| d.message.contains("annular ring"))
+        .map(|d| d.message.clone())
+        .collect()
+}
+
+#[test]
+fn a_via_in_a_pad_is_held_to_the_via_ring() {
+    assert!(via_in_pad_errors("vip-inside", "1", [0.0, 0.7], 0.5).is_empty());
+    assert_eq!(via_in_pad_errors("vip-outside", "1", [0.7, 0.0], 0.5).len(), 1);
+    assert_eq!(via_in_pad_errors("vip-other", "3", [0.0, 0.7], 0.5).len(), 1);
+    let thin = via_in_pad_errors("vip-thin", "1", [0.0, 0.7], 0.36);
+    assert_eq!(thin.len(), 1);
+    assert!(thin[0].contains("via"), "{}", thin[0]);
+}
+
 #[test]
 fn a_kicad_mounting_pad_needs_no_pin() {
     let dir = std::env::temp_dir().join(format!("agentee-fprules-{}-mp", std::process::id()));

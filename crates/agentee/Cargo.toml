@@ -13,7 +13,8 @@ copyright = "v0l"
 license-file = ["../../LICENSE", "0"]
 section = "electronics"
 priority = "optional"
-depends = "$auto"
+depends = "$auto, libegl1, libvulkan1, libwayland-client0, libwayland-egl1, libx11-6, libx11-xcb1, libxcb1, libxcursor1, libxi6, libxkbcommon0, libxkbcommon-x11-0"
+recommends = "libegl-mesa0, mesa-vulkan-drivers"
 extended-description = """\
 Electronic design for agents. Boards, symbols, footprints, schematics, \
 layouts and simulations are plain TOML that an agent writes and agentee \
