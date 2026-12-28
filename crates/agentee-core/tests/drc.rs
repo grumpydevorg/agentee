@@ -2,6 +2,19 @@ use agentee_core::Project;
 use agentee_core::diag::Severity;
 use std::path::Path;
 
+#[test]
+fn gaps_at_the_drc_epsilon_are_not_clearance_errors() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/hackrf-pro");
+    let p = Project::load(&dir).unwrap();
+    let found: Vec<_> = p
+        .diagnostics()
+        .iter()
+        .map(|d| d.to_string())
+        .filter(|m| m.contains("[clearance]"))
+        .collect();
+    assert!(found.is_empty(), "{} {:?}", found.len(), found.first());
+}
+
 fn project(parts: &[(&str, &str)], nets: &str, pcb: &str) -> Project {
     project_with(&[], parts, nets, pcb)
 }

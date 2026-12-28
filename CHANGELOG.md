@@ -11,6 +11,7 @@ All notable changes to agentee are listed here. The format follows
 - `route` with only some nets named goes around pads across an isolation barrier instead of dropping the track.
 - `check` and `library verify` hold a plated round hole inside an SMD pad of the same number (thermal vias) to the via annular ring, not the component hole ring.
 - `check` on a single file loads the other files beside it, so it no longer reports false errors. A missing path and a wrong extension say so plainly.
+- `check` no longer reports clearance errors for gaps that sit exactly on the DRC epsilon (30 false errors on `examples/hackrf-pro`).
 
 ## [0.5.1] - 2026-12-23
 

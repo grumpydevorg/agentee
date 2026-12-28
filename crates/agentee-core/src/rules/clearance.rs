@@ -196,7 +196,7 @@ fn clear_by_parts(
         pb.iter().all(|(y, yin)| {
             let want = if *xin && *yin { own } else { need };
             let d = x.distance(y);
-            d > 1e-6 && d + crate::layout::DRC_EPSILON >= want
+            d > 1e-6 && !crate::layout::under_gap(d, want)
         })
     })
 }
@@ -228,7 +228,7 @@ impl super::Rule for NetClearance {
                 }
                 let Some(need) = need(cx, (a.owner, a.net), b) else { continue };
                 let dist = a.shape.distance(&b.shape);
-                if dist > 1e-6 && dist + crate::layout::DRC_EPSILON >= need {
+                if dist > 1e-6 && !crate::layout::under_gap(dist, need) {
                     continue;
                 }
                 if let Some((own, rings)) = inside_part(cx, a, b, need)
