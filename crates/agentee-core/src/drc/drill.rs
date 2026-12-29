@@ -146,7 +146,7 @@ fn drill_size(cx: &Ctx, r: &mut Report) {
     let rules = &cx.board.rules;
     let mut found = Vec::new();
     for (p, k, h) in pad_holes(cx) {
-        let (small, big) = (h.size[0].min(h.size[1]), h.size[0].max(h.size[1]));
+        let (small, big) = (h.width(), h.length());
         let floor = if h.plated { rules.min_drill } else { rules.min_npth_drill };
         let kind = if h.plated { "plated" } else { "non-plated" };
         if small + 1e-6 < floor.to_mm() {
@@ -174,8 +174,8 @@ fn drill_size(cx: &Ctx, r: &mut Report) {
 fn slot_size(cx: &Ctx, r: &mut Report) {
     let rules = &cx.board.rules;
     let mut found = Vec::new();
-    for (p, k, h) in pad_holes(cx).into_iter().filter(|x| x.2.slot()) {
-        let (w, l) = (h.size[0].min(h.size[1]), h.size[0].max(h.size[1]));
+    for (p, k, h) in pad_holes(cx).into_iter().filter(|x| x.2.is_slot()) {
+        let (w, l) = (h.width(), h.length());
         let floor = if h.plated { rules.min_plated_slot_width } else { rules.min_npth_slot_width };
         let kind = if h.plated { "plated" } else { "non-plated" };
         if w + 1e-6 < floor.to_mm() {
@@ -224,7 +224,7 @@ fn aspect_ratio(cx: &Ctx, r: &mut Report) {
         {
             continue;
         }
-        let drill = h.size[0].min(h.size[1]);
+        let drill = h.width();
         let depth = span(cx, &h.layers);
         if drill <= 0.0 || depth / drill <= max + 1e-9 {
             continue;

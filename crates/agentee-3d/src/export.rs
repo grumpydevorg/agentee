@@ -1,6 +1,6 @@
 use crate::Mesh;
 use agentee_core::board::Board;
-use agentee_core::geom::P;
+use agentee_core::geom::{Bore, P};
 use agentee_core::layout::{Layout, Placed};
 use std::collections::HashMap;
 use std::fmt::Write as _;
@@ -361,15 +361,11 @@ fn disc(c: P, r: f64) -> Vec<P> {
         .collect()
 }
 
-fn slot(c: P, d: [f64; 2], rot: f64) -> Vec<P> {
-    let (w, h) = (d[0], d[1]);
-    if (w - h).abs() < 1e-6 {
-        return disc(c, w / 2.0);
+fn hole_ring(h: &Bore) -> Vec<P> {
+    if !h.is_slot() {
+        return disc(h.a, h.r);
     }
-    let (r, half) = (w.min(h) / 2.0, (w.max(h) - w.min(h)) / 2.0);
-    let ang = rot.to_radians() + if h > w { std::f64::consts::FRAC_PI_2 } else { 0.0 };
-    let (dx, dy) = (half * ang.cos(), -half * ang.sin());
-    let (a, b) = ([c[0] - dx, c[1] - dy], [c[0] + dx, c[1] + dy]);
+    let Bore { a, b, r } = *h;
     let n = 16;
     let heading = (b[1] - a[1]).atan2(b[0] - a[0]);
     let mut out = Vec::new();
@@ -403,9 +399,7 @@ fn board_holes(l: &Layout, outline: &[P]) -> Vec<Vec<P>> {
     let mut rings: Vec<Vec<P>> = Vec::new();
     for part in &l.parts {
         for pad in &part.pads {
-            if let Some((c, d, rot)) = pad.drill {
-                rings.push(slot(c, d, rot));
-            }
+            rings.extend(pad.drill.as_ref().map(hole_ring));
         }
     }
     rings.extend(l.board_cutouts.iter().filter(|c| c.len() >= 3).cloned());

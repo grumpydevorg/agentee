@@ -178,8 +178,8 @@ fn via_in_pad_fill(cx: &Ctx, r: &mut Report) {
     }
     for (pi, hk, sk) in super::holes_in_pads(cx.parts) {
         let p = &cx.parts[pi];
-        let Some((_, size, _)) = p.pads[hk].drill else { continue };
-        let drill = size[0].max(size[1]);
+        let Some(hole) = p.pads[hk].drill else { continue };
+        let drill = hole.length();
         if drill > max + 1e-6 {
             big.entry(format!("{}", Length::mm(drill)))
                 .or_insert((0, format!("{}.{}", p.reference, p.pads[sk].number)))
@@ -201,7 +201,7 @@ fn part_holes_in_pads(cx: &Ctx) -> BTreeMap<String, (String, String, usize)> {
     let mut out: BTreeMap<String, (String, String, usize)> = BTreeMap::new();
     for (pi, hk, sk) in super::holes_in_pads(cx.parts) {
         let p = &cx.parts[pi];
-        let size = p.pads[hk].drill.map(|d| d.1[0].max(d.1[1])).unwrap_or_default();
+        let size = p.pads[hk].drill.map(|h| h.length()).unwrap_or_default();
         let e =
             out.entry(p.reference.clone()).or_insert((p.pads[sk].number.clone(), String::new(), 0));
         e.2 += 1;

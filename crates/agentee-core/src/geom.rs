@@ -36,6 +36,58 @@ impl Transform {
     }
 }
 
+/// A drilled or milled hole where it lies on the board: the ends of its centre line and half its
+/// width. A round hole has both ends on one spot.
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize)]
+pub struct Bore {
+    pub a: P,
+    pub b: P,
+    pub r: f64,
+}
+
+impl Bore {
+    pub fn round(at: P, diameter: f64) -> Bore {
+        Bore { a: at, b: at, r: diameter / 2.0 }
+    }
+
+    /// A hole of `size` at `at`, turned by `rotation`, in a part placed by `t`.
+    pub fn placed(t: &Transform, at: P, size: [f64; 2], rotation: f64) -> Bore {
+        let half = (size[0] - size[1]).abs() / 2.0;
+        let along = if size[0] >= size[1] { [half, 0.0] } else { [0.0, half] };
+        let (c, d) = (t.apply(at), t.direction(rotate(along, rotation)));
+        Bore {
+            a: [c[0] - d[0], c[1] - d[1]],
+            b: [c[0] + d[0], c[1] + d[1]],
+            r: size[0].min(size[1]) / 2.0,
+        }
+    }
+
+    pub fn centre(&self) -> P {
+        [(self.a[0] + self.b[0]) / 2.0, (self.a[1] + self.b[1]) / 2.0]
+    }
+
+    pub fn width(&self) -> f64 {
+        2.0 * self.r
+    }
+
+    pub fn length(&self) -> f64 {
+        dist(self.a, self.b) + 2.0 * self.r
+    }
+
+    pub fn is_slot(&self) -> bool {
+        dist(self.a, self.b) > 1e-6
+    }
+
+    /// From `p` to the edge of the hole, negative inside it.
+    pub fn distance(&self, p: P) -> f64 {
+        point_segment_distance(p, self.a, self.b) - self.r
+    }
+
+    pub fn moved(&self, f: impl Fn(P) -> P) -> Bore {
+        Bore { a: f(self.a), b: f(self.b), r: self.r }
+    }
+}
+
 pub fn dist(a: P, b: P) -> f64 {
     ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2)).sqrt()
 }

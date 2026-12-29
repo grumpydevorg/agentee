@@ -632,28 +632,15 @@ fn legal(
 
 pub(crate) fn obstacles_of(layout: &Layout) -> Vec<Obstacle> {
     let mut out = Vec::new();
-    let nl = layout.copper.len();
     for part in &layout.parts {
         for pad in &part.pads {
             for o in &pad.outlines {
                 out.push(Obstacle::new(pad.net, pad.copper.clone(), Shape::Poly(o.clone())));
             }
-            if let Some((c, s, _)) = pad.drill {
-                let r = s[0].max(s[1]) / 2.0;
-                let hole = Shape::Circle(c, r);
-                if pad.kind == PadKind::Npth || pad.copper.is_empty() {
-                    out.push(Obstacle::new(None, layout.copper.clone(), hole));
-                } else {
-                    let (outer, inner): (Vec<_>, Vec<_>) = layout
-                        .copper
-                        .iter()
-                        .enumerate()
-                        .partition(|(i, _)| *i == 0 || *i + 1 == nl);
-                    let names =
-                        |v: Vec<(usize, &String)>| v.into_iter().map(|(_, l)| l.clone()).collect();
-                    out.push(Obstacle::new(pad.net, names(outer), Shape::Circle(c, r)));
-                    out.push(Obstacle::new(pad.net, names(inner), hole));
-                }
+            if let Some(h) = pad.drill {
+                let bare = pad.kind == PadKind::Npth || pad.copper.is_empty();
+                let net = if bare { None } else { pad.net };
+                out.push(Obstacle::new(net, layout.copper.clone(), Shape::Seg(h.a, h.b, h.r)));
             }
         }
     }

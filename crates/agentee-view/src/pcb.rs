@@ -222,12 +222,13 @@ pub fn layout(
     for (pi, part) in l.parts.iter().enumerate() {
         for pad in &part.pads {
             let Some(p) = &pick(p, focus, pad_lit(pi, pad.net)) else { continue };
-            if let Some((c, s, rot)) = pad.drill {
-                let local = geom::rounded_rect(s[0], s[1], s[0].min(s[1]) / 2.0, 8);
-                let pts = local
+            if let Some(h) = pad.drill {
+                let (c, d) = (h.centre(), [h.b[0] - h.a[0], h.b[1] - h.a[1]]);
+                let along = -d[1].atan2(d[0]).to_degrees();
+                let pts = geom::rounded_rect(h.length(), h.width(), h.r, 8)
                     .into_iter()
                     .map(|q| {
-                        let [x, y] = geom::rotate(q, rot);
+                        let [x, y] = geom::rotate(q, along);
                         xf.world([x + c[0], y + c[1]])
                     })
                     .collect();

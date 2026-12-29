@@ -529,7 +529,7 @@ pub struct PlacedPad {
     pub copper: Vec<String>,
     pub mask: Vec<String>,
     pub paste: Vec<String>,
-    pub drill: Option<(P, [f64; 2], f64)>,
+    pub drill: Option<geom::Bore>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -1214,10 +1214,10 @@ impl LayoutFile {
                             .map(|m| flip(m, bottom))
                             .collect(),
                         drill: pad.drill.map(|dr| {
-                            let s = dr.size().to_mm();
                             let o = geom::rotate(pad.drill_offset.to_mm(), pad.rotation);
                             let at = pad.at.to_mm();
-                            (t.apply([at[0] + o[0], at[1] + o[1]]), s, pad.rotation + rotation)
+                            let at = [at[0] + o[0], at[1] + o[1]];
+                            geom::Bore::placed(&t, at, dr.size().to_mm(), pad.rotation)
                         }),
                     }
                 })
@@ -1461,20 +1461,11 @@ impl LayoutFile {
         }
         let mut items: Vec<Item> = Vec::new();
         for (pi, p) in parts.iter().enumerate() {
-            let t = p.transform();
             for (k, pad) in p.pads.iter().enumerate() {
                 if pad.kind != PadKind::Npth
-                    && let Some((c, size, _)) = pad.drill
+                    && let Some(h) = pad.drill
                 {
-                    let rot = p.footprint.pads.get(k).map(|f| f.rotation).unwrap_or(0.0);
-                    let long = if size[0] >= size[1] { [1.0, 0.0] } else { [0.0, 1.0] };
-                    let u = t.direction(geom::rotate(long, rot));
-                    let half = (size[0] - size[1]).abs() / 2.0;
-                    let shape = Shape::Seg(
-                        [c[0] - u[0] * half, c[1] - u[1] * half],
-                        [c[0] + u[0] * half, c[1] + u[1] * half],
-                        size[0].min(size[1]) / 2.0,
-                    );
+                    let shape = Shape::Seg(h.a, h.b, h.r);
                     for (gap, layers) in &hole_layers {
                         items.push(Item {
                             owner: Owner::PadHole(pi, k),
@@ -1498,9 +1489,13 @@ impl LayoutFile {
                     });
                 }
                 if pad.kind == PadKind::Npth
-                    && let Some((c, s, _)) = pad.drill
+                    && let Some(h) = pad.drill
                 {
-                    let shape = Shape::Circle(c, s[0].max(s[1]) / 2.0);
+                    let shape = if h.is_slot() {
+                        Shape::Seg(h.a, h.b, h.r)
+                    } else {
+                        Shape::Circle(h.a, h.r)
+                    };
                     items.push(Item {
                         owner: Owner::Hole,
                         net: None,
@@ -1643,19 +1638,6 @@ impl LayoutFile {
             }
             let margin = st.margin.map(Length::to_mm).unwrap_or(0.0);
             let edge = board.rules.min_copper_to_edge.to_mm().max(margin) + r;
-            let through = (0, copper.len().saturating_sub(1));
-            let span = spec.span(&copper);
-            let mut drills: Vec<(P, f64, (usize, usize))> = vias
-                .iter()
-                .map(|v| (v.at, v.drill / 2.0, v.span_of(&copper).unwrap_or(through)))
-                .collect();
-            for p in &parts {
-                for pad in &p.pads {
-                    if let Some((c, sz, _)) = pad.drill {
-                        drills.push((c, sz[0].max(sz[1]) / 2.0, through));
-                    }
-                }
-            }
             let zoned: Vec<Vec<P>> = self
                 .zones
                 .iter()
@@ -1710,7 +1692,6 @@ impl LayoutFile {
                     shape: probe,
                     pour_gap: via_pour_gap(vias.last().unwrap()),
                 });
-                drills.push((c, drill / 2.0, span));
                 placed += 1;
             }
             found.add("stitching", &at, format!("{placed} stitching vias"));

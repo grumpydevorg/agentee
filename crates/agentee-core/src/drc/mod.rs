@@ -98,7 +98,7 @@ impl Setup {
             bottom_parts: cx.parts.iter().any(|p| p.bottom),
             zones: !cx.zones.is_empty(),
             npth: pads().any(|q| q.kind == PadKind::Npth),
-            slots: pads().any(|q| q.drill.is_some_and(|(_, s, _)| (s[0] - s[1]).abs() > 1e-6)),
+            slots: pads().any(|q| q.drill.is_some_and(|h| h.is_slot())),
             bga: cx.parts.iter().any(|p| assembly::bga_pitch(p).is_some()),
             pairs: !cx.pairs.is_empty(),
             match_groups: !cx.match_groups.is_empty(),
@@ -151,20 +151,21 @@ pub enum HoleOf {
 #[derive(Clone, Debug)]
 pub struct Hole {
     pub of: HoleOf,
-    pub a: P,
-    pub b: P,
-    pub r: f64,
-    pub size: [f64; 2],
+    pub bore: geom::Bore,
     pub plated: bool,
     pub net: Option<usize>,
     pub layers: Vec<String>,
 }
 
-impl Hole {
-    pub fn slot(&self) -> bool {
-        (self.size[0] - self.size[1]).abs() > 1e-6
-    }
+impl std::ops::Deref for Hole {
+    type Target = geom::Bore;
 
+    fn deref(&self) -> &geom::Bore {
+        &self.bore
+    }
+}
+
+impl Hole {
     pub fn gap_to(&self, c: &CuShape) -> f64 {
         match c {
             CuShape::Poly(v) => {
@@ -397,29 +398,18 @@ impl<'a> Ctx<'a> {
             .enumerate()
             .map(|(vi, v)| Hole {
                 of: HoleOf::Via(vi),
-                a: v.at,
-                b: v.at,
-                r: v.drill / 2.0,
-                size: [v.drill, v.drill],
+                bore: geom::Bore::round(v.at, v.drill),
                 plated: true,
                 net: Some(v.net),
                 layers: v.hole.clone(),
             })
             .collect();
         for (pi, p) in self.parts.iter().enumerate() {
-            let t = p.transform();
             for (k, q) in p.pads.iter().enumerate() {
-                let Some((c, size, _)) = q.drill else { continue };
-                let rot = p.footprint.pads.get(k).map(|f| f.rotation).unwrap_or(0.0);
-                let long = if size[0] >= size[1] { [1.0, 0.0] } else { [0.0, 1.0] };
-                let u = t.direction(geom::rotate(long, rot));
-                let half = (size[0] - size[1]).abs() / 2.0;
+                let Some(bore) = q.drill else { continue };
                 out.push(Hole {
                     of: HoleOf::Pad(pi, k),
-                    a: [c[0] - u[0] * half, c[1] - u[1] * half],
-                    b: [c[0] + u[0] * half, c[1] + u[1] * half],
-                    r: size[0].min(size[1]) / 2.0,
-                    size,
+                    bore,
                     plated: q.kind != PadKind::Npth,
                     net: q.net,
                     layers: self.copper.to_vec(),
@@ -898,13 +888,12 @@ pub fn holes_in_pads(parts: &[Placed]) -> Vec<(usize, usize, usize)> {
     let mut out = Vec::new();
     for (pi, p) in parts.iter().enumerate() {
         for (hk, h) in p.pads.iter().enumerate() {
-            let Some((c, size, _)) = h.drill.filter(|_| h.kind == PadKind::Tht) else { continue };
-            let r = size[0].max(size[1]) / 2.0;
+            let Some(hole) = h.drill.filter(|_| h.kind == PadKind::Tht) else { continue };
             let host = p.pads.iter().position(|s| {
                 is_smd(s)
                     && (s.number == h.number || s.net.is_some() && s.net == h.net)
                     && s.copper.iter().any(|l| h.copper.contains(l))
-                    && via::circle_inside(s, c, r)
+                    && [hole.a, hole.b].iter().all(|&c| via::circle_inside(s, c, hole.r))
             });
             if let Some(sk) = host {
                 out.push((pi, hk, sk));

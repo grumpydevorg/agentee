@@ -36,7 +36,7 @@ pub fn group<C: Context>(cx: &C, i: usize) -> String {
     let h = cx.hole(i);
     match cx.part_of_hole(i) {
         Some(p) => format!("part {}", cx.parts()[p].reference),
-        None => format!("vias {}", Length::mm(h.size[0])),
+        None => format!("vias {}", Length::mm(h.width())),
     }
 }
 
@@ -189,7 +189,7 @@ impl Rule for HoleToHole {
                 if same_part {
                     continue;
                 }
-                let stacked = !a.slot() && !b.slot() && geom::dist(a.a, b.a) <= 1e-6;
+                let stacked = !a.is_slot() && !b.is_slot() && geom::dist(a.a, b.a) <= 1e-6;
                 let gap = geom::segment_segment_distance(a.a, a.b, b.a, b.b) - a.r - b.r;
                 if gap + 1e-6 < need && !stacked {
                     out.push(Violation {

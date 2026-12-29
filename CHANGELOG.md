@@ -42,6 +42,10 @@ All notable changes to agentee are listed here. The format follows
   were cut back, which they counted as joined.
 - `route` and `layout` use the width a class gives its tracks on each layer (`widths`) also when
   they check the new tracks against the rules and cut them back. They took its `track_width`.
+- The drill files, the 3D board and `agentee view` turn a slot in a pad at an angle the right way on
+  parts on the back of the board. They mirrored the pad but not the slot.
+- Pours, length tuning, test points and the notes on holes in pads go by the shape of a slot, not a
+  round hole as wide as the slot is long.
 - `route` and `layout` keep vias clear of the ends of slots in pads. They kept clear of a round hole
   as wide as the slot, and the via was dropped after.
 - Backspace while drawing a track in `agentee view` goes back to the layer the last via came from,

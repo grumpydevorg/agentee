@@ -1300,8 +1300,9 @@ fn shift_part(l: &mut Layout, reference: &str, d: P) {
     let add = |q: &mut P| *q = [q[0] + d[0], q[1] + d[1]];
     for pad in &mut p.pads {
         pad.outlines.iter_mut().flatten().for_each(add);
-        if let Some((c, _, _)) = &mut pad.drill {
-            add(c);
+        if let Some(h) = &mut pad.drill {
+            add(&mut h.a);
+            add(&mut h.b);
         }
     }
     if let Some(lb) = &mut p.label {
@@ -1322,9 +1323,9 @@ fn turn_part(l: &mut Layout, reference: &str, rotation: f64) {
     let map = |q: &mut P| *q = new.apply(invert(&old, *q));
     for pad in &mut p.pads {
         pad.outlines.iter_mut().flatten().for_each(map);
-        if let Some((c, _, r)) = &mut pad.drill {
-            map(c);
-            *r += rotation - old.rotation;
+        if let Some(h) = &mut pad.drill {
+            map(&mut h.a);
+            map(&mut h.b);
         }
     }
     p.rotation = rotation;

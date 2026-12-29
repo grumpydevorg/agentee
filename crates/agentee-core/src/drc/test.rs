@@ -112,7 +112,7 @@ fn test_pad_geometry(cx: &Ctx, r: &mut Report) {
             }
             if let Some(g) = tooling
                 .iter()
-                .map(|(h, hr)| geom::dist(c, *h) - hr - dia / 2.0)
+                .map(|h| h.distance(c) - dia / 2.0)
                 .filter(|g| *g + 1e-6 < spec.min_test_pad_to_edge)
                 .reduce(f64::min)
             {

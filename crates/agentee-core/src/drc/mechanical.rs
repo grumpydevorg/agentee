@@ -208,7 +208,7 @@ fn stress_holes(cx: &Ctx) -> Vec<StressHole> {
                     out.push(hole);
                 }
             }
-        } else if !h.plated && h.size[0].min(h.size[1]) >= 2.0 - 1e-6 {
+        } else if !h.plated && h.width() >= 2.0 - 1e-6 {
             out.push(StressHole { name: cx.hole_name(&h), a: h.a, b: h.b, r: h.r });
         }
     }

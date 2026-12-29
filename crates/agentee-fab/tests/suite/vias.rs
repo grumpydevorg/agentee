@@ -42,6 +42,11 @@ drill_kind = "controlled_depth"
 "#;
 
 fn project(pcb_vias: &str) -> (Project, PathBuf) {
+    project_with(pcb_vias, None)
+}
+
+/// `part` is the footprint file of R1 and its placement.
+fn project_with(pcb_vias: &str, part: Option<(&str, &str)>) -> (Project, PathBuf) {
     static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let k = N.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     let dir = std::env::temp_dir().join(format!("agentee-fab-vias-{}-{k}", std::process::id()));
@@ -64,10 +69,14 @@ fn project(pcb_vias: &str) -> (Project, PathBuf) {
         "name = \"t\"\nboard = \"t\"\n[[parts]]\nref = \"R1\"\nsymbol = \"R\"\nvalue = \"1k\"\nat = [10.16, 20.32]\n[[nets]]\nname = \"A\"\npins = [\"R1.1\"]\n[[nets]]\nname = \"B\"\npins = [\"R1.2\"]\n",
     )
     .unwrap();
+    if let Some((footprint, _)) = part {
+        std::fs::write(dir.join("footprints/R_0402_1005Metric.fp.toml"), footprint).unwrap();
+    }
+    let placed = part.map(|p| p.1).unwrap_or("at = [3, 3]\n");
     std::fs::write(
         dir.join("t.pcb.toml"),
         format!(
-            "name = \"t\"\nboard = \"t\"\nschematic = \"t\"\n[[footprints]]\nref = \"R1\"\nat = [3, 3]\n{pcb_vias}"
+            "name = \"t\"\nboard = \"t\"\nschematic = \"t\"\n[[footprints]]\nref = \"R1\"\n{placed}{pcb_vias}"
         ),
     )
     .unwrap();
@@ -94,6 +103,60 @@ fn drill_files(out: &Path) -> Vec<String> {
         .collect();
     v.sort();
     v
+}
+
+#[test]
+fn a_slot_is_drilled_where_the_pad_lies() {
+    // One slot drawn wide and one drawn tall, both turned and away from the middle of the part.
+    let footprint = r#"name = "R_0402_1005Metric"
+[[pads]]
+number = "1"
+kind = "tht"
+shape = "oval"
+at = [-3.0, 1.0]
+rotation = 30.0
+size = [4.0, 2.0]
+drill = [3.0, 1.0]
+layers = ["*.Cu", "*.Mask"]
+[[pads]]
+number = "2"
+kind = "tht"
+shape = "oval"
+at = [3.0, 0.0]
+rotation = 30.0
+size = [2.0, 4.0]
+drill = [1.0, 3.0]
+layers = ["*.Cu", "*.Mask"]
+"#;
+    for placed in
+        ["", "rotation = 90\n", "side = \"bottom\"\n", "side = \"bottom\"\nrotation = 45\n"]
+    {
+        let (p, dir) = project_with("", Some((footprint, &format!("at = [10, 10]\n{placed}"))));
+        let layout = &p.layouts[0].item;
+        let out = dir.join("fab");
+        agentee_fab::package(layout, &p.boards[0].item, &p.schematics[0].item, &out).unwrap();
+        let pth = std::fs::read_to_string(out.join("drill-PTH.drl")).unwrap();
+        let lines: Vec<&str> = pth.lines().filter(|l| l.contains("G85")).collect();
+        assert_eq!(lines.len(), 2, "{pth}");
+        for (line, pad) in lines.iter().zip(&layout.parts[0].pads) {
+            let n: Vec<f64> = line
+                .split(['X', 'Y', 'G'])
+                .filter(|s| !s.is_empty() && *s != "85")
+                .map(|s| s.parse().unwrap())
+                .collect();
+            // Along the pad, both ends of the slot are 1 mm from its edge all round.
+            let outline = &pad.outlines[0];
+            for end in [[n[0], -n[1]], [n[2], -n[3]]] {
+                let copper = agentee_core::drc::edge_distance(outline, end);
+                let inside = agentee_core::geom::point_in_polygon(end, outline);
+                assert!(
+                    inside && copper > 0.95,
+                    "{placed:?} pad {}: {line}, an end is {copper:.2} mm from the edge",
+                    pad.number
+                );
+            }
+        }
+    }
 }
 
 #[test]

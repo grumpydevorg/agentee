@@ -302,16 +302,12 @@ fn holes(l: &Layout, board: &Board, z: (f32, f32)) -> Vec<Hole> {
     }
     for part in &l.parts {
         for pad in &part.pads {
-            let Some((c, d, rot)) = pad.drill else { continue };
+            let Some(h) = pad.drill else { continue };
             let plated = pad.kind != PadKind::Npth;
-            let (w, h) = (d[0], d[1]);
-            let ring = if (w - h).abs() < 1e-6 {
-                disc(c, w / 2.0, if w > 1.0 { 32 } else { 16 })
+            let ring = if h.is_slot() {
+                capsule(h.a, h.b, h.r)
             } else {
-                let (r, half) = (w.min(h) / 2.0, (w.max(h) - w.min(h)) / 2.0);
-                let a = rot.to_radians() + if h > w { std::f64::consts::FRAC_PI_2 } else { 0.0 };
-                let (dx, dy) = (half * a.cos(), -half * a.sin());
-                capsule([c[0] - dx, c[1] - dy], [c[0] + dx, c[1] + dy], r)
+                disc(h.a, h.r, if h.width() > 1.0 { 32 } else { 16 })
             };
             out.push(Hole { ring, plated, z });
         }

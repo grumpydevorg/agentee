@@ -352,10 +352,7 @@ impl<'a> Planned<'a> {
             });
             holes.push(Hole {
                 of: HoleOf::Via(bv + k),
-                a: v.at,
-                b: v.at,
-                r: v.drill / 2.0,
-                size: [v.drill, v.drill],
+                bore: crate::geom::Bore::round(v.at, v.drill),
                 plated: true,
                 net: Some(v.net),
                 layers: v.hole.clone(),
@@ -410,7 +407,7 @@ impl<'a> Planned<'a> {
             });
         }
         for h in base.holes.iter().filter(|h| matches!(h.of, HoleOf::Pad(p, _) if p == m.part)) {
-            holes.push(Hole { a: map(h.a), b: map(h.b), ..h.clone() });
+            holes.push(Hole { bore: h.moved(map), ..h.clone() });
         }
     }
 

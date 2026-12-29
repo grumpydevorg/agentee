@@ -3,7 +3,7 @@ pub mod gerber;
 use agentee_core::board::{Board, DrillKind, LayerKind, ViaKind};
 use agentee_core::font;
 use agentee_core::footprint::{PadKind, graphic_path};
-use agentee_core::geom::P;
+use agentee_core::geom::{Bore, P};
 use agentee_core::graphic::{Fill, Shape};
 use agentee_core::layout::Layout;
 use agentee_core::schematic::Schematic;
@@ -189,9 +189,7 @@ fn edge(layout: &Layout) -> Gerber {
 }
 
 struct Hole {
-    at: P,
-    size: [f64; 2],
-    rotation: f64,
+    bore: Bore,
     plated: bool,
     span: Option<(usize, usize)>,
     depth: bool,
@@ -203,9 +201,7 @@ fn holes(layout: &Layout) -> Vec<Hole> {
         .vias
         .iter()
         .map(|x| Hole {
-            at: x.at,
-            size: [x.drill, x.drill],
-            rotation: 0.0,
+            bore: Bore::round(x.at, x.drill),
             plated: true,
             span: x.span_of(&layout.copper).filter(|s| *s != (0, last)),
             depth: x.drill_kind == DrillKind::ControlledDepth,
@@ -213,15 +209,8 @@ fn holes(layout: &Layout) -> Vec<Hole> {
         .collect();
     for part in &layout.parts {
         for pad in &part.pads {
-            if let Some((at, size, rot)) = pad.drill {
-                v.push(Hole {
-                    at,
-                    size,
-                    rotation: rot,
-                    plated: pad.kind != PadKind::Npth,
-                    span: None,
-                    depth: false,
-                });
+            if let Some(bore) = pad.drill {
+                v.push(Hole { bore, plated: pad.kind != PadKind::Npth, span: None, depth: false });
             }
         }
     }
@@ -305,8 +294,7 @@ fn backdrills(layout: &Layout) -> Vec<(String, String, Vec<Hole>)> {
             bd.max_stub.to_mm()
         );
         let d = bd.diameter.to_mm();
-        let hole =
-            Hole { at: v.at, size: [d, d], rotation: 0.0, plated: false, span: None, depth: false };
+        let hole = Hole { bore: Bore::round(v.at, d), plated: false, span: None, depth: false };
         match out.iter_mut().find(|x| x.0 == file) {
             Some(x) => x.2.push(hole),
             None => out.push((file, format!("{function}\n{comment}"), vec![hole])),
@@ -328,7 +316,7 @@ fn excellon(holes: &[&Hole], plated: bool, layers: usize) -> String {
 fn excellon_with(holes: &[&Hole], function: &str) -> String {
     let mut tools: Vec<f64> = Vec::new();
     for h in holes {
-        let d = (h.size[0].min(h.size[1]) * 1000.0).round() / 1000.0;
+        let d = (h.bore.width() * 1000.0).round() / 1000.0;
         if !tools.iter().any(|t| (t - d).abs() < 1e-9) {
             tools.push(d);
         }
@@ -346,22 +334,18 @@ fn excellon_with(holes: &[&Hole], function: &str) -> String {
     for (i, t) in tools.iter().enumerate() {
         let mine: Vec<&&Hole> = holes
             .iter()
-            .filter(|h| ((h.size[0].min(h.size[1]) * 1000.0).round() / 1000.0 - t).abs() < 1e-9)
+            .filter(|h| ((h.bore.width() * 1000.0).round() / 1000.0 - t).abs() < 1e-9)
             .collect();
         if mine.is_empty() {
             continue;
         }
         let _ = writeln!(out, "T{}", i + 1);
         for h in mine {
-            let (w, hgt) = (h.size[0], h.size[1]);
-            if (w - hgt).abs() < 1e-6 {
-                let _ = writeln!(out, "X{}Y{}", c(h.at[0]), c(-h.at[1]));
-            } else {
-                let half = (w.max(hgt) - w.min(hgt)) / 2.0;
-                let along = if w > hgt { h.rotation } else { h.rotation + 90.0 };
-                let d = agentee_core::geom::rotate([half, 0.0], along);
-                let (a, b) = ([h.at[0] - d[0], h.at[1] - d[1]], [h.at[0] + d[0], h.at[1] + d[1]]);
+            let Bore { a, b, .. } = h.bore;
+            if h.bore.is_slot() {
                 let _ = writeln!(out, "X{}Y{}G85X{}Y{}", c(a[0]), c(-a[1]), c(b[0]), c(-b[1]));
+            } else {
+                let _ = writeln!(out, "X{}Y{}", c(a[0]), c(-a[1]));
             }
         }
     }
@@ -718,7 +702,7 @@ fn ipc356(layout: &Layout) -> String {
         for pad in part.pads.iter().filter(|q| !q.copper.is_empty()) {
             let mut b = agentee_core::graphic::Bounds::EMPTY;
             pad.outlines.iter().flatten().for_each(|p| b.add(*p));
-            let c = pad.drill.map(|d| d.0).unwrap_or_else(|| b.center());
+            let c = pad.drill.map(|h| h.centre()).unwrap_or_else(|| b.center());
             let rot = (part.rotation.rem_euclid(360.0)).round() as i64 % 360;
             let [w, h] = match rot {
                 90 | 270 => [b.size()[1], b.size()[0]],
@@ -728,11 +712,11 @@ fn ipc356(layout: &Layout) -> String {
             let test_point = agentee_core::testpoint::is_test_point(part);
             let pin: String = pad.number.chars().take(4).collect();
             let (record, hole, access, mask) = match pad.drill {
-                Some((_, d, _)) => (
+                Some(h) => (
                     317,
                     format!(
                         "D{}{}",
-                        size(d[0].min(d[1])),
+                        size(h.width()),
                         if pad.kind == PadKind::Npth { 'U' } else { 'P' }
                     ),
                     match (test_point, layout.test.bottom()) {

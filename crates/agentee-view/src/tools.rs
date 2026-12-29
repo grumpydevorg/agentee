@@ -182,7 +182,7 @@ fn copper_at(l: &Layout, layers: &Layers, m: P, tol: f64, active: &str) -> Optio
             } else {
                 shown[0].clone()
             };
-            let at = pad.drill.map(|d| d.0).unwrap_or_else(|| pad_center(&pad.outlines));
+            let at = pad.drill.map(|h| h.centre()).unwrap_or_else(|| pad_center(&pad.outlines));
             return Some(Copper { net, at, layer: Some(layer) });
         }
     }

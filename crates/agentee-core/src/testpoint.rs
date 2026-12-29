@@ -271,7 +271,7 @@ pub fn is_test_point(p: &Placed) -> bool {
 }
 
 pub fn pad_center(q: &crate::layout::PlacedPad) -> P {
-    q.drill.map(|d| d.0).unwrap_or_else(|| crate::drc::rings_bounds(&q.outlines).center())
+    q.drill.map(|h| h.centre()).unwrap_or_else(|| crate::drc::rings_bounds(&q.outlines).center())
 }
 
 pub fn pad_diameter(q: &crate::layout::PlacedPad) -> f64 {
@@ -334,14 +334,14 @@ pub fn probes(spec: &TestSpec, parts: &[Placed], nets: &[LayoutNet]) -> Vec<Prob
     out
 }
 
-pub fn tooling_holes(parts: &[Placed]) -> Vec<(P, f64)> {
+pub fn tooling_holes(parts: &[Placed]) -> Vec<geom::Bore> {
     parts
         .iter()
         .flat_map(|p| {
             let hole = p.footprint_name.starts_with("MountingHole");
             p.pads.iter().filter(move |q| hole || q.kind == PadKind::Npth)
         })
-        .filter_map(|q| q.drill.map(|(c, s, _)| (c, s[0].max(s[1]) / 2.0)))
+        .filter_map(|q| q.drill)
         .collect()
 }
 
@@ -514,8 +514,7 @@ pub fn place(
             {
                 return false;
             }
-            if tooling.iter().any(|(h, hr)| geom::dist(c, *h) - hr - r < spec.min_test_pad_to_edge)
-            {
+            if tooling.iter().any(|h| h.distance(c) - r < spec.min_test_pad_to_edge) {
                 return false;
             }
             if taken.iter().any(|t| geom::dist(*t, c) < spacing - 1e-6) {

@@ -199,8 +199,10 @@ pub fn net_copper(layout: &Layout, islands: &Islands, net: usize) -> NetCopper {
                 lo = [lo[0].min(q[0]), lo[1].min(q[1])];
                 hi = [hi[0].max(q[0]), hi[1].max(q[1])];
             }
-            let centre =
-                pad.drill.map(|d| d.0).unwrap_or([(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0]);
+            let centre = pad
+                .drill
+                .map(|h| h.centre())
+                .unwrap_or([(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0]);
             items.push(Item::Pad { shapes, layers, centre, pitch });
         }
     }

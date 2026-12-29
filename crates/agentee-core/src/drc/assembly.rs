@@ -190,9 +190,11 @@ fn fiducials(cx: &Ctx, r: &mut Report) {
 }
 
 fn tooling_holes(cx: &Ctx, r: &mut Report) {
-    let found = cx.parts.iter().flat_map(|p| p.pads.iter()).any(|q| {
-        q.kind == PadKind::Npth && q.drill.is_some_and(|(_, s, _)| s[0].min(s[1]) >= 1.5 - 1e-6)
-    });
+    let found = cx
+        .parts
+        .iter()
+        .flat_map(|p| p.pads.iter())
+        .any(|q| q.kind == PadKind::Npth && q.drill.is_some_and(|h| h.width() >= 1.5 - 1e-6));
     if !found {
         r.emit(
             "parts",

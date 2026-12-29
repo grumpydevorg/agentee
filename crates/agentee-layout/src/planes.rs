@@ -348,7 +348,7 @@ pub fn plan(model: &Model, pc: &PlanesFile) -> (PlanesPlan, Vec<String>, Vec<Str
                     continue;
                 }
                 let Some(ni) = pad.net else { continue };
-                let Some(at) = pad.drill.map(|d| d.0) else { continue };
+                let Some(at) = pad.drill.map(|h| h.centre()) else { continue };
                 let Some(c) = raster.cell(at) else { continue };
                 match rail_of.get(&ni) {
                     Some(&k) => terminals.push((c, k)),

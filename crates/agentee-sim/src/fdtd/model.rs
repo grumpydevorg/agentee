@@ -404,12 +404,11 @@ impl PcbModel {
                     }
                 }
                 if pad.copper.len() > 1
-                    && let Some((c, size, _)) = pad.drill
+                    && let Some(h) = pad.drill
                 {
-                    let r = size[0].min(size[1]) / 2.0;
                     let ks: Vec<usize> = pad.copper.iter().filter_map(|l| sheet(l)).collect();
                     if let (Some(a), Some(b)) = (ks.iter().min(), ks.iter().max()) {
-                        m.vias.push((c, r, *a, *b));
+                        m.vias.push((h.centre(), h.r, *a, *b));
                     }
                 }
                 let mut b = Bounds::EMPTY;
