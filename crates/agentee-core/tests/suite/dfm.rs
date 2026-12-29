@@ -429,6 +429,50 @@ fn npth_keeps_off_copper_and_the_edge() {
     assert!(e.len() == 1 && e[0].1.contains("is 0.2mm from the board edge, needs 0.3mm"), "{e:?}");
 }
 
+/// A 5 x 1 mm slot turned by 30 degrees in a part on the back, so it runs along (0.866, 0.5). One
+/// pad to test on lies `beside` it, that far from its middle at a right angle.
+fn beside_a_slot(beside: f64) -> Project {
+    let slot = "\n[[pads]]\nkind = \"npth\"\nshape = \"oval\"\nat = [0, 0]\nrotation = 30.0\n\
+                size = [5, 1]\ndrill = [5, 1]\n";
+    let probe = "\n[[pads]]\nnumber = \"1\"\nkind = \"smd\"\nshape = \"circle\"\nat = [0, 0]\n\
+                 size = [1, 1]\n";
+    load(&Fixture {
+        footprints: &[("TWO", TWO_PADS), ("TestPoint", probe), ("SLOT", slot)],
+        parts: &[
+            ("R1", "TWO", [5.0, 5.0]),
+            ("TP1", "TestPoint", [15.0 - 0.5 * beside, 10.0 + 0.866 * beside]),
+            ("R2", "SLOT", [15.0, 10.0]),
+        ],
+        // The first line belongs to R2, the last part.
+        pcb: "side = \"bottom\"\n\n[[zones]]\nnet = \"A\"\nlayers = [\"F.Cu\"]\n",
+        ..Default::default()
+    })
+}
+
+#[test]
+fn a_pour_follows_the_shape_of_a_slot() {
+    let p = beside_a_slot(8.0);
+    let fill = &p.layouts[0].item.zones[0];
+    let covered = |x: f64, y: f64| {
+        let q = [15.0 + x, 10.0 + y];
+        fill.triangles.iter().any(|t| agentee_core::geom::point_in_polygon(q, t))
+    };
+    for s in [1.0, -1.0] {
+        assert!(!covered(s * 2.0 * 0.866, s * 2.0 * 0.5), "copper over the end of the slot");
+        assert!(covered(s * 1.3 * -0.5, s * 1.3 * 0.866), "no copper beside the slot");
+    }
+}
+
+#[test]
+fn a_test_point_beside_a_slot_is_as_far_as_its_edge() {
+    let near = |d: f64| {
+        let found = hits(&beside_a_slot(d), "test-pad-geometry");
+        found.into_iter().map(|h| h.1).find(|m| m.contains("from a tooling hole"))
+    };
+    assert_eq!(near(4.2), None);
+    assert!(near(3.5).is_some_and(|m| m.contains("is 2.5mm from a tooling hole")));
+}
+
 #[test]
 fn smd_pads_of_other_nets_keep_the_fab_gap() {
     let p = load(&Fixture {
