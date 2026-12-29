@@ -215,7 +215,7 @@ fn a_moved_part_is_judged_where_it_lands() {
 }
 
 #[test]
-fn a_dropped_net_takes_all_its_connections_off_the_count() {
+fn a_new_track_into_another_net_is_dropped_with_a_reason() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/lna");
     let p = agentee_core::Project::load(&root).unwrap();
     let l = &p.layouts[0].item;
@@ -231,23 +231,18 @@ fn a_dropped_net_takes_all_its_connections_off_the_count() {
     let centre =
         |q: &agentee_core::layout::PlacedPad| agentee_core::drc::rings_bounds(&q.outlines).center();
     let name = l.nets[a.net.unwrap()].name.clone();
-    let mut per_net = std::collections::HashMap::new();
-    per_net.insert(name.clone(), 2);
-    let r = agentee_core::route::RouteResult {
-        connections: 3,
-        routed: 3,
+    let r = agentee_core::route::Drawn {
         tracks: vec![agentee_core::route::RoutedTrack {
             net: name,
             layer: "F.Cu".into(),
             width: None,
             points: vec![centre(a), centre(other)],
         }],
-        per_net,
         ..Default::default()
     };
     let held = agentee_core::route::hold_to_rules(l, b, r);
     assert!(held.tracks.is_empty());
-    assert_eq!(held.routed, 1);
+    assert_eq!(held.failed.len(), 1);
 }
 
 #[test]

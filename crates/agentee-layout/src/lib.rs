@@ -421,7 +421,7 @@ impl Driver<'_, '_> {
         let held = agentee_core::route::hold_to_rules(
             bare,
             model.board,
-            agentee_core::route::RouteResult {
+            agentee_core::route::Drawn {
                 tracks: d.tracks.clone(),
                 vias: d.vias.clone(),
                 ..Default::default()
@@ -1111,7 +1111,7 @@ fn repair(d: &mut Driver, model: &mut Model, opts: &negotiate::Options) -> Resul
         Ok(base) => {
             let out = negotiate::route_on(&model.layout, &base, &o, &negotiate::Guide::default());
             d.search.absorb(&out.spend);
-            let res = out.result;
+            let res = base.measure(&model.layout, model.board, out.drawn);
             r.notes.push(format!(
                 "repair on the refilled pours: {} nets, {} of {} connections",
                 stray.len(),
@@ -1120,6 +1120,7 @@ fn repair(d: &mut Driver, model: &mut Model, opts: &negotiate::Options) -> Resul
             ));
             r.failed = res.failed.iter().map(|f| format!("{}: {}", f.net, f.reason)).collect();
             gained = res.routed > 0;
+            let res = res.into_drawn();
             let plan = model.detail.as_mut().expect("detail plan");
             plan.failed.retain(|f| !stray.contains(&f.net));
             plan.failed.extend(res.failed);
@@ -1270,7 +1271,7 @@ pub(crate) fn via_toml(net: &str, at: P, via: &str) -> String {
     format!("\n[[vias]]\nnet = \"{net}\"\nat = {}\nvia = \"{via}\"\n", pt(at))
 }
 
-pub fn routed_toml(r: &agentee_core::route::RouteResult) -> String {
+pub fn routed_toml(r: &agentee_core::route::Drawn) -> String {
     let mut t = String::new();
     for tr in &r.tracks {
         t += &track_toml(&tr.net, &tr.layer, tr.width, &tr.points);

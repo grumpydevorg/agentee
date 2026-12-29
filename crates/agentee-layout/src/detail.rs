@@ -59,7 +59,7 @@ impl Phase for Detail {
         model.hist = Some(out.hist);
         model.warm = Some(out.warm.clone());
         let l = &model.layout;
-        let r = out.result;
+        let r = base.measure(l, model.board, out.drawn);
         report.notes.push(format!(
             "{} of {} connections, {} tracks, {} vias, {} rounds, {} nets still overlapping before the hard pass",
             r.routed,
@@ -72,9 +72,11 @@ impl Phase for Detail {
         report.notes.extend(out.spend.summary().lines().map(String::from));
         report.failed = r.failed.iter().map(|f| format!("{}: {}", f.net, f.reason)).collect();
         report.changed = !r.tracks.is_empty();
+        let (connections, routed) = (r.connections, r.routed);
+        let r = r.into_drawn();
         model.detail = Some(DetailPlan {
-            connections: r.connections,
-            routed: r.routed,
+            connections,
+            routed,
             rounds: out.rounds,
             overlap_left: out.overlap_left,
             tracks: r.tracks,

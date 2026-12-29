@@ -555,21 +555,21 @@ pub fn partner_of(states: &[NetState], si: usize, rules: &Rules) -> Option<Partn
 pub fn uncouple_short(states: &mut [NetState], couples: &Couples, env: &Env) -> usize {
     let mut won = 0;
     for &(sp, sn, _) in &couples.list {
-        let short = |st: &NetState| st.joined < st.needed;
+        let short = |st: &NetState| !st.failed.is_empty();
         let coupled = |st: &NetState| st.pieces.iter().any(|p| p.coupled);
         if !(short(&states[sp]) || short(&states[sn]))
             || !(coupled(&states[sp]) || coupled(&states[sn]))
         {
             continue;
         }
-        let before = states[sp].joined + states[sn].joined;
+        let before = states[sp].joined() + states[sn].joined();
         let held = [super::save(&states[sp]), super::save(&states[sn])];
         for &s in &[sp, sn] {
             states[s].bad = None;
         }
         super::reroute(states, sp, env, super::MAX_PRES, true);
         super::reroute(states, sn, env, super::MAX_PRES, true);
-        let after = states[sp].joined + states[sn].joined;
+        let after = states[sp].joined() + states[sn].joined();
         if after > before {
             won += after - before;
             debug(|| {

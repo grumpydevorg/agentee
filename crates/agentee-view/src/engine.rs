@@ -2,8 +2,8 @@ use crate::edit::{Base, Editor};
 use crate::task::{Step, Task, died};
 use agentee_core::engine::{PHASES, default_phases};
 use agentee_core::project::Project;
-use agentee_core::route::RouteResult;
 use agentee_core::units::{Length, trim};
+use agentee_layout::negotiate::RouteResult;
 use agentee_layout::pinswap::PinSwap;
 use agentee_layout::score::Score;
 use agentee_layout::start::Reset;
@@ -289,7 +289,7 @@ pub fn poll(ed: &mut Editor, ctx: &egui::Context, project: &Project, i: usize) {
         Kind::Idle => {}
         Kind::Route(task) => match task.poll() {
             Step::Running(task) => ed.work = Work(Kind::Route(task)),
-            Step::Done(Ok(r)) => ed.apply_route(ctx, project, i, r),
+            Step::Done(Ok(r)) => ed.apply_route(ctx, project, i, r.into_drawn()),
             Step::Done(Err(e)) => ed.note = Some(e),
             Step::Died => ed.note = Some(died("router")),
         },

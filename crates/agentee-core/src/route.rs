@@ -67,18 +67,17 @@ pub struct Unrouted {
     pub reason: String,
 }
 
-#[derive(Clone, Debug, Default, Serialize)]
-pub struct RouteResult {
-    pub connections: usize,
-    pub routed: usize,
+/// New copper, and why some connections did not get any. How many connections the copper makes is
+/// not said here, since every step that adds or drops some would have to keep the number right:
+/// `agentee_layout::negotiate::Base::measure` works it out at the end.
+#[derive(Clone, Debug, Default)]
+pub struct Drawn {
     pub tracks: Vec<RoutedTrack>,
     pub vias: Vec<RoutedVia>,
     pub failed: Vec<Unrouted>,
-    #[serde(skip)]
-    pub per_net: std::collections::HashMap<String, usize>,
 }
 
-pub fn drop_spare_vias(layout: &Layout, board: &Board, mut r: RouteResult) -> RouteResult {
+pub fn drop_spare_vias(layout: &Layout, board: &Board, mut r: Drawn) -> Drawn {
     let mut with = layout.clone();
     let (old_tracks, old_vias) = (with.tracks.len(), with.vias.len());
     let net_of = |name: &str| layout.nets.iter().position(|n| n.name == name);
@@ -182,7 +181,7 @@ fn uncovered(t: &Track, laid: &[Track]) -> Option<Vec<Vec<P>>> {
 
 /// Drops the new tracks and vias that break a rule. A track that lies on copper of its net keeps
 /// the parts that do not.
-pub fn hold_to_rules(layout: &Layout, board: &Board, mut r: RouteResult) -> RouteResult {
+pub fn hold_to_rules(layout: &Layout, board: &Board, mut r: Drawn) -> Drawn {
     let fixed: Vec<crate::layout::Via> = layout
         .vias
         .iter()
@@ -294,12 +293,6 @@ pub fn hold_to_rules(layout: &Layout, board: &Board, mut r: RouteResult) -> Rout
             None => "a via of an unknown type was dropped".to_string(),
         };
         r.failed.push(Unrouted { net: name.clone(), from: at.0, to: at.1, reason });
-        if dropped.len() == pieces.len() {
-            let lost = r.per_net.remove(&name).unwrap_or(1);
-            r.routed = r.routed.saturating_sub(lost);
-        } else {
-            r.routed = r.routed.saturating_sub(1);
-        }
     }
     let mut k = 0;
     r.tracks.retain(|_| {

@@ -30,7 +30,37 @@ fn routes_every_lna_connection_within_the_rules() {
     let r = agentee_layout::autoroute::route(&layout, &inputs.board, &all()).unwrap();
     assert_eq!(r.routed, r.connections, "{:?}", r.failed);
     assert!(r.failed.is_empty());
-    assert_eq!(r.per_net.values().sum::<usize>(), r.routed);
+}
+
+#[test]
+fn a_connection_counts_only_when_the_copper_makes_it() {
+    use agentee_layout::negotiate::{Base, Options, route_on};
+    for example in ["lna", "preamp", "hdi"] {
+        let (inputs, text, layout) = stripped_text(example, "");
+        let opts = Options::default();
+        let base = Base::new(&layout, &inputs.board, &opts).unwrap();
+        let whole = route_on(&layout, &base, &opts, &Default::default()).drawn;
+        // With nothing taken away, and with every second to sixth track or via gone.
+        for (gap, vias) in [(usize::MAX, false), (2, false), (3, false), (6, false), (1, true)] {
+            let mut drawn = whole.clone();
+            let mut k = 0;
+            let mut keep = || {
+                k += 1;
+                k % gap != 0
+            };
+            if vias {
+                drawn.vias.retain(|_| keep());
+            } else {
+                drawn.tracks.retain(|_| keep());
+            }
+            let r = base.measure(&layout, &inputs.board, drawn);
+            let after = format!("{text}\n{}", agentee_layout::routed_toml(&r));
+            let after = inputs.resolve(&after).unwrap().item;
+            let left: usize = base.nets.iter().map(|&n| after.nets[n].unrouted).sum();
+            assert_eq!(r.connections - r.routed, left, "{example}, every {gap} gone, vias {vias}");
+            assert_eq!(r.failed.is_empty(), left == 0, "{example}: {:?}", r.failed);
+        }
+    }
 }
 
 fn open(l: &Layout, net: usize) -> usize {
@@ -112,8 +142,10 @@ fn a_connection_left_over_gets_another_go() {
         grid: opts.grid,
         ..Default::default()
     };
-    let once = negotiate::route(&layout, &inputs.board, &once).unwrap();
-    let once = agentee_core::route::hold_to_rules(&layout, &inputs.board, once);
+    let base = negotiate::Base::new(&layout, &inputs.board, &once).unwrap();
+    let drawn = negotiate::route_on(&layout, &base, &once, &Default::default()).drawn;
+    let drawn = agentee_core::route::hold_to_rules(&layout, &inputs.board, drawn);
+    let once = base.measure(&layout, &inputs.board, drawn);
     assert!(r.routed > once.routed, "{} against {} in one go", r.routed, once.routed);
 }
 

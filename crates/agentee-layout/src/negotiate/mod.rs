@@ -10,7 +10,7 @@ mod spread;
 use agentee_core::board::Board;
 use agentee_core::geom::{self, P};
 use agentee_core::layout::Layout;
-use agentee_core::route::{RouteResult, RoutedTrack, RoutedVia, Unrouted};
+use agentee_core::route::{Drawn, RoutedTrack, RoutedVia, Unrouted};
 use conn::{Islands, Item, NetCopper};
 pub use grid::{Fence, Grid, Shape, ball_phase};
 pub use rules::{Need, NetRule, Rules, um};
@@ -150,12 +150,35 @@ pub struct Outcome {
     pub warm: Warm,
     pub spend: Spend,
     pub hist: Vec<f32>,
-    pub result: RouteResult,
+    pub drawn: Drawn,
     pub overlap: Vec<(usize, usize, P)>,
     pub rounds: usize,
     pub overlap_left: usize,
     /// Open connections that had a way when tracks could still overlap, so another go may join them.
     pub winnable: usize,
+}
+
+/// Copper that was measured on the board: `routed` of the `connections` that were open are made by
+/// it. Only `Base::measure` makes one, and the copper cannot change after, so the two agree.
+#[derive(Clone, Debug)]
+pub struct RouteResult {
+    pub connections: usize,
+    pub routed: usize,
+    drawn: Drawn,
+}
+
+impl RouteResult {
+    pub fn into_drawn(self) -> Drawn {
+        self.drawn
+    }
+}
+
+impl std::ops::Deref for RouteResult {
+    type Target = Drawn;
+
+    fn deref(&self) -> &Drawn {
+        &self.drawn
+    }
 }
 
 type Conflicts = (Vec<(usize, usize)>, Vec<bool>);
@@ -177,11 +200,18 @@ struct NetState {
     pads: Vec<PadRef>,
     pieces: Vec<Piece>,
     fp: Option<Footprint>,
+    /// The connections that are open. The others count as joined, which is only what the search
+    /// goes by: `Base::measure` says what the copper joins.
     failed: Vec<Unrouted>,
     needed: usize,
-    joined: usize,
     span: f64,
     mate: Option<(usize, usize)>,
+}
+
+impl NetState {
+    fn joined(&self) -> usize {
+        self.needed.saturating_sub(self.failed.len())
+    }
 }
 
 struct Env<'a> {
@@ -319,6 +349,21 @@ impl Base {
         Base::of(layout, board, opts, wanted, None)
     }
 
+    /// For joining two pads of one net, the ends of a ratsnest line, and leaving the rest of it open.
+    pub fn between(
+        layout: &Layout,
+        board: &Board,
+        opts: &Options,
+        net: usize,
+        ends: (P, P),
+    ) -> Result<Base, String> {
+        let base = Base::of(layout, board, opts, vec![net], Some(ends))?;
+        if base.copper(layout, net).is_none() {
+            return Err(format!("{}: those are not two open pads", layout.nets[net].name));
+        }
+        Ok(base)
+    }
+
     fn of(
         layout: &Layout,
         board: &Board,
@@ -371,6 +416,47 @@ impl Base {
         }
     }
 
+    /// Works out from the copper itself which of the open connections `drawn` makes.
+    pub fn measure(&self, layout: &Layout, board: &Board, mut drawn: Drawn) -> RouteResult {
+        let mut new: HashMap<&str, Vec<conn::Item>> = HashMap::new();
+        for t in &drawn.tracks {
+            let Some(l) = layout.copper.iter().position(|c| *c == t.layer) else { continue };
+            let Some(n) = layout.nets.iter().find(|n| n.name == t.net) else { continue };
+            let width = t.width.unwrap_or(n.width);
+            new.entry(&n.name).or_default().extend(conn::track_items(l, &t.points, width));
+        }
+        for v in &drawn.vias {
+            let Some(spec) = board.vias.iter().find(|s| s.name == v.via) else { continue };
+            let Some(n) = layout.nets.iter().position(|n| n.name == v.net) else { continue };
+            let via = agentee_core::layout::Via::of(spec, n, v.at, &layout.copper);
+            new.entry(&layout.nets[n].name).or_default().push(conn::via_item(layout, &via));
+        }
+        let (mut connections, mut routed) = (0, 0);
+        for &n in &self.nets {
+            let Some(copper) = self.copper(layout, n) else { continue };
+            let before = copper.pieces().len();
+            if before < 2 {
+                continue;
+            }
+            let name = layout.nets[n].name.as_str();
+            let extra = new.remove(name).unwrap_or_default();
+            let after = copper.with(layout, &self.islands, extra).pieces();
+            connections += before - 1;
+            routed += before - after.len();
+            if after.len() == 1 {
+                drawn.failed.retain(|f| f.net != name);
+            } else if drawn.failed.iter().all(|f| f.net != name) {
+                drawn.failed.push(Unrouted {
+                    net: name.to_string(),
+                    from: after[0],
+                    to: after[1],
+                    reason: "the new copper does not join them".into(),
+                });
+            }
+        }
+        RouteResult { connections, routed, drawn }
+    }
+
     pub fn terminals(&self, layout: &Layout, net: usize) -> (Vec<Terminals>, bool) {
         let c = conn::net_copper(layout, &self.islands, net);
         let mut out: Vec<Terminals> = vec![Vec::new(); c.groups];
@@ -392,22 +478,8 @@ impl Base {
 
 pub fn route(layout: &Layout, board: &Board, opts: &Options) -> Result<RouteResult, String> {
     let base = Base::new(layout, board, opts)?;
-    Ok(route_on(layout, &base, opts, &Guide::default()).result)
-}
-
-/// Joins two pads of one net, the ends of a ratsnest line, and leaves the rest of it open.
-pub fn join_pads(
-    layout: &Layout,
-    board: &Board,
-    net: usize,
-    ends: (P, P),
-) -> Result<RouteResult, String> {
-    let opts = Options::default();
-    let base = Base::of(layout, board, &opts, vec![net], Some(ends))?;
-    if base.copper(layout, net).is_none() {
-        return Err(format!("{}: those are not two open pads", layout.nets[net].name));
-    }
-    Ok(route_on(layout, &base, &opts, &Guide::default()).result)
+    let drawn = route_on(layout, &base, opts, &Guide::default()).drawn;
+    Ok(base.measure(layout, board, drawn))
 }
 
 pub fn route_on(layout: &Layout, base: &Base, opts: &Options, guide: &Guide) -> Outcome {
@@ -452,7 +524,6 @@ pub fn route_on(layout: &Layout, base: &Base, opts: &Options, guide: &Guide) -> 
             fp: None,
             failed: Vec::new(),
             needed: pad_groups - 1,
-            joined: 0,
             span: (hi[0] - lo[0]) + (hi[1] - lo[1]),
             mate: None,
         });
@@ -502,7 +573,6 @@ pub fn route_on(layout: &Layout, base: &Base, opts: &Options, guide: &Guide) -> 
             st.pieces = pieces.iter().map(|p| Piece { ms: 0.0, ..p.clone() }).collect();
             st.failed = failed.clone();
             st.dead = dead.clone();
-            st.joined = st.needed.saturating_sub(st.failed.len());
             let rule = rules.rule(st.net);
             let fp = Soft::footprint(grid, rules, &Copper::of(&st.pieces, rule, &st.pads));
             soft.apply(&fp, true);
@@ -593,7 +663,7 @@ pub fn route_on(layout: &Layout, base: &Base, opts: &Options, guide: &Guide) -> 
                 }
             }
         }
-        let joined: usize = states.iter().map(|s| s.joined).sum();
+        let joined: usize = states.iter().map(|s| s.joined()).sum();
         let needed: usize = states.iter().map(|s| s.needed).sum();
         log(format!(
             "round {round}: rerouted {}, {joined} of {needed} joined, {} nets overlap ({overlap} cells), pres {pres:.2}, {:.0} ms, {:.0} ms of work, {:.0} ms on the longest chain, {} groups, {} redone outside their fence",
@@ -760,10 +830,10 @@ pub fn route_on(layout: &Layout, base: &Base, opts: &Options, guide: &Guide) -> 
         if dropped > 0 {
             log(format!("{dropped} pieces dropped, still overlapping after the hard pass"));
         }
-        let joined: usize = states.iter().map(|s| s.joined).sum();
+        let joined: usize = states.iter().map(|s| s.joined()).sum();
         let lost: Vec<&str> = conflicted
             .iter()
-            .filter(|&&si| states[si].joined < states[si].needed)
+            .filter(|&&si| !states[si].failed.is_empty())
             .map(|&si| layout.nets[states[si].net].name.as_str())
             .collect();
         log(format!(
@@ -815,14 +885,9 @@ pub fn route_on(layout: &Layout, base: &Base, opts: &Options, guide: &Guide) -> 
     for st in states.iter_mut() {
         pair::trim_runs(st);
     }
-    let mut out = RouteResult::default();
+    let mut out = Drawn::default();
     for st in &states {
         let name = layout.nets[st.net].name.clone();
-        out.connections += st.needed;
-        out.routed += st.joined;
-        if st.joined > 0 {
-            *out.per_net.entry(name.clone()).or_default() += st.joined;
-        }
         for p in &st.pieces {
             for r in p.trimmed.as_ref().unwrap_or(&p.tracks) {
                 if r.points.len() < 2 {
@@ -852,7 +917,11 @@ pub fn route_on(layout: &Layout, base: &Base, opts: &Options, guide: &Guide) -> 
         }
         out.failed.extend(st.failed.iter().cloned());
     }
-    log(format!("{} of {} connections", out.routed, out.connections));
+    log(format!(
+        "{} of {} connections",
+        states.iter().map(|s| s.joined()).sum::<usize>(),
+        states.iter().map(|s| s.needed).sum::<usize>()
+    ));
     for f in &out.failed {
         log(format!("  failed {} at {:?}: {}", f.net, f.from, f.reason));
     }
@@ -871,7 +940,7 @@ pub fn route_on(layout: &Layout, base: &Base, opts: &Options, guide: &Guide) -> 
         warm,
         spend,
         hist: soft.hist,
-        result: out,
+        drawn: out,
         overlap: overlap_cells,
         rounds,
         overlap_left,
@@ -985,7 +1054,6 @@ fn sealed_groups(
 struct Routed {
     pieces: Vec<Piece>,
     failed: Vec<Unrouted>,
-    joined: usize,
     dead: Vec<usize>,
     failed_ms: f64,
     ripped_ms: f64,
@@ -1227,7 +1295,6 @@ fn route_one(
             r
         }
     };
-    r.joined = st.needed.saturating_sub(r.failed.len());
     let rule = env.rules.rule(st.net);
     let fp = Soft::footprint(env.grid, env.rules, &Copper::of(&r.pieces, rule, &st.pads));
     if !env.jacobi {
@@ -1511,7 +1578,6 @@ fn route_many(
         st.pops = r.pops;
         st.pieces = r.pieces;
         st.failed = r.failed;
-        st.joined = r.joined;
         st.fp = Some(fp);
     }
     out.critical_ms = if jacobi {
@@ -1846,7 +1912,6 @@ struct Saved {
     pieces: Vec<Piece>,
     fp: Option<Footprint>,
     failed: Vec<Unrouted>,
-    joined: usize,
     bad: Option<Vec<bool>>,
 }
 
@@ -1855,7 +1920,6 @@ fn save(st: &NetState) -> Saved {
         pieces: st.pieces.clone(),
         fp: st.fp.clone(),
         failed: st.failed.clone(),
-        joined: st.joined,
         bad: st.bad.clone(),
     }
 }
@@ -1870,7 +1934,6 @@ fn restore(st: &mut NetState, s: Saved, soft: &Soft) {
     st.pieces = s.pieces;
     st.fp = s.fp;
     st.failed = s.failed;
-    st.joined = s.joined;
     st.bad = s.bad;
 }
 
@@ -1881,7 +1944,6 @@ fn reroute(states: &mut [NetState], si: usize, env: &Env, pres: f32, hard: bool)
     let (r, fp) = route_one(st, env, pres, hard, old.as_ref(), partner.as_ref());
     st.pieces = r.pieces;
     st.failed = r.failed;
-    st.joined = r.joined;
     st.fp = Some(fp);
 }
 
@@ -1917,8 +1979,7 @@ fn rip_and_retry(
         .copied()
         .filter(|&si| {
             let st = &states[si];
-            st.joined < st.needed
-                && st.failed.iter().any(|f| f.reason != DEAD && f.reason != SEALED)
+            st.failed.iter().any(|f| f.reason != DEAD && f.reason != SEALED)
         })
         .collect();
     let probe_env = Env { jacobi: true, ..*env };
@@ -1977,7 +2038,7 @@ fn rip_and_retry(
         tried += 1;
         let before: usize = std::iter::once(si)
             .chain(blockers.iter().copied())
-            .map(|k| states[k].needed - states[k].joined)
+            .map(|k| states[k].failed.len())
             .sum();
         let kept: Vec<Saved> = blockers.iter().map(|&sj| save(&states[sj])).collect();
         for &sj in &blockers {
@@ -2010,7 +2071,7 @@ fn rip_and_retry(
         }
         let after: usize = std::iter::once(si)
             .chain(blockers.iter().copied())
-            .map(|k| states[k].needed - states[k].joined)
+            .map(|k| states[k].failed.len())
             .sum();
         if after < before {
             won += before - after;
@@ -2033,7 +2094,7 @@ fn fewer_vias(states: &mut [NetState], order: &[usize], env: &Env) -> usize {
     let planes = agentee_core::tie::plane_nets(env.layout);
     let mut saved = 0;
     for &si in order {
-        let before = (states[si].joined, via_total(&states[si]));
+        let before = (states[si].joined(), via_total(&states[si]));
         if before.1 == 0 || states[si].fp.is_none() || planes.contains(&states[si].net) {
             continue;
         }
@@ -2041,7 +2102,7 @@ fn fewer_vias(states: &mut [NetState], order: &[usize], env: &Env) -> usize {
         let coupled = states[si].pieces.iter().any(|p| p.coupled);
         states[si].bad = coupled.then(|| states[si].pieces.iter().map(|p| !p.coupled).collect());
         reroute(states, si, env, MAX_PRES, true);
-        let after = (states[si].joined, via_total(&states[si]));
+        let after = (states[si].joined(), via_total(&states[si]));
         if after.0 >= before.0 && after.1 < before.1 {
             saved += before.1 - after.1;
         } else {
@@ -2099,7 +2160,6 @@ fn drop_overlaps(
             }
         }
         st.pieces = keep;
-        st.joined = st.needed.saturating_sub(st.failed.len());
         let fp =
             Soft::footprint(grid, rules, &Copper::of(&st.pieces, rules.rule(st.net), &st.pads));
         soft.apply(&fp, true);
@@ -2304,7 +2364,6 @@ fn route_net(
     let mut pieces: Vec<Piece> = Vec::new();
     let mut failed = Vec::new();
     let mut dead = Vec::new();
-    let mut joined = 0;
     let mut failed_ms = 0.0;
     while !rest.is_empty() {
         let k = (0..rest.len()).min_by(|&i, &j| best[i].0.total_cmp(&best[j].0)).unwrap();
@@ -2346,7 +2405,6 @@ fn route_net(
                 }
                 pieces.push(piece);
                 tree.push(g);
-                joined += 1;
             }
             Err(reason) => {
                 if reason != DEFERRED {
@@ -2358,7 +2416,7 @@ fn route_net(
             }
         }
     }
-    Routed { pieces, failed, joined, dead, failed_ms, ..Default::default() }
+    Routed { pieces, failed, dead, failed_ms, ..Default::default() }
 }
 
 #[allow(clippy::too_many_arguments)]

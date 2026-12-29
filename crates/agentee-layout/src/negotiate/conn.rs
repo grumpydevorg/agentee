@@ -1,7 +1,7 @@
 use super::grid::{Shape, touch};
 use super::rules::Hole;
 use agentee_core::geom::{self, P};
-use agentee_core::layout::{Layout, ViaSource, ZoneFill};
+use agentee_core::layout::{Layout, Via, ViaSource, ZoneFill};
 use std::collections::HashMap;
 
 #[derive(Clone, Debug)]
@@ -125,6 +125,20 @@ impl NetCopper {
         !self.has_pad(g) && items.into_iter().any(|i| self.group.get(i) == Some(&g))
     }
 
+    /// A point of each piece that holds a pad. These are the pieces that have to end up joined.
+    pub fn pieces(&self) -> Vec<P> {
+        let mut seen = vec![false; self.groups];
+        let mut out = Vec::new();
+        for (it, &g) in self.items.iter().zip(&self.group) {
+            if let Item::Pad { centre, .. } = it
+                && !std::mem::replace(&mut seen[g], true)
+            {
+                out.push(*centre);
+            }
+        }
+        out
+    }
+
     pub fn has_pad(&self, g: usize) -> bool {
         self.items.iter().zip(&self.group).any(|(it, &k)| k == g && matches!(it, Item::Pad { .. }))
     }
@@ -156,6 +170,16 @@ fn find(p: &mut [usize], i: usize) -> usize {
     r
 }
 
+pub fn track_items(layer: usize, points: &[P], width: f64) -> impl Iterator<Item = Item> + '_ {
+    points.windows(2).map(move |w| Item::Seg { layer, shape: Shape::Seg(w[0], w[1], width / 2.0) })
+}
+
+pub fn via_item(layout: &Layout, v: &Via) -> Item {
+    let layers =
+        v.layers.iter().filter_map(|n| layout.copper.iter().position(|c| c == n)).collect();
+    Item::Via { at: v.at, r: v.diameter / 2.0, hole: Hole::of(v, &layout.copper), layers }
+}
+
 pub fn net_copper(layout: &Layout, islands: &Islands, net: usize) -> NetCopper {
     let layer_of = |n: &str| layout.copper.iter().position(|c| c == n);
     let mut items: Vec<Item> = Vec::new();
@@ -185,17 +209,13 @@ pub fn net_copper(layout: &Layout, islands: &Islands, net: usize) -> NetCopper {
     }
     for t in layout.tracks.iter().filter(|t| t.net == net) {
         let Some(l) = layer_of(&t.layer) else { continue };
-        for w in t.points.windows(2) {
-            items.push(Item::Seg { layer: l, shape: Shape::Seg(w[0], w[1], t.width / 2.0) });
-            part_of.push(None);
-        }
+        items.extend(track_items(l, &t.points, t.width));
+        part_of.resize(items.len(), None);
     }
     for v in
         layout.vias.iter().filter(|v| v.net == net && !matches!(v.source, ViaSource::Stitch(_)))
     {
-        let layers: Vec<usize> = v.layers.iter().filter_map(|c| layer_of(c)).collect();
-        let hole = Hole::of(v, &layout.copper);
-        items.push(Item::Via { at: v.at, r: v.diameter / 2.0, hole, layers });
+        items.push(via_item(layout, v));
         part_of.push(None);
     }
     let solid = items.len();

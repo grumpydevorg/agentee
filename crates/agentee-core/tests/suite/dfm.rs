@@ -1503,9 +1503,7 @@ fn doubled_tracks_of_a_net_are_joined_and_not_dropped() {
         points: points.to_vec(),
     };
     for (first, second) in [(None, None), (Some(0.5), None), (None, Some(0.5))] {
-        let r = agentee_core::route::RouteResult {
-            connections: 2,
-            routed: 2,
+        let r = agentee_core::route::Drawn {
             tracks: vec![
                 new(first, &[[6.0, 5.0], [9.0, 5.0], [9.0, 9.0]]),
                 new(second, &[[6.0, 5.0], [14.0, 5.0]]),
@@ -1513,7 +1511,7 @@ fn doubled_tracks_of_a_net_are_joined_and_not_dropped() {
             ..Default::default()
         };
         let r = agentee_core::route::hold_to_rules(layout, board, r);
-        assert_eq!((r.routed, r.failed.len()), (2, 0), "{first:?}, {second:?}: {:?}", r.failed);
+        assert!(r.failed.is_empty(), "{first:?}, {second:?}: {:?}", r.failed);
         let length: f64 = r
             .tracks
             .iter()
@@ -1526,9 +1524,7 @@ fn doubled_tracks_of_a_net_are_joined_and_not_dropped() {
         net: "B".into(),
         ..new(None, &[[8.0, 7.0], [10.0, 7.0]])
     };
-    let r = agentee_core::route::RouteResult {
-        connections: 3,
-        routed: 3,
+    let r = agentee_core::route::Drawn {
         tracks: vec![
             across,
             new(None, &[[6.0, 5.0], [9.0, 5.0], [9.0, 9.0]]),
@@ -2175,8 +2171,8 @@ fn a_routed_via_onto_copper_the_net_already_joins_is_not_kept() {
         .concat(),
     );
     let (l, b) = (&p.layouts[0].item, &p.boards[0].item);
-    use agentee_core::route::{RouteResult, RoutedTrack, RoutedVia};
-    let r = RouteResult {
+    use agentee_core::route::{Drawn, RoutedTrack, RoutedVia};
+    let r = Drawn {
         tracks: vec![RoutedTrack {
             net: "A".into(),
             layer: "B.Cu".into(),

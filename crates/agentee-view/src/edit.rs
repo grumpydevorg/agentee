@@ -3,7 +3,7 @@ use crate::task::{Step, Task};
 use agentee_core::geom::{self, P, Transform};
 use agentee_core::layout::{Layout, Track, TrackSource, Via, ViaSource};
 use agentee_core::project::{Entry, LayoutInputs, Project};
-use agentee_core::route::RouteResult;
+use agentee_core::route::Drawn;
 use agentee_core::units::{Length, Point};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -600,7 +600,7 @@ impl Editor {
         match agentee_core::tie::tie(self.layout(project, i), &inputs.board, nets) {
             Ok(t) => {
                 let failed = t.failed.len();
-                let r = RouteResult { tracks: t.tracks, vias: t.vias, ..Default::default() };
+                let r = Drawn { tracks: t.tracks, vias: t.vias, ..Default::default() };
                 self.apply_route(ctx, project, i, r);
                 self.note = Some(format!(
                     "{} pads tied, {} had a via already{}",
@@ -618,7 +618,7 @@ impl Editor {
         ctx: &egui::Context,
         project: &Project,
         i: usize,
-        r: RouteResult,
+        r: Drawn,
     ) {
         self.note = r.failed.first().map(|f| format!("{}: {}", f.net, f.reason));
         if r.tracks.is_empty() && r.vias.is_empty() {

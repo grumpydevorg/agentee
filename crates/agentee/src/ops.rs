@@ -1229,7 +1229,7 @@ pub fn tie(p: &Project, name: &str, nets: &[String], write: bool) -> Result<Valu
     let board = p.boards.iter().find(|b| b.name == entry.item.board).ok_or("board is missing")?;
     let r = agentee_core::tie::tie(&entry.item, &board.item, nets)?;
     if write {
-        let routed = agentee_core::route::RouteResult {
+        let routed = agentee_core::route::Drawn {
             tracks: r.tracks.clone(),
             vias: r.vias.clone(),
             ..Default::default()
@@ -1249,7 +1249,7 @@ pub fn tie(p: &Project, name: &str, nets: &[String], write: bool) -> Result<Valu
 fn append_route(
     path: &Path,
     header: &str,
-    result: &agentee_core::route::RouteResult,
+    result: &agentee_core::route::Drawn,
 ) -> Result<(), String> {
     let mut file = std::fs::OpenOptions::new()
         .append(true)
@@ -1259,7 +1259,7 @@ fn append_route(
         .map_err(|e| e.to_string())
 }
 
-fn route_text(header: &str, result: &agentee_core::route::RouteResult) -> String {
+fn route_text(header: &str, result: &agentee_core::route::Drawn) -> String {
     if result.tracks.is_empty() && result.vias.is_empty() {
         return String::new();
     }
@@ -1818,11 +1818,12 @@ pub fn testpoints(root: &Path, name: &str, o: &TestpointOptions) -> Result<Value
         v.dedup();
         v
     };
-    let routed = if route_nets.is_empty() {
-        agentee_core::route::RouteResult::default()
+    let (connections, joined, routed) = if route_nets.is_empty() {
+        Default::default()
     } else {
         let opts = agentee_core::route::RouteOptions { nets: route_nets, ..Default::default() };
-        agentee_layout::autoroute::route(&layout, board, &opts)?
+        let r = agentee_layout::autoroute::route(&layout, board, &opts)?;
+        (r.connections, r.routed, r.into_drawn())
     };
     append_route(&path, "agentee testpoints routes", &routed)?;
 
@@ -1925,8 +1926,8 @@ pub fn testpoints(root: &Path, name: &str, o: &TestpointOptions) -> Result<Value
     out["placed"] = json!(listed(&placed));
     out["failed"] = json!(failed);
     out["library"] = json!(library);
-    out["connections"] = json!(routed.connections);
-    out["routed"] = json!(routed.routed);
+    out["connections"] = json!(connections);
+    out["routed"] = json!(joined);
     out["tracks"] = json!(routed.tracks.len());
     out["vias"] = json!(routed.vias.len());
     out["unrouted"] = json!(routed.failed);

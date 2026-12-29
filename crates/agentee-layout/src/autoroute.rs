@@ -1,21 +1,16 @@
-use crate::negotiate;
+use crate::negotiate::{self, RouteResult};
 use agentee_core::board::Board;
 use agentee_core::geom::P;
 use agentee_core::layout::{Layout, Track, TrackSource, Via};
 use agentee_core::neck::{NeckOptions, neck};
-use agentee_core::route::{self, RouteOptions, RouteResult, RoutedTrack};
+use agentee_core::route::{self, Drawn, RouteOptions, RoutedTrack};
 
-fn held(layout: &Layout, board: &Board, r: RouteResult) -> RouteResult {
+fn held(layout: &Layout, board: &Board, r: Drawn) -> Drawn {
     route::drop_spare_vias(layout, board, route::hold_to_rules(layout, board, r))
 }
 
 /// Narrows the new tracks of `net` where they enter a pad that is too small for them.
-fn necked(
-    layout: &Layout,
-    board: &Board,
-    net: usize,
-    mut r: RouteResult,
-) -> Result<RouteResult, String> {
+fn necked(layout: &Layout, board: &Board, net: usize, mut r: Drawn) -> Result<Drawn, String> {
     let name = &layout.nets[net].name;
     let mut with = layout.clone();
     let first = with.tracks.len();
@@ -59,7 +54,11 @@ pub fn join_pads(
     net: usize,
     ends: (P, P),
 ) -> Result<RouteResult, String> {
-    necked(layout, board, net, held(layout, board, negotiate::join_pads(layout, board, net, ends)?))
+    let opts = negotiate::Options::default();
+    let base = negotiate::Base::between(layout, board, &opts, net, ends)?;
+    let out = negotiate::route_on(layout, &base, &opts, &Default::default());
+    let drawn = necked(layout, board, net, held(layout, board, out.drawn))?;
+    Ok(base.measure(layout, board, drawn))
 }
 
 pub fn route(layout: &Layout, board: &Board, opts: &RouteOptions) -> Result<RouteResult, String> {
@@ -78,13 +77,13 @@ pub fn route(layout: &Layout, board: &Board, opts: &RouteOptions) -> Result<Rout
     };
     let base = negotiate::Base::new(layout, board, &n)?;
     let mut guide = negotiate::Guide::default();
-    let mut best: Option<RouteResult> = None;
-    for _ in 0..=MORE_GOES {
-        let out = negotiate::route_on(layout, &base, &n, &guide);
-        let r = held(layout, board, out.result);
-        if best.as_ref().is_none_or(|b| r.routed > b.routed) {
-            best = Some(r);
-        }
+    let go = |guide: &negotiate::Guide| {
+        let mut out = negotiate::route_on(layout, &base, &n, guide);
+        let drawn = held(layout, board, std::mem::take(&mut out.drawn));
+        (base.measure(layout, board, drawn), out)
+    };
+    let (mut best, mut out) = go(&guide);
+    for _ in 0..MORE_GOES {
         if out.winnable == 0 || out.winnable > MOST_LEFT {
             break;
         }
@@ -92,6 +91,11 @@ pub fn route(layout: &Layout, board: &Board, opts: &RouteOptions) -> Result<Rout
         // the crowded places stay as dear as they had become.
         guide =
             negotiate::Guide { hist: Some(out.hist), warm: Some(out.warm), ..Default::default() };
+        let r;
+        (r, out) = go(&guide);
+        if r.routed > best.routed {
+            best = r;
+        }
     }
-    Ok(best.unwrap_or_default())
+    Ok(best)
 }
