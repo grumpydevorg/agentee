@@ -192,8 +192,7 @@ pub fn unrouted(
     };
     let mut d = agentee_core::diag::Diags::new(&file.name);
     file.resolve(&cx, &mut d);
-    Ok(d
-        .list
+    Ok(d.list
         .iter()
         .filter(|d| d.rule.as_deref() == Some("unrouted"))
         .filter(|d| d.severity == agentee_core::diag::Severity::Error)
