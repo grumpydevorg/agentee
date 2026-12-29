@@ -38,7 +38,7 @@ impl Default for Fixture<'_> {
 fn load(f: &Fixture) -> Project {
     static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let k = N.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-    let dir = std::env::temp_dir().join(format!("agentee-drc-{}-{k}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("agentee-dfm-{}-{k}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("symbols")).unwrap();
     std::fs::create_dir_all(dir.join("footprints")).unwrap();
