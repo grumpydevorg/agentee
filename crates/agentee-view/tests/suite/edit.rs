@@ -440,3 +440,55 @@ fn a_new_layout_comes_with_every_part_placed() {
     assert!(unplaced.is_empty(), "{unplaced:?}");
     assert!(agentee_view::newlayout::create(&p, &dir, &form).is_err(), "names stay unique");
 }
+
+#[test]
+fn the_vias_of_a_split_row_are_numbered_as_in_the_file() {
+    use agentee_core::layout::{Layout, ViaSource};
+    use agentee_view::edit::Editor;
+    let numbers = |l: &Layout| {
+        let mut v: Vec<String> =
+            l.vias.iter().map(|v| format!("{:?} {:.3?} {}", v.source, v.at, v.net)).collect();
+        v.sort();
+        v
+    };
+    let ctx = egui::Context::default();
+    let dir = lna();
+    let path = dir.join("lna.pcb.toml");
+    let row = |x: f64| {
+        format!("[[vias]]\nnet = \"GND\"\nat = [{x}, 1.0]\ncount = 5\npitch = [0.0, 1.0]\n\n")
+    };
+    // One row drawn by hand and one in the section of the layout engine, with other vias after each.
+    let rows = format!("{}# plan route\n{}# end plan route\n\n[[vias]]", row(1.0), row(2.0));
+    let text = std::fs::read_to_string(&path).unwrap().replacen("[[vias]]", &rows, 1);
+    for index in [0, 1] {
+        for k in 0..5 {
+            for how in ["delete", "move", "set"] {
+                std::fs::write(&path, &text).unwrap();
+                let p = Project::load(&dir).unwrap();
+                let mut e = Editor::open(&p, 0).unwrap();
+                let source = ViaSource::File { index, k };
+                let v = e.layout(&p, 0).vias.iter().find(|v| v.source == source).unwrap().clone();
+                match how {
+                    "delete" => e.delete_via(&ctx, &p, 0, source, v.at),
+                    "move" => e.move_via(&ctx, &p, 0, source, v.at, [v.at[0] + 0.5, v.at[1]]),
+                    _ => e.set_via(&ctx, &p, 0, source, v.at, v.net, Some(v.name.clone())),
+                }
+                let shown = numbers(e.layout(&p, 0));
+                assert_ne!(shown, numbers(&p.layouts[0].item), "{how} {source:?} did nothing");
+                e.save().unwrap();
+                let saved = Project::load(&dir).unwrap();
+                assert_eq!(shown, numbers(&saved.layouts[0].item), "{how} {source:?}");
+                let file = std::fs::read_to_string(&path).unwrap();
+                let engine = file.split("# plan route").nth(1).unwrap();
+                let engine = engine.split("# end plan route").next().unwrap();
+                let left = if index == 1 { 4 } else { 5 };
+                let count: i64 = engine
+                    .split("[[vias]]")
+                    .skip(1)
+                    .map(|t| t.split("count = ").nth(1).map_or(1, |c| c[..1].parse().unwrap()))
+                    .sum();
+                assert_eq!(count, left, "{how} {source:?}: {engine}");
+            }
+        }
+    }
+}

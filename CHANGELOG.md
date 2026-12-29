@@ -22,6 +22,8 @@ All notable changes to agentee are listed here. The format follows
 - `layout` lists the connections it left open, naming the pads.
 - `route` and `layout` no longer leave a small pad open because a track of another net lies across
   its only way out; that track moves.
+- `agentee view`: taking a via out of the middle of a row no longer makes the next edit hit another
+  via.
 
 ## [0.6.0] - 2026-12-28
 

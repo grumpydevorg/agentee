@@ -1043,7 +1043,7 @@ impl Editor {
                 if count <= 1 {
                     return None;
                 }
-                let tail = (k > 0 && k + 1 < count).then_some(entries);
+                let tail = (k > 0 && k + 1 < count).then_some(index + 1);
                 Some(Detach { index: entries + tail.is_some() as usize, tail })
             }
             ViaSource::Fanout(_) | ViaSource::Stitch(_) => {
@@ -1110,10 +1110,8 @@ fn locked_of(doc: &DocumentMut, reference: &str) -> bool {
 
 fn renumber_split(l: &mut Layout, index: usize, k: u32, tail: Option<usize>) {
     for v in &mut l.vias {
-        if let ViaSource::File { index: x, k: j } = &mut v.source
-            && *x == index
-            && *j > k
-        {
+        let ViaSource::File { index: x, k: j } = &mut v.source else { continue };
+        if *x == index && *j > k {
             match (k, tail) {
                 (0, _) => *j -= 1,
                 (_, Some(t)) => {
@@ -1122,6 +1120,8 @@ fn renumber_split(l: &mut Layout, index: usize, k: u32, tail: Option<usize>) {
                 }
                 _ => {}
             }
+        } else if *x > index && tail.is_some() {
+            *x += 1;
         }
     }
 }
@@ -1375,7 +1375,8 @@ fn split_array(doc: &mut DocumentMut, index: usize, k: usize) -> Result<(), Stri
         tail.insert("at", Item::Value(point(shifted(k + 1))));
         set_count(&mut tail, after);
         tail.decor_mut().clear();
-        vias.push(tail);
+        // It has the place of the first half in the file, so it follows it there too.
+        vias.insert(index + 1, tail);
     }
     Ok(())
 }
@@ -1425,6 +1426,22 @@ mod tests {
         assert_eq!(v.get(0).unwrap()["count"].as_integer(), Some(2));
         assert_eq!(read_point(v.get(1).unwrap().get("at")), Some([3.0, 0.0]));
         assert_eq!(v.get(1).unwrap()["count"].as_integer(), Some(2));
+    }
+
+    #[test]
+    fn a_split_array_is_numbered_as_in_the_file() {
+        let row = "[[vias]]\nnet = \"GND\"\nat = [0.0, 0.0]\ncount = 5\npitch = [1.0, 0.0]\n";
+        let mut d = doc(&format!("{row}\n[[vias]]\nnet = \"VCC\"\nat = [9.0, 9.0]\n"));
+        split_array(&mut d, 0, 2).unwrap();
+        let order = |d: &DocumentMut| -> Vec<Option<P>> {
+            d["vias"]
+                .as_array_of_tables()
+                .unwrap()
+                .iter()
+                .map(|t| read_point(t.get("at")))
+                .collect()
+        };
+        assert_eq!(order(&d), order(&doc(&d.to_string())), "{d}");
     }
 
     #[test]
