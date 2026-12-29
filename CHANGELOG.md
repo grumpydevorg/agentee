@@ -23,7 +23,8 @@ All notable changes to agentee are listed here. The format follows
 - `route connection` in `agentee view` no longer puts a microvia on a buried via, or on one that is not filled.
 - `route` and `layout` fail when none of the vias of a net's class, or none named with `--via`, can be drilled in the lamination, instead of taking another via of the board.
 - `check` reports two boards, schematics or layouts of the same name as an error, since only the first is ever used.
-- A layout that places a sheet of another design by itself gets the electrical checks of that sheet as a whole design.
+- `check` holds a layout that places a sheet of another design by itself to the electrical checks of
+  a whole design, and `fab` refuses it when they find an error.
 - `agentee view` runs one job at a time and takes no edits while the placer or the layout engine works out a new layout.
 
 ### Fixed
@@ -56,6 +57,8 @@ All notable changes to agentee are listed here. The format follows
 - `check` reports schematics that include each other in a loop; the parts of one were left out in silence.
 - `check` reports a net named twice in a schematic that has sheets; the two were joined in silence.
 - `pinswap` writes only the schematics of its own design, not others in the project with a part of the same name.
+- `testpoints` finds a net on a sheet that two designs share, and puts the new part on the first
+  sheet, in the order they are named, that has the net.
 - A pin swap that `agentee view` cannot write to the schematic shows as a failure.
 - Saving in `agentee view` no longer overwrites a layout file that changed on disk; it asks which version to keep.
 - A layout engine or placer result no longer hides a change made to the file while it ran.

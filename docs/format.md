@@ -1098,6 +1098,9 @@ class, may be on another sheet);
 the top schematic runs every check on the joined design and draws the sheets stacked top to
 bottom. The top file may hold parts and nets of its own too.
 
+A layout can also place one sheet by itself. Nothing else drives or feeds its nets there, so the
+layout reports what the checks of a whole design find in that sheet.
+
 Check reports pins in two nets, pins in no net, single-pin nets, hand wires that miss a pin or
 touch another net's pin, overlapping parts, footprints whose pads do not cover the symbol's pins,
 the electrical rules below, and signal levels when `rails` is set.

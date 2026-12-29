@@ -184,13 +184,15 @@ fn flatten(
 
 fn includes(file: &SchematicFile, all: &[(PathBuf, SchematicFile)]) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
-    let mut open: Vec<&String> = file.sheets.iter().collect();
+    let mut open: Vec<&String> = file.sheets.iter().rev().collect();
     while let Some(name) = open.pop() {
         if out.contains(name) {
             continue;
         }
         out.push(name.clone());
-        open.extend(all.iter().filter(|(_, s)| &s.name == name).flat_map(|(_, s)| &s.sheets));
+        open.extend(
+            all.iter().filter(|(_, s)| &s.name == name).flat_map(|(_, s)| s.sheets.iter().rev()),
+        );
     }
     out
 }

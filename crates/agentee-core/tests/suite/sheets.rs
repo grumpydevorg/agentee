@@ -44,7 +44,8 @@ fn a_design_is_its_schematic_and_every_sheet_below_it() {
     let p = load(
         "design",
         &[
-            ("top", "name = \"top\"\nsheets = [\"mid\"]\n"),
+            ("top", "name = \"top\"\nsheets = [\"mid\", \"side\"]\n"),
+            ("side", "name = \"side\"\n"),
             ("mid", "name = \"mid\"\nsheets = [\"low\"]\n"),
             ("low", "name = \"low\"\n"),
             ("other", "name = \"other\"\n"),
@@ -54,7 +55,7 @@ fn a_design_is_its_schematic_and_every_sheet_below_it() {
         let paths = p.design_files(root);
         paths.iter().map(|f| f.file_name().unwrap().to_str().unwrap().to_string()).collect()
     };
-    assert_eq!(files("top"), ["top.sch.toml", "mid.sch.toml", "low.sch.toml"]);
+    assert_eq!(files("top"), ["top.sch.toml", "mid.sch.toml", "low.sch.toml", "side.sch.toml"]);
     assert_eq!(files("other"), ["other.sch.toml"]);
 }
 
