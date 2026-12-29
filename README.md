@@ -3,7 +3,7 @@
 # agentee
 
 > This is a modified copy of [v0l/agentee](https://github.com/v0l/agentee) by Kieran Harkin, not
-> the official version. The changes since 0.6.0 (02ee55e, December 2026) are under Unreleased in
+> the official version. The changes since 0.6.0 (December 2026) are under Unreleased in
 > [CHANGELOG.md](CHANGELOG.md). `master` is the original, `fixes` adds fixes meant for it, and
 > `main` adds new features to those.
 

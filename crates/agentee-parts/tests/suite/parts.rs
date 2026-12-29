@@ -823,88 +823,6 @@ fn empty_lib() -> agentee_parts::library::Library {
 }
 
 #[test]
-fn your_own_stock_covers_the_need_so_nothing_is_ordered() {
-    use agentee_parts::library::{Entry, Library, PartFile, Stock};
-    use std::path::PathBuf;
-    let part = PartFile {
-        role: "regulator".into(),
-        mpn: Some("LM5164DDAR".into()),
-        manufacturer: None,
-        lcsc: None,
-        value: None,
-        rating: None,
-        pins: None,
-        preferred: false,
-        generic: false,
-        tags: vec![],
-        notes: String::new(),
-        symbol: "x.sym.toml".into(),
-        footprint: None,
-        model: None,
-        added: None,
-        datasheet: None,
-        files: vec![],
-        stock: vec![Stock {
-            distributor: "home".into(),
-            sku: "LM5164DDAR".into(),
-            stock: 0,
-            currency: String::new(),
-            breaks: vec![],
-            min: 1,
-            mult: 1,
-            lifecycle: None,
-            url: None,
-            checked: "2026-01-01".into(),
-            own: 5,
-            bin: None,
-        }],
-        reflow: None,
-    };
-    let e = Entry {
-        name: "LM5164DDAR".into(),
-        dir: PathBuf::from("/nonexistent"),
-        scope: "global".into(),
-        part,
-        symbol_name: None,
-        footprint_name: None,
-        pin_count: None,
-    };
-    let lib =
-        Library { dirs: vec![], entries: vec![e], config: Default::default(), errors: vec![] };
-    let lines = vec![
-        BomLine {
-            refs: vec!["U1".into(), "U2".into()],
-            value: "LM5164".into(),
-            mpn: Some("LM5164DDAR".into()),
-            ..Default::default()
-        },
-        BomLine {
-            refs: (1..=10).map(|n| format!("U{n}")).collect(),
-            value: "LM5164".into(),
-            mpn: Some("LM5164DDAR".into()),
-            ..Default::default()
-        },
-    ];
-    let mouser = Fake { name: "Mouser", parts: vec![], search: vec![] };
-    let r = report(&lines, &[&mouser], &Options::default(), &lib);
-    assert_eq!(r.lines[0].self_stock, Some(5));
-    assert!(
-        r.lines[0].notes.iter().any(|n| n.contains("covered by your own stock")),
-        "{:?}",
-        r.lines[0].notes
-    );
-    assert!(
-        r.lines[1].notes.iter().any(|n| n.contains("short of the 10 needed")),
-        "{:?}",
-        r.lines[1].notes
-    );
-    let (rows, _) =
-        agentee_parts::order::plan(agentee_parts::order::items(&lines, 1, false, &lib), &[&mouser]);
-    assert_eq!(rows[0].status("Mouser"), "in your own stock (5)");
-    assert_eq!(rows[0].elsewhere(), "in your own stock (5)");
-}
-
-#[test]
 fn the_order_sheet_orders_only_what_the_shelf_does_not_cover() {
     use agentee_parts::library::{Entry, Library, PartFile, Stock};
     use std::path::PathBuf;
@@ -972,8 +890,22 @@ fn the_order_sheet_orders_only_what_the_shelf_does_not_cover() {
         parts: vec![offer("Mouser", "732-LM5164", "LM5164DDAR", 100, &[(1, 0.5)], &[])],
         search: vec![],
     };
+    let empty = Fake { name: "Mouser", parts: vec![], search: vec![] };
+    let r = report(&lines, &[&empty], &Options::default(), &lib);
+    assert_eq!(r.lines[0].self_stock, Some(5));
+    assert!(
+        r.lines[0].notes.iter().any(|n| n.contains("covered by your own stock")),
+        "{:?}",
+        r.lines[0].notes
+    );
+    assert!(
+        r.lines[1].notes.iter().any(|n| n.contains("short of the 10 needed")),
+        "{:?}",
+        r.lines[1].notes
+    );
     let (rows, _) =
         agentee_parts::order::plan(agentee_parts::order::items(&lines, 1, false, &lib), &[&mouser]);
+    assert_eq!(rows[0].elsewhere(), "in your own stock (5)");
     assert_eq!(rows[0].buy_qty(), 0);
     assert_eq!(rows[0].status("Mouser"), "in your own stock (5)");
     assert_eq!(rows[1].buy_qty(), 5);
