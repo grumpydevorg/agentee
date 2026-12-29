@@ -1257,17 +1257,24 @@ pub(crate) fn pt(q: P) -> String {
     format!("[{}, {}]", fmt(q[0]), fmt(q[1]))
 }
 
+/// A name as a TOML string, whatever characters it has.
+pub fn quoted(s: &str) -> String {
+    toml_edit::Value::from(s).to_string()
+}
+
 pub(crate) fn track_toml(net: &str, layer: &str, width: Option<f64>, points: &[P]) -> String {
     let pts: Vec<String> = points.iter().map(|q| pt(*q)).collect();
     let w = width.map(|w| format!("width = {}\n", fmt(w))).unwrap_or_default();
     format!(
-        "\n[[tracks]]\nnet = \"{net}\"\nlayer = \"{layer}\"\n{w}points = [{}]\n",
+        "\n[[tracks]]\nnet = {}\nlayer = {}\n{w}points = [{}]\n",
+        quoted(net),
+        quoted(layer),
         pts.join(", ")
     )
 }
 
 pub(crate) fn via_toml(net: &str, at: P, via: &str) -> String {
-    format!("\n[[vias]]\nnet = \"{net}\"\nat = {}\nvia = \"{via}\"\n", pt(at))
+    format!("\n[[vias]]\nnet = {}\nat = {}\nvia = {}\n", quoted(net), pt(at), quoted(via))
 }
 
 pub fn routed_toml(r: &agentee_core::route::RouteResult) -> String {

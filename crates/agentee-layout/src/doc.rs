@@ -46,12 +46,20 @@ impl Section {
     fn toml(&self) -> String {
         let mut t = String::new();
         for s in &self.stitching {
-            let fence: Vec<String> = s.fence.iter().map(|n| format!("\"{n}\"")).collect();
-            t += &format!("\n[[stitching]]\nnet = \"{}\"\nfence = [{}]\n", s.net, fence.join(", "));
+            let fence: Vec<String> = s.fence.iter().map(|n| crate::quoted(n)).collect();
+            t += &format!(
+                "\n[[stitching]]\nnet = {}\nfence = [{}]\n",
+                crate::quoted(&s.net),
+                fence.join(", ")
+            );
         }
         for z in &self.zones {
-            let layers: Vec<String> = z.layers.iter().map(|l| format!("\"{l}\"")).collect();
-            t += &format!("\n[[zones]]\nnet = \"{}\"\nlayers = [{}]\n", z.net, layers.join(", "));
+            let layers: Vec<String> = z.layers.iter().map(|l| crate::quoted(l)).collect();
+            t += &format!(
+                "\n[[zones]]\nnet = {}\nlayers = [{}]\n",
+                crate::quoted(&z.net),
+                layers.join(", ")
+            );
             if let Some(p) = z.priority {
                 t += &format!("priority = {p}\n");
             }
@@ -474,5 +482,25 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn names_with_quotes_and_backslashes_come_back_as_they_were() {
+        let name = "A\"B\\C'D";
+        let q = crate::quoted(name);
+        let mut s: Section = toml::from_str(&format!(
+            "[[zones]]\nnet = {q}\nlayers = [{q}]\n[[stitching]]\nnet = {q}\nfence = [{q}]\n"
+        ))
+        .unwrap();
+        s.track(name, name, Some(0.2), &[[0.0, 0.0], [1.0, 0.0]]);
+        s.via(name, [1.0, 0.0], name);
+        let back: Section = toml::from_str(&s.toml()).unwrap();
+        assert_eq!((back.tracks[0].net.as_str(), back.tracks[0].layer.as_str()), (name, name));
+        assert_eq!((back.vias[0].net.as_str(), back.vias[0].via.as_deref()), (name, Some(name)));
+        assert_eq!((back.zones[0].net.as_str(), back.zones[0].layers[0].as_str()), (name, name));
+        assert_eq!(
+            (back.stitching[0].net.as_str(), back.stitching[0].fence[0].as_str()),
+            (name, name)
+        );
     }
 }
