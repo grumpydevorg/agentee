@@ -655,7 +655,7 @@ impl Editor {
             |l, inputs| {
                 for (k, t) in r.tracks.iter().enumerate() {
                     let Some(net) = net_index(l, &t.net) else { continue };
-                    let width = t.width.unwrap_or(l.nets[net].width);
+                    let width = t.width.unwrap_or_else(|| l.nets[net].width_on(&t.layer));
                     push_track(l, first_track + k, net, &t.layer, t.points.clone(), width);
                 }
                 for (k, v) in r.vias.iter().enumerate() {
@@ -806,7 +806,6 @@ impl Editor {
     ) {
         let l = self.layout(project, i);
         let name = l.nets[net].name.clone();
-        let default_width = l.nets[net].width;
         self.commit(
             ctx,
             project,
@@ -822,20 +821,12 @@ impl Editor {
                 };
                 Ok(())
             },
-            |l, inputs| {
-                let class = l.nets[net].class.clone();
+            |l, _| {
+                let width = width.unwrap_or_else(|| l.nets[net].width_on(layer));
                 if let Some(t) = track_mut(l, track) {
                     t.net = net;
                     t.layer = layer.to_string();
-                    t.width = width.unwrap_or_else(|| {
-                        inputs
-                            .board
-                            .netclasses
-                            .iter()
-                            .find(|c| c.name == class)
-                            .map(|c| c.width_on(layer).to_mm())
-                            .unwrap_or(default_width)
-                    });
+                    t.width = width;
                 }
             },
         );
@@ -1032,7 +1023,6 @@ impl Editor {
             return;
         }
         let name = self.layout(project, i).nets[net].name.clone();
-        let width = self.layout(project, i).nets[net].width;
         let reach: Vec<(P, Vec<String>)> = vias
             .iter()
             .map(|v| {
@@ -1073,13 +1063,7 @@ impl Editor {
             },
             |l, inputs| {
                 for (k, (layer, pts)) in runs.iter().enumerate() {
-                    let w = inputs
-                        .board
-                        .netclasses
-                        .iter()
-                        .find(|c| c.name == class)
-                        .map(|c| c.width_on(layer).to_mm())
-                        .unwrap_or(width);
+                    let w = l.nets[net].width_on(layer);
                     push_track(l, first_track + k, net, layer, pts.clone(), w);
                 }
                 for (k, (v, n)) in vias.iter().zip(&names).enumerate() {

@@ -46,7 +46,7 @@ pub fn spread(layout: &Layout, base: &Base, tracks: &mut [RoutedTrack]) -> Vec<(
     let mut anchors: Vec<(usize, P, f64)> = Vec::new();
     for t in tracks.iter() {
         if let (Some(n), Some(a), Some(b)) = (net_of(&t.net), t.points.first(), t.points.last()) {
-            let h = t.width.unwrap_or(layout.nets[n].width) / 2.0;
+            let h = t.width_in(&layout.nets) / 2.0;
             anchors.push((n, *a, h));
             anchors.push((n, *b, h));
         }

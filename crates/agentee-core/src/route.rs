@@ -3,7 +3,7 @@
 
 use crate::board::Board;
 use crate::geom::P;
-use crate::layout::{Layout, Track, glob};
+use crate::layout::{Layout, LayoutNet, Track, glob};
 use serde::Serialize;
 
 pub struct RouteOptions {
@@ -52,6 +52,16 @@ pub struct RoutedTrack {
     pub points: Vec<P>,
 }
 
+impl RoutedTrack {
+    /// How wide it is, given the nets of the layout it was routed in.
+    pub fn width_in(&self, nets: &[LayoutNet]) -> f64 {
+        self.width.unwrap_or_else(|| {
+            let net = nets.iter().find(|n| n.name == self.net);
+            net.expect("a track is routed for a net of its layout").width_on(&self.layer)
+        })
+    }
+}
+
 #[derive(Clone, Debug, Serialize)]
 pub struct RoutedVia {
     pub net: String,
@@ -88,7 +98,7 @@ pub fn drop_spare_vias(layout: &Layout, board: &Board, mut r: Drawn) -> Drawn {
             source: crate::layout::TrackSource::Generated,
             net,
             layer: t.layer.clone(),
-            width: t.width.unwrap_or(layout.nets[net].width),
+            width: t.width_in(&layout.nets),
             points: t.points.clone(),
         });
         track_of.push(k);
@@ -221,7 +231,7 @@ pub fn hold_to_rules(layout: &Layout, board: &Board, mut r: Drawn) -> Drawn {
                     source: crate::layout::TrackSource::Generated,
                     net,
                     layer: t.layer.clone(),
-                    width: t.width.unwrap_or(layout.nets[net].width),
+                    width: t.width_in(&layout.nets),
                     points: t.points.clone(),
                 },
             ));

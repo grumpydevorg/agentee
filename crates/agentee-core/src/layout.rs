@@ -758,10 +758,20 @@ pub struct LayoutNet {
     pub name: String,
     pub class: String,
     pub width: f64,
+    /// The layers where the class gives its tracks another width than `width`.
+    #[serde(skip)]
+    pub widths: BTreeMap<String, f64>,
     pub clearance: f64,
     pub unrouted: usize,
     pub length_mm: f64,
     pub delay_ps: f64,
+}
+
+impl LayoutNet {
+    /// How wide a track on `layer` is that does not say so itself.
+    pub fn width_on(&self, layer: &str) -> f64 {
+        self.widths.get(layer).copied().unwrap_or(self.width)
+    }
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -1110,6 +1120,9 @@ impl LayoutFile {
                     width: c
                         .map(|c| c.track_width.to_mm())
                         .unwrap_or(board.rules.min_track_width.to_mm()),
+                    widths: c
+                        .map(|c| c.widths.iter().map(|(l, w)| (l.clone(), w.to_mm())).collect())
+                        .unwrap_or_default(),
                     clearance: c
                         .map(|c| c.clearance.to_mm())
                         .unwrap_or(board.rules.min_clearance.to_mm()),
@@ -1253,11 +1266,7 @@ impl LayoutFile {
                 d.error(&at, "a track needs at least two points");
                 continue;
             }
-            let width = t.width.map(Length::to_mm).unwrap_or_else(|| {
-                class_of(board, &nets[net].class)
-                    .map(|c| c.width_on(&t.layer).to_mm())
-                    .unwrap_or(nets[net].width)
-            });
+            let width = t.width.map_or_else(|| nets[net].width_on(&t.layer), Length::to_mm);
             tracks.push(Track {
                 source: TrackSource::File(i),
                 net,

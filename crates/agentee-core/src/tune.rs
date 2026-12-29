@@ -690,6 +690,7 @@ mod tests {
             name: name.into(),
             class: "x".into(),
             width: 0.1,
+            widths: Default::default(),
             clearance: 0.1,
             unrouted: 0,
             length_mm,

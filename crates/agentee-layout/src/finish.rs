@@ -76,11 +76,7 @@ pub fn tune(model: &mut Model, report: &mut PhaseReport) {
         }
     };
     let first = model.file.tracks.len().saturating_sub(plan.tracks.len());
-    let width_of = |t: &agentee_core::route::RoutedTrack| {
-        t.width.unwrap_or_else(|| {
-            model.layout.nets.iter().find(|n| n.name == t.net).map(|n| n.width).unwrap_or(0.1)
-        })
-    };
+    let width_of = |t: &RoutedTrack| t.width_in(&model.layout.nets);
     let mut edited = 0;
     for e in &r.edits {
         let Some(k) = planned(&model.layout, e.track, first, plan.tracks.len()) else {
@@ -212,11 +208,7 @@ pub fn drop_vias(model: &mut Model, report: &mut PhaseReport) -> bool {
 pub fn dedouble(model: &mut Model, report: &mut PhaseReport) {
     let Some(plan) = model.detail.as_mut() else { return };
     let nets = &model.layout.nets;
-    let width_of = |t: &RoutedTrack| {
-        t.width.unwrap_or_else(|| {
-            nets.iter().find(|n| n.name == t.net).map(|n| n.width).unwrap_or(0.1)
-        })
-    };
+    let width_of = |t: &RoutedTrack| t.width_in(nets);
     let cut = cut_doubled(&mut plan.tracks, &width_of);
     if cut > 0 {
         report.notes.push(format!("dedouble: {cut} doubled runs cut back"));
@@ -406,9 +398,7 @@ pub fn trim_pours(model: &mut Model, report: &mut PhaseReport) {
     let mut out: Vec<RoutedTrack> = Vec::new();
     let mut trimmed = 0;
     for t in plan.tracks.drain(..) {
-        let h = t.width.unwrap_or_else(|| {
-            nets.iter().find(|n| n.name == t.net).map(|n| n.width).unwrap_or(0.1)
-        }) / 2.0;
+        let h = t.width_in(nets) / 2.0;
         let mine: Vec<(P, P)> = pours
             .iter()
             .filter(|p| p.0 == t.net && p.1 == t.layer)
@@ -600,10 +590,7 @@ pub fn drop_fragments(model: &mut Model, report: &mut PhaseReport) {
     let l = &model.layout;
     let Some(plan) = model.detail.as_mut() else { return };
     let layer_of = |n: &str| l.copper.iter().position(|c| c == n);
-    let half_of = |t: &RoutedTrack| {
-        t.width.unwrap_or_else(|| l.nets.iter().find(|n| n.name == t.net).map_or(0.1, |n| n.width))
-            / 2.0
-    };
+    let half_of = |t: &RoutedTrack| t.width_in(&l.nets) / 2.0;
     let mut dropped = 0;
     let mut k = 0;
     while k < plan.tracks.len() {
@@ -712,10 +699,7 @@ pub fn close_joints(model: &mut Model, cfg: &EngineFile, report: &mut PhaseRepor
     let base = model.base.as_ref().expect("base is built");
     let l = &model.layout;
     let Some(plan) = model.detail.as_mut() else { return false };
-    let half_of = |t: &RoutedTrack| {
-        t.width.unwrap_or_else(|| l.nets.iter().find(|n| n.name == t.net).map_or(0.1, |n| n.width))
-            / 2.0
-    };
+    let half_of = |t: &RoutedTrack| t.width_in(&l.nets) / 2.0;
     let end_gap = |e: P, b: &RoutedTrack| {
         b.points
             .windows(2)
@@ -981,7 +965,7 @@ pub fn sink_into_pours(model: &mut Model, cfg: &EngineFile, report: &mut PhaseRe
         if fills.is_empty() {
             continue;
         }
-        let h = ta.width.unwrap_or(l.nets[net].width) / 2.0;
+        let h = ta.width_in(&l.nets) / 2.0;
         let filled = |p: P| fills.iter().any(|z| z.filled(p));
         let deep = |p: P| {
             let r = h + SINK_DEPTH.max(h);

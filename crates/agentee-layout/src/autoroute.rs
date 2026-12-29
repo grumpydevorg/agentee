@@ -18,7 +18,7 @@ fn necked(layout: &Layout, board: &Board, net: usize, mut r: Drawn) -> Result<Dr
         source: TrackSource::Generated,
         net,
         layer: t.layer.clone(),
-        width: t.width.unwrap_or(layout.nets[net].width),
+        width: t.width_in(&layout.nets),
         points: t.points.clone(),
     }));
     with.vias.extend(r.vias.iter().filter_map(|v| {

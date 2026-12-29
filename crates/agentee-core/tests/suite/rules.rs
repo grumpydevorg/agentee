@@ -243,6 +243,22 @@ fn a_new_track_into_another_net_is_dropped_with_a_reason() {
     let held = agentee_core::route::hold_to_rules(l, b, r);
     assert!(held.tracks.is_empty());
     assert_eq!(held.failed.len(), 1);
+
+    // A stub inside the pad breaks nothing, unless the class is wide on that layer.
+    let c = centre(a);
+    let stub = agentee_core::route::Drawn {
+        tracks: vec![agentee_core::route::RoutedTrack {
+            net: l.nets[a.net.unwrap()].name.clone(),
+            layer: "F.Cu".into(),
+            width: None,
+            points: vec![c, [c[0] + 0.05, c[1]]],
+        }],
+        ..Default::default()
+    };
+    let mut wide = l.clone();
+    wide.nets[a.net.unwrap()].widths.insert("F.Cu".into(), 10.0);
+    let kept = |l| agentee_core::route::hold_to_rules(l, b, stub.clone()).tracks.len();
+    assert_eq!((kept(l), kept(&wide)), (1, 0));
 }
 
 #[test]
