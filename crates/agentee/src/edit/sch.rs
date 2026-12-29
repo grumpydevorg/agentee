@@ -112,9 +112,8 @@ fn place(s: &Session, doc: &DocumentMut, new: &Symbol, unit: u32) -> [f64; 2] {
         let mut reach = at[0];
         if let Some(sym) = text(t, "symbol").and_then(|n| s.symbol(&n).ok()) {
             let unit = t.get("unit").and_then(|v| v.as_integer()).unwrap_or(1) as u32;
-            let rotation = t
-                .get("rotation")
-                .and_then(|v| v.as_float().or(v.as_integer().map(|i| i as f64)));
+            let rotation =
+                t.get("rotation").and_then(|v| v.as_float().or(v.as_integer().map(|i| i as f64)));
             let mirror = t.get("mirror").and_then(|v| v.as_bool()).unwrap_or(false);
             let b = extent(sym, at, unit, rotation.unwrap_or(0.0), mirror);
             reach = reach.max(b.max[0]);

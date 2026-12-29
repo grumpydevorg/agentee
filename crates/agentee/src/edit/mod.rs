@@ -365,7 +365,7 @@ impl Opts {
         }
         if self.pos.len() > positional {
             return Err(format!(
-                "{cmd}: `{}` is not an argument here, it may want a --flag",
+                "{cmd}: `{}` is one word too many, `agentee edit {{sch|pcb|board}} help` shows the arguments",
                 self.pos[positional]
             ));
         }
@@ -479,7 +479,8 @@ impl Session {
 
     pub fn parsed_doc(&mut self, path: &Path) -> Result<&mut DocumentMut, String> {
         self.docs.get_mut(path).ok_or_else(|| {
-            let broken = self.broken.iter().find(|b| b.starts_with(&format!("{}:", path.display())));
+            let broken =
+                self.broken.iter().find(|b| b.starts_with(&format!("{}:", path.display())));
             broken.cloned().unwrap_or_else(|| format!("{} is not in the project", path.display()))
         })
     }
@@ -653,7 +654,7 @@ impl Session {
         }
         if !elsewhere.is_empty() {
             text += &format!(
-                "{} errors elsewhere in the project, in files this did not touch\n",
+                "{} errors elsewhere in the project, in files this did not touch, `agentee check` lists them\n",
                 elsewhere.len()
             );
         }
@@ -751,8 +752,8 @@ pub fn run_lines(
     let mut log = Vec::new();
     let mut facts = Vec::new();
     for (n, line) in lines.iter().enumerate() {
-        let report = run_line(&mut s, &path, kind, line)
-            .map_err(|e| format!("line {}: {e}", n + 1))?;
+        let report =
+            run_line(&mut s, &path, kind, line).map_err(|e| format!("line {}: {e}", n + 1))?;
         if let Some(report) = report {
             log.extend(report.log);
             facts.extend(report.facts);

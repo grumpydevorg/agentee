@@ -6,6 +6,15 @@ All notable changes to agentee are listed here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- `edit sch add REF SYMBOL` works without a value, and new parts no longer land on top of large
+  symbols. A batch error names its line.
+- `edit pcb` takes the only board and schematic as `check` does, and `board` and `schematic` can
+  be set when there are several.
+- Unrouted pads, dropped routes, unplaced parts, overlapping symbols and thin silk now say what
+  to change.
+
 ## [0.6.0] - 2026-12-28
 
 ### Added

@@ -168,6 +168,34 @@ fn unrouted_names_the_pads_narrower_than_the_class_track_and_the_fix() {
 }
 
 #[test]
+fn warnings_from_a_first_board_say_what_to_do_next() {
+    let d = dir("nextstep");
+    let fp = d.join("footprints/R_0402_1005Metric.fp.toml");
+    let thin = std::fs::read_to_string(&fp).unwrap()
+        + "\n[[graphics]]\nkind = \"line\"\nstart = [0.0, 1.0]\nend = [1.0, 1.0]\nwidth = 0.12\nlayer = \"F.SilkS\"\n";
+    std::fs::write(&fp, thin).unwrap();
+    std::fs::write(d.join("b.board.toml"), format!("name = \"b\"\n{TWO_LAYER}")).unwrap();
+    std::fs::write(d.join("t.sch.toml"), "name = \"t\"\n").unwrap();
+    std::fs::write(d.join("l.pcb.toml"), "name = \"l\"\n").unwrap();
+    for r in ["R1", "R2"] {
+        edit(
+            &d,
+            &["sch", "t", "add", r, "R", "--footprint", "R_0402_1005Metric", "--at", "5.08,5.08"],
+        );
+    }
+    let (check, _, _) = run(&d, &["check"]);
+    assert!(check.contains("set `width = 0.15` or more on those [[graphics]]"), "{check}");
+    assert!(check.contains("agentee edit sch t move R1 X,Y"), "{check}");
+    assert!(check.contains("`agentee edit pcb l place R1 X,Y`"), "{check}");
+    let (_, err, ok) = run(&d, &["edit", "sch", "t", "nc", "R1.1"]);
+    assert!(!err.contains("--flag"), "{err} {ok}");
+    let (_, err, _) = run(&d, &["edit", "pcb", "l", "board", "b", "c"]);
+    assert!(err.contains("`c` is one word too many") && err.contains("help"), "{err}");
+    let (out, _, _) = run(&d, &["edit", "sch", "t", "note", "x"]);
+    assert!(out.contains("`agentee check` lists them"), "{out}");
+}
+
+#[test]
 fn pin_names_resolve_to_numbers() {
     let d = dir("pinnames");
     std::fs::write(d.join("t.sch.toml"), "name = \"t\"\n").unwrap();

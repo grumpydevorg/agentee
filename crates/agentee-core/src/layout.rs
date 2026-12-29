@@ -1183,7 +1183,13 @@ impl LayoutFile {
         for r in sch.references() {
             let has_fp = sch.parts.iter().any(|p| p.reference == r && p.footprint.is_some());
             if has_fp && !placed_refs.contains_key(r) {
-                d.error("footprints", format!("{r} is not placed"));
+                d.error(
+                    "footprints",
+                    format!(
+                        "{r} is not placed: run `agentee layout {name} --search`, or `agentee edit pcb {name} place {r} X,Y`",
+                        name = self.name
+                    ),
+                );
             }
         }
 
