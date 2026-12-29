@@ -196,6 +196,23 @@ fn warnings_from_a_first_board_say_what_to_do_next() {
 }
 
 #[test]
+fn layout_names_the_unrouted_pads_it_leaves() {
+    let d = dir("layoutopen");
+    std::fs::write(d.join("b.board.toml"), format!("name = \"b\"\n{TWO_LAYER}")).unwrap();
+    std::fs::write(d.join("t.sch.toml"), "name = \"t\"\n").unwrap();
+    std::fs::write(d.join("l.pcb.toml"), "name = \"l\"\n").unwrap();
+    for r in ["R1", "R2"] {
+        edit(&d, &["sch", "t", "add", r, "R", "--footprint", "R_0402_1005Metric"]);
+    }
+    edit(&d, &["sch", "t", "net", "A", "R1.1", "R2.1"]);
+    edit(&d, &["sch", "t", "nc", "R1.2", "R2.2"]);
+    let (out, err, ok) = run(&d, &["layout", "l", "--to", "place", "--dry-run"]);
+    assert!(ok && out.contains("net A: [unrouted] 1 unrouted: "), "{out}{err}");
+    let (out, err, _) = run(&d, &["layout", "l", "--dry-run"]);
+    assert!(!out.contains("[unrouted]"), "{out}{err}");
+}
+
+#[test]
 fn pin_names_resolve_to_numbers() {
     let d = dir("pinnames");
     std::fs::write(d.join("t.sch.toml"), "name = \"t\"\n").unwrap();
