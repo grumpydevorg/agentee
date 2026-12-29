@@ -412,6 +412,7 @@ fn centreline_inner(
             outside: env.opts.corridor_cost as f32,
             gain: env.opts.prefer_gain as f32,
             own: &none,
+            access: &[],
             holes: &[],
             old: None,
             partner: None,

@@ -53,6 +53,13 @@ pub struct NetRule {
     pub via_need: Vec<Need>,
 }
 
+impl NetRule {
+    /// How much a net minds crowded cells: less the more critical it is.
+    pub fn congestion(&self) -> f32 {
+        (1.0 - 0.9 * self.crit as f32).max(0.05)
+    }
+}
+
 pub struct Bucket {
     pub layer: usize,
     pub h: f64,
