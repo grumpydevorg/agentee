@@ -736,9 +736,10 @@ impl Footprint {
             d.warn(
                 "silk",
                 format!(
-                    "silk lines under the fab minimum width {}: {}, thinnest {w}",
-                    rules.min_silk_width,
-                    thin_silk.len()
+                    "silk lines under the fab minimum width {w_min}: {}, thinnest {w}; set `width = {}` or more on those [[graphics]] in this file",
+                    thin_silk.len(),
+                    rules.min_silk_width.to_mm(),
+                    w_min = rules.min_silk_width
                 ),
             );
         }

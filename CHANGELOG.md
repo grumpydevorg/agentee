@@ -12,6 +12,7 @@ All notable changes to agentee are listed here. The format follows
 - Blocks: a schematic with `ports` can be used any number of times with `[[blocks]]`, each use with its own nets, references and changed values.
 
 ### Changed
+- `route` goes on up to four more times when at most eight connections are left over, and keeps the best result. Such a run takes longer.
 - `route --reroute` writes nothing when a net would have more open connections than before, and lists the nets under `worse`.
 - `route --dry-run --reroute` routes without the old copper, as the run that writes does.
 - `route` reports the nets a glob left to their pour as `left_to_planes`.
@@ -26,6 +27,13 @@ All notable changes to agentee are listed here. The format follows
 - `agentee view` runs one job at a time and takes no edits while the placer or the layout engine works out a new layout.
 
 ### Fixed
+- `edit sch add REF SYMBOL` works without a value, and new parts no longer land on top of large
+  symbols. A batch error names its line.
+- `edit pcb` takes the only board and schematic as `check` does, and `board` and `schematic` can
+  be set when there are several.
+- Unrouted pads, dropped routes, unplaced parts, overlapping symbols and thin silk now say what
+  to change.
+- `layout` lists the connections it left open, naming the pads.
 - `route --nets '*' --reroute` no longer deletes the tracks and vias of plane nets, which it does not route again.
 - `route --reroute` no longer deletes the old tracks and vias when it stops with an error, as with a mistyped via name.
 - `check` reports schematics that include each other in a loop; the parts of one were left out in silence.
@@ -44,6 +52,7 @@ All notable changes to agentee are listed here. The format follows
 - A differential pair stays coupled through a keepout that lists both of its nets, and beside an isolation barrier.
 - `route` and `layout` join tracks of a net that leave a pad the same way. They dropped one of them for doubled copper, which left its connection open.
 - `route` ends its tracks at the centre of large square and round pads again, not just inside their edge.
+- `route` and `layout` no longer leave a small pad open because a track of another net lies across its only way out; that track moves.
 
 ## [0.6.0] - 2026-12-28
 

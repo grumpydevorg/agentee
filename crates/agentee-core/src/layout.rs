@@ -1225,7 +1225,13 @@ impl LayoutFile {
         for r in sch.references() {
             let has_fp = sch.parts.iter().any(|p| p.reference == r && p.footprint.is_some());
             if has_fp && !placed_refs.contains_key(r) {
-                d.error("footprints", format!("{r} is not placed"));
+                d.error(
+                    "footprints",
+                    format!(
+                        "{r} is not placed: run `agentee layout {name} --search`, or `agentee edit pcb {name} place {r} X,Y`",
+                        name = self.name
+                    ),
+                );
             }
         }
 
@@ -2120,11 +2126,34 @@ impl LayoutFile {
                         g.iter().map(|(i, _)| name_of(&items[*i])).collect::<Vec<_>>().join("+")
                     })
                     .collect();
-                found.add(
-                    "unrouted",
-                    format!("net {}", n.name),
-                    format!("{unrouted} unrouted: {} are not joined", names.join(" | ")),
-                );
+                let largest = groups.iter().enumerate().max_by_key(|(_, g)| g.len()).map(|x| x.0);
+                let narrow: Vec<String> = groups
+                    .iter()
+                    .enumerate()
+                    .filter(|(gi, _)| Some(*gi) != largest)
+                    .flat_map(|(_, g)| g)
+                    .filter(|(i, _)| {
+                        let [w, h] = items[*i].bounds.size();
+                        w.min(h) < n.width - 1e-6
+                    })
+                    .map(|(i, _)| name_of(&items[*i]))
+                    .collect();
+                let mut message =
+                    format!("{unrouted} unrouted: {} are not joined", names.join(" | "));
+                if !narrow.is_empty() && tracks.iter().any(|t| t.net == ni) {
+                    message += &format!(
+                        "; {} {} narrower than the {} mm track of class {}, if the router finds \
+                         no legal exit, let the track stay thin for longer with `agentee edit board \
+                         {} class {} --neckdown 2mm`, or lower the class track_width",
+                        narrow.join(", "),
+                        if narrow.len() == 1 { "is" } else { "are" },
+                        n.width,
+                        n.class,
+                        board.name,
+                        n.class,
+                    );
+                }
+                found.add("unrouted", format!("net {}", n.name), message);
             }
             let length = tracks
                 .iter()

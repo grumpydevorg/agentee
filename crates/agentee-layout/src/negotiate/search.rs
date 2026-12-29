@@ -296,10 +296,6 @@ impl Query<'_> {
         self.extra.is_some_and(|x| x[j] == BLOCKED)
     }
 
-    pub fn congestion(&self) -> f32 {
-        (1.0 - 0.9 * self.rule.crit as f32).max(0.05)
-    }
-
     pub fn run(&self) -> Option<Found> {
         let grid = self.grid;
         let w = self.window;
@@ -349,7 +345,11 @@ impl Query<'_> {
                 heur[(k2 / ww / BLOCK) * bw + (k2 % ww) / BLOCK] = 0.0;
                 any_target = true;
                 if tg != 0 {
-                    end_tags.insert(k, tg);
+                    let cost = |tag: u32| self.access[tag as usize - 1].cost;
+                    let kept = end_tags.entry(k).or_insert(tg);
+                    if cost(tg) < cost(*kept) {
+                        *kept = tg;
+                    }
                 }
             }
         }
@@ -462,7 +462,7 @@ impl Query<'_> {
         let via_of = |tag: u32| (tag > 0).then(|| self.access[tag as usize - 1].via).flatten();
         let mut tag = std::collections::HashMap::new();
         let mut heap = BinaryHeap::new();
-        let cong = self.congestion();
+        let cong = self.rule.congestion();
         let hard = self.hard;
         let rule = self.rule;
         let who = self.who;
@@ -609,14 +609,19 @@ impl Query<'_> {
             let d = if at == k2 { 0.0 } else { geom::dist(site(at), site(k2)) };
             self.rules.follows(from, vk, stacked, d)
         };
-        // What the via at an end adds for a way in with this last via, or `None` where the two do
-        // not go together. Such a way in is not kept, so it cannot hide one that does.
+        // What the neck or the via at an end adds for a way in with this last via, or `None` where
+        // the two vias do not go together. Such a way in is not kept, so it cannot hide one that does.
         let arrives = |last: LastVia, j: usize| -> Option<f32> {
-            if flag(flags, epoch, j) & TARGET == 0 || last == LastVia::NONE {
+            if flag(flags, epoch, j) & TARGET == 0 {
                 return Some(0.0);
             }
-            let end = end_tags.get(&j).and_then(|&tag| via_of(tag));
-            let Some((_, vk)) = end else { return Some(0.0) };
+            let Some(&tag) = end_tags.get(&j) else { return Some(0.0) };
+            let Some((_, vk)) = via_of(tag) else {
+                return Some(self.access[tag as usize - 1].cost);
+            };
+            if last == LastVia::NONE {
+                return Some(0.0);
+            }
             if last.get().is_some_and(|(from, _, at)| from == vk && at == j % area) {
                 return Some(0.0);
             }

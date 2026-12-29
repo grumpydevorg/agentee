@@ -110,7 +110,27 @@ pub fn usage(name: &str) -> &'static str {
 }
 
 fn board_name(s: &Session, path: &Path) -> Result<String, String> {
-    Ok(s.read(path)?.get("board").and_then(|v| v.as_str()).unwrap_or_default().to_string())
+    named_or_only(s, path, "board", s.project.boards.iter().map(|b| b.name.as_str()).collect())
+}
+
+fn schematic_name(s: &Session, path: &Path) -> Result<String, String> {
+    let all = s.project.schematics.iter().map(|b| b.name.as_str()).collect();
+    named_or_only(s, path, "schematic", all)
+}
+
+fn named_or_only(s: &Session, path: &Path, key: &str, all: Vec<&str>) -> Result<String, String> {
+    if let Some(name) = s.read(path)?.get(key).and_then(|v| v.as_str()) {
+        return Ok(name.to_string());
+    }
+    match all.as_slice() {
+        [one] => Ok(one.to_string()),
+        [] => Err(format!("the project has no {key}, add one with `agentee new {key} NAME`")),
+        many => Err(format!(
+            "this layout names no {key}, set one first with `agentee edit pcb {} {key} NAME`: {}",
+            s.name_of(path),
+            many.join(", ")
+        )),
+    }
 }
 
 impl Session {
@@ -265,11 +285,7 @@ fn net_matches(
     net: &str,
     hit: impl Fn(&str) -> bool,
 ) -> Result<(), String> {
-    let schematic =
-        s.read(path)?.get("schematic").and_then(|v| v.as_str()).unwrap_or_default().to_string();
-    if schematic.is_empty() {
-        return Err("this layout names no schematic, so its netlist is unknown".into());
-    }
+    let schematic = schematic_name(s, path)?;
     let tree = s.sheet_tree(&schematic);
     if tree.is_empty() {
         return Err(format!("no schematic named `{schematic}` in the project"));
@@ -320,8 +336,7 @@ fn place(s: &mut Session, path: &Path, mut o: Opts) -> Result<Report, String> {
     let bottom = o.flag("bottom");
     let locked = o.flag("locked");
     o.done("place", 0)?;
-    let schematic =
-        s.read(path)?.get("schematic").and_then(|v| v.as_str()).unwrap_or_default().to_string();
+    let schematic = schematic_name(s, path)?;
     let sheet = s.sheet_of(&schematic, &reference).map(|(sheet, _)| sheet);
     let block = s.block_of(&schematic, &reference);
     if sheet.is_none() && block.is_none() {
@@ -1244,7 +1259,7 @@ fn board_ref(s: &mut Session, path: &Path, mut o: Opts) -> Result<Report, String
     if s.item(Kind::Board, &name).is_none() {
         return Err(format!("no board named `{name}` in this project"));
     }
-    set(s.doc(path)?, "board", name.clone());
+    set(s.parsed_doc(path)?, "board", name.clone());
     Ok(Report::log(format!("layout uses board {name}")))
 }
 
@@ -1254,7 +1269,7 @@ fn schematic_ref(s: &mut Session, path: &Path, mut o: Opts) -> Result<Report, St
     if s.item(Kind::Schematic, &name).is_none() {
         return Err(format!("no schematic named `{name}` in this project"));
     }
-    set(s.doc(path)?, "schematic", name.clone());
+    set(s.parsed_doc(path)?, "schematic", name.clone());
     Ok(Report::log(format!("layout places schematic {name}")))
 }
 

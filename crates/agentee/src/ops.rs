@@ -2224,6 +2224,7 @@ pub fn layout_engine(root: &Path, name: &str, a: &LayoutArgs) -> Result<Value, S
     if let Some(parts) = seeded {
         v["placed_first"] = json!(parts);
     }
+    v["unrouted"] = json!(agentee_layout::unrouted(&inputs, &r.text)?);
     v["score_table"] = json!(r.score.table());
     v["time_table"] = json!(r.time.table());
     if let Some(s) = searched {

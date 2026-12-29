@@ -178,6 +178,28 @@ impl Loaded<'_> {
     }
 }
 
+pub fn unrouted(
+    inputs: &agentee_core::project::LayoutInputs,
+    text: &str,
+) -> Result<Vec<String>, String> {
+    let file = doc::Doc::new(text)?.file();
+    let cx = agentee_core::layout::Context {
+        dir: inputs.path.parent().map(std::path::Path::to_path_buf).unwrap_or_default(),
+        board: &inputs.board,
+        schematic: &inputs.schematic,
+        footprints: inputs.footprints.iter().map(|(n, f)| (n.as_str(), f)).collect(),
+        heat: agentee_core::place::thermal_heat(&inputs.sims, &file.name),
+    };
+    let mut d = agentee_core::diag::Diags::new(&file.name);
+    file.resolve(&cx, &mut d);
+    Ok(d.list
+        .iter()
+        .filter(|d| d.rule.as_deref() == Some("unrouted"))
+        .filter(|d| d.severity == agentee_core::diag::Severity::Error)
+        .map(|d| format!("{}: [unrouted] {}", d.at, d.message))
+        .collect())
+}
+
 pub fn load<'a>(
     inputs: &'a agentee_core::project::LayoutInputs,
     text: &str,
