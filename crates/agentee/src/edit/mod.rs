@@ -398,6 +398,8 @@ pub struct Session {
     pub root: PathBuf,
     pub project: Project,
     pub docs: BTreeMap<PathBuf, DocumentMut>,
+    /// The text each of `docs` was read from.
+    texts: BTreeMap<PathBuf, String>,
     broken: Vec<String>,
     target: Option<(PathBuf, Kind)>,
 }
@@ -409,12 +411,14 @@ impl Session {
         let mut files = Vec::new();
         walk(&root, &mut files);
         let mut docs = BTreeMap::new();
+        let mut texts = BTreeMap::new();
         let mut broken = Vec::new();
         for f in files {
             match std::fs::read_to_string(&f) {
                 Ok(text) => match text.parse::<DocumentMut>() {
                     Ok(doc) => {
-                        docs.insert(f, doc);
+                        docs.insert(f.clone(), doc);
+                        texts.insert(f, text);
                     }
                     Err(e) => broken.push(format!("{}: {e}", f.display())),
                 },
@@ -426,7 +430,7 @@ impl Session {
                 broken.push(format!("{}: does not load, fix it first: {}", f.display(), d.message));
             }
         }
-        Ok(Session { root, project, docs, broken, target: None })
+        Ok(Session { root, project, docs, texts, broken, target: None })
     }
 
     pub fn item(&self, kind: Kind, name: &str) -> Option<(PathBuf, Kind)> {
@@ -580,17 +584,29 @@ impl Session {
         self.docs.get(path).and_then(|d| d.get("board")).and_then(|v| v.as_str()).map(String::from)
     }
 
+    /// Writes the files this session changed. Nothing is written when one of them is no longer
+    /// what the session read.
     fn commit(&mut self) -> Result<Vec<PathBuf>, String> {
         let mut changed = Vec::new();
-        for (path, doc) in &self.docs {
-            let before = std::fs::read_to_string(path).unwrap_or_default();
-            let after = doc.to_string();
-            if before != after {
-                std::fs::write(path, &after).map_err(|e| format!("{}: {e}", path.display()))?;
-                changed.push(path.clone());
+        for (path, before) in &self.texts {
+            let after = self.docs[path].to_string();
+            if *before == after {
+                continue;
             }
+            let now =
+                std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+            if now != *before {
+                return Err(format!(
+                    "{} changed while it was edited; nothing is written, run the edit again",
+                    path.display()
+                ));
+            }
+            changed.push((path.clone(), after));
         }
-        Ok(changed)
+        for (path, after) in &changed {
+            std::fs::write(path, after).map_err(|e| format!("{}: {e}", path.display()))?;
+        }
+        Ok(changed.into_iter().map(|(path, _)| path).collect())
     }
 
     pub fn finish(
@@ -830,4 +846,37 @@ pub fn run_one(
     let opts = Opts::split(args, bools(kind, cmd))?;
     let report = handler(&mut s, &path, opts)?;
     s.finish(report.log, report.facts)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_edit_leaves_what_others_wrote_while_it_ran() {
+        let d = std::env::temp_dir().join(format!("agentee-edit-stale-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let (a, b) = (d.join("a.sch.toml"), d.join("b.sch.toml"));
+        std::fs::write(&a, "name = \"a\"\n").unwrap();
+        std::fs::write(&b, "name = \"b\"\n").unwrap();
+        let read = |p: &Path| std::fs::read_to_string(p).unwrap();
+        let note = |s: &mut Session| {
+            let path = s.target(Kind::Schematic, "a").unwrap();
+            run_line(s, &path, Kind::Schematic, "note \"mine\" 10,10").unwrap();
+        };
+
+        let mut s = Session::open(&d).unwrap();
+        note(&mut s);
+        std::fs::write(&b, "name = \"b\"\n# theirs\n").unwrap();
+        assert_eq!(s.commit().unwrap().len(), 1);
+        assert!(read(&a).contains("mine"));
+        assert_eq!(read(&b), "name = \"b\"\n# theirs\n");
+
+        let mut s = Session::open(&d).unwrap();
+        note(&mut s);
+        std::fs::write(&a, "name = \"a\"\n# theirs\n").unwrap();
+        assert!(s.commit().unwrap_err().contains("changed while it was edited"));
+        assert_eq!(read(&a), "name = \"a\"\n# theirs\n");
+    }
 }
