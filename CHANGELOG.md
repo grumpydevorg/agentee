@@ -78,6 +78,9 @@ All notable changes to agentee are listed here. The format follows
   its only way out; that track moves.
 - `edit` writes only the files it changes. It put back the old text of any file of the project that
   was saved while it ran. When the file it changes was saved meanwhile, it stops and says so.
+- A list that a file writes inline, `tracks = [{ .. }]`, is edited like one of `[[tracks]]` entries,
+  and written as such. `edit` and `place` deleted what it held, `route`, `tie` and `testpoints`
+  left a file that does not load, and `layout`, `silk` and `untrack` refused it.
 
 ## [0.6.0] - 2026-12-28
 

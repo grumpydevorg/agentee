@@ -20,7 +20,7 @@ pub fn reset(text: &str, r: &Reset) -> Result<String, String> {
             text = crate::strip_plan(&text, p);
         }
     }
-    let mut doc: DocumentMut = text.parse().map_err(|e| format!("{e}"))?;
+    let mut doc = crate::tables::open(&text).map_err(|e| format!("{e}"))?;
     let mut drop = Vec::new();
     if r.routing {
         drop.extend(["tracks", "vias"]);
@@ -148,7 +148,7 @@ pub fn place_text(
         regions: pl::regions(&file.zones),
     };
     let r = pl::place(&input, opts)?;
-    let mut doc: DocumentMut = text.parse().map_err(|e| format!("{e}"))?;
+    let mut doc = crate::tables::open(text).map_err(|e| format!("{e}"))?;
     write_placements(&mut doc, &r.placements)?;
     move_board_texts(&mut doc, &r.texts_moved);
     let placed = doc.to_string();
@@ -159,7 +159,7 @@ pub fn place_text(
 }
 
 fn parts(doc: &mut DocumentMut) -> Result<&mut ArrayOfTables, String> {
-    if doc.get("footprints").and_then(Item::as_array_of_tables).is_none() {
+    if doc.get("footprints").is_none() {
         doc["footprints"] = Item::ArrayOfTables(ArrayOfTables::new());
     }
     doc.get_mut("footprints")

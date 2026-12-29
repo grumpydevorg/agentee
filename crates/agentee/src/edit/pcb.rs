@@ -1175,7 +1175,7 @@ fn schematic_ref(s: &mut Session, path: &Path, mut o: Opts) -> Result<Report, St
 
 pub fn show(s: &Session, path: &Path) -> Value {
     let doc = &s.docs[path];
-    let at = |key: &str| doc.get(key).and_then(|v| v.as_array()).map(|a| a.len()).unwrap_or(0);
+    let at = |key: &str| doc.get(key).and_then(|v| v.as_array_of_tables()).map_or(0, |a| a.len());
     json!({
         "name": doc.get("name").and_then(|v| v.as_str()),
         "board": doc.get("board").and_then(|v| v.as_str()),

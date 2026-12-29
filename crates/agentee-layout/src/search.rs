@@ -137,8 +137,7 @@ fn rank(t: &Tried) -> Key {
 
 fn set_knob(text: &str, key: &str, value: &toml::Value) -> Result<String, String> {
     let plans = crate::doc::sections_of(text);
-    let mut doc: toml_edit::DocumentMut =
-        crate::doc::strip_all(text).parse().map_err(|e| format!("{e}"))?;
+    let mut doc = crate::tables::open(&crate::doc::strip_all(text)).map_err(|e| format!("{e}"))?;
     let mut path = vec!["engine".to_string()];
     path.extend(knob_path(key));
     let (last, parents) = path.split_last().ok_or("an empty knob")?;

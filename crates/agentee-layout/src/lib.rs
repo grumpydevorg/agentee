@@ -15,6 +15,7 @@ pub mod planes;
 pub mod score;
 pub mod search;
 pub mod start;
+pub mod tables;
 pub mod tangle;
 pub mod topo;
 
@@ -1312,7 +1313,7 @@ pub fn write_plan(text: &str, phase: &str, body: &str) -> String {
 }
 
 pub fn write_moves(text: &str, moves: &[placement::Move]) -> Result<String, String> {
-    let mut doc: toml_edit::DocumentMut = text.parse().map_err(|e| format!("{e}"))?;
+    let mut doc = tables::open(text).map_err(|e| format!("{e}"))?;
     let parts = doc
         .get_mut("footprints")
         .and_then(|v| v.as_array_of_tables_mut())

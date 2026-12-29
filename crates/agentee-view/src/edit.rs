@@ -5,6 +5,7 @@ use agentee_core::layout::{Layout, Track, TrackSource, Via, ViaSource};
 use agentee_core::project::{Entry, LayoutInputs, Project};
 use agentee_core::route::Drawn;
 use agentee_core::units::{Length, Point};
+use agentee_layout::tables::open;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -90,13 +91,38 @@ impl std::fmt::Display for SaveError {
 /// applied against this, see `Editor::replace_since`.
 pub(crate) struct Base {
     pub text: String,
-    disk: String,
+    disk: Disk,
+}
+
+/// The file as it was last read or written.
+#[derive(Clone)]
+struct Disk {
+    text: String,
+    /// The text of the document opened from it, when `open` wrote a list another way.
+    opened: Option<String>,
+}
+
+impl Disk {
+    fn new(text: String) -> Self {
+        let opened = open(&text).ok().map(|d| d.to_string()).filter(|o| *o != text);
+        Disk { text, opened }
+    }
+
+    fn of(text: String, doc: &DocumentMut) -> Self {
+        let opened = Some(doc.to_string()).filter(|o| *o != text);
+        Disk { text, opened }
+    }
+
+    /// Whether a document that writes `text` has no edits.
+    fn holds(&self, text: &str) -> bool {
+        text == self.text || self.opened.as_deref() == Some(text)
+    }
 }
 
 pub struct Editor {
     pub path: PathBuf,
-    /// The file as last read or written: what `doc` was edited from.
-    disk: String,
+    /// What `doc` was edited from.
+    disk: Disk,
     saved: Saved,
     doc: DocumentMut,
     undo: Vec<String>,
@@ -124,7 +150,8 @@ impl Editor {
         let path = project.layouts[i].path.clone();
         let disk = agentee_core::vfs::read_to_string(&path)
             .map_err(|e| format!("{}: {e}", path.display()))?;
-        let doc = disk.parse().map_err(|e| format!("{e}"))?;
+        let doc = open(&disk).map_err(|e| format!("{e}"))?;
+        let disk = Disk::of(disk, &doc);
         Ok(Editor {
             path,
             disk,
@@ -282,7 +309,7 @@ impl Editor {
     }
 
     fn spawn(&mut self, ctx: &egui::Context, text: String) {
-        self.mark(text != self.disk);
+        self.mark(!self.disk.holds(&text));
         let Some(inputs) = self.inputs.clone() else { return };
         self.job = Some((self.seq, Task::spawn(ctx, move || inputs.resolve(&text))));
     }
@@ -346,12 +373,12 @@ impl Editor {
     }
 
     fn restore(&mut self, ctx: &egui::Context, text: &str) {
-        self.doc = text.parse().expect("an undo snapshot parses");
+        self.doc = open(text).expect("an undo snapshot parses");
         self.merge = None;
         self.draft = None;
         self.drag = None;
         self.note = None;
-        if text == self.disk && self.inputs.is_none() {
+        if self.disk.holds(text) && self.inputs.is_none() {
             self.shown = None;
             self.mark(false);
             return;
@@ -378,14 +405,14 @@ impl Editor {
         let io = |e: std::io::Error| SaveError::Io(format!("{}: {e}", self.path.display()));
         let text = self.doc.to_string();
         if let Some(theirs) = self.on_disk().map_err(io)?
-            && theirs != self.disk
+            && theirs != self.disk.text
             && theirs != text
         {
             self.saved = Saved::Conflict { theirs };
             return Err(SaveError::Conflict);
         }
         agentee_core::vfs::write(&self.path, &text).map_err(io)?;
-        self.disk = text;
+        self.disk = Disk { text, opened: None };
         self.saved = Saved::Clean;
         Ok(())
     }
@@ -397,10 +424,10 @@ impl Editor {
         }
         let text = match &self.saved {
             Saved::Clean => return,
-            Saved::Edited => self.disk.clone(),
+            Saved::Edited => self.disk.text.clone(),
             Saved::Conflict { theirs } => theirs.clone(),
         };
-        let doc = match text.parse() {
+        let doc = match open(&text) {
             Ok(d) => d,
             Err(e) => {
                 self.error = Some(format!("{e}"));
@@ -409,8 +436,8 @@ impl Editor {
         };
         self.undo.push(self.doc.to_string());
         self.redo.clear();
+        self.disk = Disk::of(text, &doc);
         self.doc = doc;
-        self.disk = text;
         self.saved = Saved::Clean;
         self.merge = None;
         self.draft = None;
@@ -427,7 +454,7 @@ impl Editor {
         if self.inputs.is_some() {
             self.inputs = project.layout_inputs(i).ok().map(Arc::new);
         }
-        if now == self.disk {
+        if now == self.disk.text {
             if self.dirty() {
                 self.saved = Saved::Edited;
                 self.schedule(ctx);
@@ -438,7 +465,7 @@ impl Editor {
             return;
         }
         if self.dirty() && now == self.text() {
-            self.disk = now;
+            self.disk = Disk { text: now, opened: None };
             self.saved = Saved::Clean;
             self.shown = None;
             self.job = None;
@@ -452,10 +479,10 @@ impl Editor {
             self.error = Some(format!("{}: {e}", self.path.display()));
             return;
         }
-        match now.parse() {
+        match open(&now) {
             Ok(doc) => {
+                self.disk = Disk::of(now, &doc);
                 self.doc = doc;
-                self.disk = now;
                 self.undo.clear();
                 self.redo.clear();
                 self.shown = None;
@@ -468,7 +495,7 @@ impl Editor {
 
     pub fn keep_mine(&mut self) {
         if let Saved::Conflict { theirs } = &mut self.saved {
-            self.disk = std::mem::take(theirs);
+            self.disk = Disk::new(std::mem::take(theirs));
             self.saved = Saved::Edited;
         }
     }
@@ -497,8 +524,8 @@ impl Editor {
         base: Base,
         text: &str,
     ) {
-        let theirs =
-            (self.disk != base.disk && self.text() != base.text).then(|| self.disk.clone());
+        let theirs = (self.disk.text != base.disk.text && self.text() != base.text)
+            .then(|| self.disk.text.clone());
         if self.replace_text(ctx, project, i, text)
             && let Some(theirs) = theirs
         {
@@ -520,7 +547,7 @@ impl Editor {
             i,
             None,
             |doc| {
-                *doc = text.parse().map_err(|e| format!("{e}"))?;
+                *doc = open(text).map_err(|e| format!("{e}"))?;
                 Ok(())
             },
             |_, _| {},
@@ -1389,14 +1416,6 @@ fn read_point(item: Option<&Item>) -> Option<P> {
 }
 
 fn list<'a>(doc: &'a mut DocumentMut, key: &str) -> Result<&'a mut ArrayOfTables, String> {
-    let inline: Option<Vec<Table>> = doc.get(key).and_then(Item::as_array).map(|a| {
-        a.iter().filter_map(Value::as_inline_table).map(|t| t.clone().into_table()).collect()
-    });
-    if let Some(tables) = inline {
-        let mut aot = ArrayOfTables::new();
-        tables.into_iter().for_each(|t| aot.push(t));
-        doc[key] = Item::ArrayOfTables(aot);
-    }
     if doc.get(key).is_none() {
         doc[key] = Item::ArrayOfTables(ArrayOfTables::new());
     }

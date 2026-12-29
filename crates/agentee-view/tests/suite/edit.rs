@@ -194,6 +194,29 @@ fn undo_and_redo_walk_the_edits() {
 }
 
 #[test]
+fn undoing_every_edit_of_a_file_with_an_inline_list_leaves_it_clean() {
+    let dir = lna();
+    let path = dir.join("lna.pcb.toml");
+    let text = std::fs::read_to_string(&path).unwrap();
+    let list = "keepouts = [{ points = [[1, 1], [2, 1], [2, 2]] }]\n\n[[footprints]]";
+    std::fs::write(&path, text.replacen("[[footprints]]", list, 1)).unwrap();
+    let mut h = Harness::new(&dir);
+    h.ed_mut().sel = Some(Sel::Part("C1".into()));
+    h.key(Key::R, Modifiers::NONE);
+    h.settle();
+    assert!(h.ed().dirty());
+    h.key(Key::Z, Modifiers::COMMAND);
+    h.settle();
+    assert!(!h.ed().dirty());
+
+    h.key(Key::R, Modifiers::NONE);
+    h.settle();
+    h.ed_mut().revert();
+    assert!(h.ed().text().contains("[[keepouts]]"), "opened as at the start");
+    assert!(!h.ed().dirty());
+}
+
+#[test]
 fn the_layer_being_routed_is_always_drawn() {
     let dir = example("preamp");
     let mut h = Harness::new(&dir);

@@ -348,7 +348,7 @@ impl Doc {
         if !self.changed {
             return Ok(original.to_string());
         }
-        let mut doc: DocumentMut = strip_all(original).parse().map_err(|e| format!("{e}"))?;
+        let mut doc = crate::tables::open(&strip_all(original)).map_err(|e| format!("{e}"))?;
         let was: LayoutFile = agentee_core::project::parse(&strip_all(original))
             .map_err(|(at, m)| format!("{at}: {m}"))?;
         sync_footprints(&mut doc, &was, &self.base)?;
