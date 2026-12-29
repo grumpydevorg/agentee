@@ -744,25 +744,33 @@ pub fn run_lines(
     let mut log = Vec::new();
     let mut facts = Vec::new();
     for (n, line) in lines.iter().enumerate() {
-        let words = tokens(line)?;
-        if words.is_empty() {
-            continue;
+        let report = run_line(&mut s, &path, kind, line)
+            .map_err(|e| format!("line {}: {e}", n + 1))?;
+        if let Some(report) = report {
+            log.extend(report.log);
+            facts.extend(report.facts);
         }
-        let cmd = words[0].clone();
-        let Some(handler) = handler(kind, &cmd) else {
-            return Err(format!(
-                "line {}: no `{cmd}` command for a {}, there is {}",
-                n + 1,
-                kind_name(kind),
-                commands(kind).join(", ")
-            ));
-        };
-        let opts = Opts::split(&words[1..], bools(kind, &cmd))?;
-        let report = handler(&mut s, &path, opts)?;
-        log.extend(report.log);
-        facts.extend(report.facts);
     }
     s.finish(log, facts)
+}
+
+fn run_line(
+    s: &mut Session,
+    path: &Path,
+    kind: Kind,
+    line: &str,
+) -> Result<Option<Report>, String> {
+    let words = tokens(line)?;
+    let Some((cmd, args)) = words.split_first() else { return Ok(None) };
+    let Some(handler) = handler(kind, cmd) else {
+        return Err(format!(
+            "no `{cmd}` command for a {}, there is {}",
+            kind_name(kind),
+            commands(kind).join(", ")
+        ));
+    };
+    let opts = Opts::split(args, bools(kind, cmd))?;
+    handler(s, path, opts).map(Some)
 }
 
 pub fn only_item(root: &Path, kind: Kind) -> Result<String, String> {

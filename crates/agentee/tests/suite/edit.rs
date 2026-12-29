@@ -71,6 +71,27 @@ fn adds_parts_and_nets_by_pin_name() {
 }
 
 #[test]
+fn add_takes_a_ref_and_symbol_with_no_value() {
+    let d = dir("novalue");
+    std::fs::write(d.join("t.sch.toml"), "name = \"t\"\n").unwrap();
+    edit(&d, &["sch", "t", "add", "R7", "R", "--footprint", "R_0402_1005Metric"]);
+    let text = sch(&d, "t.sch.toml");
+    assert!(text.contains("ref = \"R7\""), "{text}");
+    assert!(!text.contains("value"), "{text}");
+}
+
+#[test]
+fn a_batch_error_names_the_line_it_is_on() {
+    let d = dir("lineno");
+    std::fs::write(d.join("t.sch.toml"), "name = \"t\"\n").unwrap();
+    for bad in ["add R2 nothing", "net A R9.1", "add R2 R --rotation", "net A \"R1.1"] {
+        std::fs::write(d.join("cmds"), format!("# parts\nadd R1 R 1k\n{bad}\n")).unwrap();
+        let (_, err, ok) = run(&d, &["edit", "sch", "t", "cmds"]);
+        assert!(!ok && err.contains("line 3: "), "{bad}: {err}");
+    }
+}
+
+#[test]
 fn pin_names_resolve_to_numbers() {
     let d = dir("pinnames");
     std::fs::write(d.join("t.sch.toml"), "name = \"t\"\n").unwrap();

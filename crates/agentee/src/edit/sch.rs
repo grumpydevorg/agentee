@@ -158,7 +158,10 @@ fn add(s: &mut Session, path: &Path, mut o: Opts) -> Result<Report, String> {
                     "`{first}` looks like a value; `add` wants REF SYMBOL [VALUE]"
                 ));
             }
-            let value = o.word("a value, or --value")?;
+            let value = match o.pos.is_empty() {
+                true => o.take("value").unwrap_or_default(),
+                false => o.pos.remove(0),
+            };
             (first, second, value)
         }
     };
