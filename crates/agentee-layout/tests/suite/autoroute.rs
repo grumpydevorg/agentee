@@ -33,6 +33,30 @@ fn routes_every_lna_connection_within_the_rules() {
 }
 
 #[test]
+fn the_rules_check_has_nothing_to_drop() {
+    use agentee_layout::negotiate::{Base, Options, route_on};
+    let mut dropped = Vec::new();
+    // The jacks of preamp have slots for holes.
+    for example in ["lna", "preamp", "hdi"] {
+        let (inputs, layout) = stripped(example, "");
+        for grid in [0.05, 0.1] {
+            for layer in ["", "F.Cu"] {
+                let layers = layer.split_whitespace().map(String::from).collect();
+                let opts = Options { grid, layers, ..Default::default() };
+                let base = Base::new(&layout, &inputs.board, &opts).unwrap();
+                let drawn = route_on(&layout, &base, &opts, &Default::default()).drawn;
+                let given_up = drawn.failed.len();
+                let held = agentee_core::route::hold_to_rules(&layout, &inputs.board, drawn);
+                for f in &held.failed[given_up..] {
+                    dropped.push(format!("{example} {grid} {layer:?} {}: {}", f.net, f.reason));
+                }
+            }
+        }
+    }
+    assert!(dropped.is_empty(), "{}", dropped.join("\n"));
+}
+
+#[test]
 fn a_connection_counts_only_when_the_copper_makes_it() {
     use agentee_layout::negotiate::{Base, Options, route_on};
     for example in ["lna", "preamp", "hdi"] {

@@ -3,7 +3,7 @@ mod barrier;
 pub(crate) mod clearance;
 mod context;
 mod edge;
-mod holes;
+pub mod holes;
 mod isolation;
 pub mod keepout;
 mod registry;

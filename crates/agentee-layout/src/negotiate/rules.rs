@@ -194,10 +194,12 @@ impl Rules {
     /// How far apart the centres of two holes are at least. Holes through a shared dielectric
     /// keep the fab's gap. Holes that only meet on a layer are staggered, so they do not overlap.
     pub fn apart(&self, a: &Hole, b: &Hole) -> f64 {
-        match a.from.max(b.from).cmp(&a.to.min(b.to)) {
-            std::cmp::Ordering::Less => a.r + b.r + self.hole_gap,
-            std::cmp::Ordering::Equal => a.r + b.r,
-            std::cmp::Ordering::Greater => 0.0,
+        let gap =
+            agentee_core::rules::holes::least_gap(self.hole_gap, (a.from, a.to), (b.from, b.to));
+        match gap {
+            Some(gap) => a.r + b.r + gap,
+            None if a.from.max(b.from) == a.to.min(b.to) => a.r + b.r,
+            None => 0.0,
         }
     }
 

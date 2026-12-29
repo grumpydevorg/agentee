@@ -136,8 +136,15 @@ impl Rule for HoleToCopper {
 
 pub struct HoleToHole;
 
-fn span<C: Context>(cx: &C, layers: &[String]) -> (usize, usize) {
-    let copper = cx.copper();
+/// The least gap between the walls of two holes, given the first and last copper layer each one
+/// passes. `min` is the board's `min_hole_to_hole`. `None` where they share no dielectric and the
+/// rule says nothing.
+pub fn least_gap(min: f64, a: (usize, usize), b: (usize, usize)) -> Option<f64> {
+    (a.0.max(b.0) < a.1.min(b.1)).then_some(min)
+}
+
+/// The first and last copper layer a hole through `layers` passes.
+pub fn span(copper: &[String], layers: &[String]) -> (usize, usize) {
     let at = |l: Option<&String>| l.and_then(|l| copper.iter().position(|c| c == l));
     match (at(layers.first()), at(layers.last())) {
         (Some(a), Some(b)) => (a.min(b), a.max(b)),
@@ -163,7 +170,7 @@ impl Rule for HoleToHole {
         };
         for &i in &subjects {
             let a = cx.hole(i);
-            let sa = span(cx, &a.layers);
+            let sa = span(cx.copper(), &a.layers);
             for j in cx.holes_near(&a.bounds(), need) {
                 if j == i || (j < i && chosen.contains(&j)) {
                     continue;
@@ -176,8 +183,10 @@ impl Rule for HoleToHole {
                 let b = cx.hole(j);
                 let same_part =
                     cx.part_of_hole(i).is_some() && cx.part_of_hole(i) == cx.part_of_hole(j);
-                let sb = span(cx, &b.layers);
-                if same_part || sa.0.max(sb.0) >= sa.1.min(sb.1) {
+                let Some(need) = least_gap(need, sa, span(cx.copper(), &b.layers)) else {
+                    continue;
+                };
+                if same_part {
                     continue;
                 }
                 let stacked = !a.slot() && !b.slot() && geom::dist(a.a, b.a) <= 1e-6;
@@ -260,14 +269,12 @@ impl super::zone::Constrains for HoleToHole {
     ) {
         let super::zone::Kind::Via { drill, ref hole, .. } = t.kind else { return };
         let need = cx.board().rules.min_hole_to_hole.to_mm();
-        let mine = span(cx, hole);
+        let mine = span(cx.copper(), hole);
         let window = zone.window();
         for i in cx.holes_near(&window, need + drill) {
             let h = cx.hole(i);
-            let theirs = span(cx, &h.layers);
-            if mine.0.max(theirs.0) >= mine.1.min(theirs.1) {
-                continue;
-            }
+            let theirs = span(cx.copper(), &h.layers);
+            let Some(need) = least_gap(need, mine, theirs) else { continue };
             zone.forbid(None, &super::zone::hole_shape(h), need + drill / 2.0);
         }
     }

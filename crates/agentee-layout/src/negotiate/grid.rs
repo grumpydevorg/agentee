@@ -398,7 +398,9 @@ impl Grid {
         }
     }
 
-    fn stamp_hole(&mut self, c: P, hole: Hole, rules: &Rules) {
+    fn stamp_hole(&mut self, h: &agentee_core::drc::Hole, copper: &[String], rules: &Rules) {
+        let (from, to) = agentee_core::rules::holes::span(copper, &h.layers);
+        let hole = Hole { r: h.r, from, to };
         let reaches: Vec<f64> = rules
             .vias
             .iter()
@@ -407,7 +409,7 @@ impl Grid {
             .collect();
         let widest = reaches.iter().copied().fold(0.0, f64::max);
         let mut hits = Vec::new();
-        self.near(&Shape::Circle(c, hole.r), widest + self.g, |x, y, d| {
+        self.near(&Shape::Seg(h.a, h.b, h.r), widest + self.g, |x, y, d| {
             hits.push((y * self.w + x, d));
         });
         for (i, d) in hits {
@@ -531,16 +533,8 @@ impl Grid {
                 grid.stamp(&shape, &layers, net, clr, own_rating, reach);
             }
         }
-        for part in &layout.parts {
-            for pad in &part.pads {
-                if let Some((c, s, _)) = pad.drill {
-                    let hole = Hole { r: s[0].min(s[1]) / 2.0, from: 0, to: nl - 1 };
-                    grid.stamp_hole(c, hole, rules);
-                }
-            }
-        }
-        for v in &fixed {
-            grid.stamp_hole(v.at, Hole::of(v, &layout.copper), rules);
+        for h in &world.holes() {
+            grid.stamp_hole(h, &layout.copper, rules);
         }
         for z in layout.zones.iter().filter(|_| std::env::var("AGENTEE_POUR").is_ok()) {
             let Some(l) = layer_of(&z.layer) else { continue };
