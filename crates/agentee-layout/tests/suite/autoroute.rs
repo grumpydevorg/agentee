@@ -85,3 +85,12 @@ fn a_connection_longer_than_the_search_window_fails_at_once() {
     let limit = if cfg!(debug_assertions) { 300 } else { 30 };
     assert!(t.elapsed().as_secs() < limit, "{:?}", t.elapsed());
 }
+
+#[test]
+fn a_connection_left_over_gets_another_go() {
+    // All of it fits on one layer, but the first go joins 25 of the 26.
+    let (inputs, layout) = stripped("preamp", "");
+    let opts = RouteOptions { layers: vec!["F.Cu".into()], grid: 0.1, bend_cost: 1.0, ..all() };
+    let r = agentee_layout::autoroute::route(&layout, &inputs.board, &opts).unwrap();
+    assert_eq!(r.routed, r.connections, "{:?}", r.failed);
+}

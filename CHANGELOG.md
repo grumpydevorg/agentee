@@ -6,6 +6,11 @@ All notable changes to agentee are listed here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- `route` goes on up to four more times when at most eight connections are left over, and keeps the
+  best result. Such a run takes longer.
+
 ### Fixed
 
 - `edit sch add REF SYMBOL` works without a value, and new parts no longer land on top of large

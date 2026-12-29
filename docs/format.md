@@ -1588,6 +1588,9 @@ and the board's others after. `--via-cost`, `--bend-cost` and `--via-in-pad` wor
 net's new copper is checked against the rules before it is written; the tracks and vias that
 break one are dropped with the rule named under `failed`, and the rest of the net is kept. A via
 the net is joined without is dropped.
+When at most eight connections are left over, the router goes on up to four more times with what it
+learned of the crowded places, and keeps the best result. A connection that found no path in an
+earlier round does not count, nor a pad with no legal exit.
 
 A pair whose class has a `diff_gap` at least its clearance, with one connection per net, is routed
 coupled: a centreline as wide as both tracks and the gap is searched on one layer from near the
