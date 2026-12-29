@@ -92,6 +92,8 @@ pub struct Query<'a> {
     pub outside: f32,
     pub gain: f32,
     pub own: &'a std::collections::HashSet<u32>,
+    /// The ways out of and into the pads. The tag of a source or target is its place here, from 1.
+    pub access: &'a [super::shape::Access],
     pub holes: &'a [(P, f64)],
     pub old: Option<&'a super::soft::Footprint>,
     pub partner: Option<&'a super::pair::Partner>,
@@ -239,10 +241,6 @@ impl Query<'_> {
         self.extra.is_some_and(|x| x[j] == BLOCKED)
     }
 
-    pub fn congestion(&self) -> f32 {
-        (1.0 - 0.9 * self.rule.crit as f32).max(0.05)
-    }
-
     pub fn run(&self) -> Option<Found> {
         let grid = self.grid;
         let w = self.window;
@@ -292,7 +290,11 @@ impl Query<'_> {
                 heur[(k2 / ww / BLOCK) * bw + (k2 % ww) / BLOCK] = 0.0;
                 any_target = true;
                 if tg != 0 {
-                    end_tags.insert(k, tg);
+                    let cost = |tag: u32| self.access[tag as usize - 1].cost;
+                    let kept = end_tags.entry(k).or_insert(tg);
+                    if cost(tg) < cost(*kept) {
+                        *kept = tg;
+                    }
                 }
             }
         }
@@ -402,7 +404,7 @@ impl Query<'_> {
         let gap_cells = (spacing / grid.g).ceil().min(250.0) as u8;
         let mut tag = std::collections::HashMap::new();
         let mut heap = BinaryHeap::new();
-        let cong = self.congestion();
+        let cong = self.rule.congestion();
         let hard = self.hard;
         let rule = self.rule;
         let net = self.net;
@@ -468,6 +470,14 @@ impl Query<'_> {
         let bend_cost = self.bend_cost;
         let mut via_kind: std::collections::HashMap<usize, usize> =
             std::collections::HashMap::new();
+        // What the neck at an end adds to a way into cell `j`.
+        let neck_at = |j: usize| -> f32 {
+            if flag(flags, epoch, j) & TARGET == 0 {
+                return 0.0;
+            }
+            let end = end_tags.get(&j).map(|&tag| &self.access[tag as usize - 1]);
+            end.filter(|a| a.via.is_none()).map_or(0.0, |a| a.cost)
+        };
         let mut hit = None;
         let mut popped = 0u64;
         while let Some(Node { f, i }) = heap.pop() {
@@ -533,7 +543,7 @@ impl Query<'_> {
                     let step = len
                         * ((1.0 + zone + lean).max(0.4) + cong * (hist + self.pres * count))
                         + turn as f32;
-                    let c = here + step;
+                    let c = here + step + neck_at(j);
                     if c < slot(slots, epoch, j).cost {
                         slots[j] = Slot {
                             cost: c,
@@ -594,7 +604,7 @@ impl Query<'_> {
                     }
                 }
                 let Some((step, vk)) = best else { continue };
-                let c = here + step;
+                let c = here + step + neck_at(j);
                 if c < slot(slots, epoch, j).cost {
                     slots[j] =
                         Slot { cost: c, parent: k as u32, stamp: epoch, dir: LANDED, since: 0 };
