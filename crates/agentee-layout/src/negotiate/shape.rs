@@ -92,14 +92,16 @@ impl Ctx<'_> {
         self.rule.track[l] || self.entry.iter().any(|e| geom::dist(*e, p) <= self.entry_r)
     }
 
-    fn ok(&self, l: usize, x: i64, y: i64) -> bool {
+    /// `hard` also keeps off the tracks of other nets, which may still move otherwise.
+    fn ok(&self, l: usize, x: i64, y: i64, hard: bool) -> bool {
         if !self.grid.inside(x, y) {
             return false;
         }
         let (x, y) = (x as usize, y as usize);
         let i = self.grid.idx(l, x, y);
         self.grid.track_ok(i, self.net, self.rule.need[l])
-            && (self.own.contains(&(i as u32))
+            && (!hard
+                || self.own.contains(&(i as u32))
                 || self.rule.bucket[l].is_none_or(|b| self.free(b, y * self.grid.w + x)))
             && self.partner.is_none_or(|p| {
                 !p.near_track(l, self.grid.center(x, y), self.rule.width[l] / 2.0, 0.0)
@@ -174,7 +176,29 @@ impl Ctx<'_> {
         })
     }
 
-    pub fn necks(&self, pad: &PadRef, l: usize) -> Vec<Neck> {
+    /// What a neck costs: its length, and what a track pays to cross the same cells.
+    fn neck_cost(&self, n: &Neck, pres: f32) -> f32 {
+        let g = self.grid;
+        let crowd: f32 = seg_cells(g, n.from, n.to)
+            .into_iter()
+            .map(|(x, y)| {
+                let (i, c) = (g.idx(n.layer, x, y), y * g.w + x);
+                let count = match self.rule.bucket[n.layer] {
+                    Some(b) if !self.own.contains(&(i as u32)) => {
+                        let theirs = u8::from(self.partner.is_some_and(|p| p.has(b, c)));
+                        self.soft.track_less(b, c, self.old).saturating_sub(theirs)
+                    }
+                    _ => 0,
+                };
+                self.soft.hist[i] + pres * f32::from(count)
+            })
+            .sum();
+        geom::dist(n.from, n.to) as f32 + g.g as f32 * self.rule.congestion() * crowd
+    }
+
+    /// The straight ways out of a pad too small for the full width, with their costs. Unless `hard`
+    /// they may cross tracks of other nets, at the price `pres`: those can still move.
+    pub fn necks(&self, pad: &PadRef, l: usize, hard: bool, pres: f32) -> Vec<(Neck, f32)> {
         let g = self.grid;
         let wide = self.rule.width[l];
         let c = self.rule.clearance;
@@ -208,19 +232,21 @@ impl Ctx<'_> {
                     continue;
                 }
                 half = half.min(r);
-                if half < min_half || !self.unshared(l, q) {
+                if half < min_half || (hard && !self.unshared(l, q)) {
                     break;
                 }
                 if inside(q) && edge_dist(&pad.outline, q) > g.g {
                     continue;
                 }
                 let (x, y) = g.cell(q);
-                if !self.ok(l, x, y) {
+                if !self.ok(l, x, y, hard) {
                     continue;
                 }
                 let width = (2.0 * half).min(wide);
                 let width = (width * 1000.0).floor() / 1000.0;
-                out.push(Neck { layer: l, from: from.unwrap_or(p), to: q, width });
+                let neck = Neck { layer: l, from: from.unwrap_or(p), to: q, width };
+                let cost = self.neck_cost(&neck, pres);
+                out.push((neck, cost));
                 break;
             }
         }
@@ -292,7 +318,7 @@ impl Ctx<'_> {
             Some(p) => p * 0.75,
             None => inscribed + self.rule.neck,
         };
-        let cong = (1.0 - 0.9 * self.rule.crit as f32).max(0.05);
+        let cong = self.rule.congestion();
         let c2 = cy as usize * g.w + cx as usize;
         let site = self.sites.at(g, cx as usize, cy as usize);
         for (vi, &k) in self.rule.vias.iter().enumerate() {
