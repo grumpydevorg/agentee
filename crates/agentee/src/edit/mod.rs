@@ -4,6 +4,7 @@ pub mod sch;
 
 use agentee_core::Severity;
 use agentee_core::project::{Kind, Project};
+use agentee_layout::tables::{open, spread};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -184,7 +185,11 @@ pub fn table_of(item: Option<&Item>) -> Result<Table, String> {
     match item {
         None => Ok(Table::new()),
         Some(Item::Table(t)) => Ok(t.clone()),
-        Some(Item::Value(TValue::InlineTable(t))) => Ok(t.clone().into_table()),
+        Some(Item::Value(TValue::InlineTable(t))) => {
+            let mut t = t.clone().into_table();
+            spread(&mut t);
+            Ok(t)
+        }
         Some(_) => Err("that key is not a table".into()),
     }
 }
@@ -412,7 +417,7 @@ impl Session {
         let mut broken = Vec::new();
         for f in files {
             match std::fs::read_to_string(&f) {
-                Ok(text) => match text.parse::<DocumentMut>() {
+                Ok(text) => match open(&text) {
                     Ok(doc) => {
                         docs.insert(f, doc);
                     }
@@ -585,7 +590,8 @@ impl Session {
         for (path, doc) in &self.docs {
             let before = std::fs::read_to_string(path).unwrap_or_default();
             let after = doc.to_string();
-            if before != after {
+            // Opening a file can write its lists another way. That alone is no change.
+            if before != after && open(&before).is_ok_and(|d| d.to_string() != after) {
                 std::fs::write(path, &after).map_err(|e| format!("{}: {e}", path.display()))?;
                 changed.push(path.clone());
             }

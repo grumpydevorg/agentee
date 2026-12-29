@@ -22,6 +22,9 @@ All notable changes to agentee are listed here. The format follows
 - `layout` lists the connections it left open, naming the pads.
 - `route` and `layout` no longer leave a small pad open because a track of another net lies across
   its only way out; that track moves.
+- A list that a file writes inline, `tracks = [{ .. }]`, is edited like one of `[[tracks]]` entries,
+  and written as such. `edit` and `place` deleted what it held, `route`, `tie` and `testpoints`
+  left a file that does not load, and `layout`, `silk` and `untrack` refused it.
 
 ## [0.6.0] - 2026-12-28
 

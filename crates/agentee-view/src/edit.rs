@@ -3,6 +3,7 @@ use agentee_core::layout::{Layout, Track, Via, ViaSource};
 use agentee_core::project::{Entry, LayoutInputs, Project};
 use agentee_core::route::RouteResult;
 use agentee_core::units::{Length, Point};
+use agentee_layout::tables::open;
 use std::path::PathBuf;
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
@@ -46,9 +47,33 @@ pub struct Draft {
     pub diagonal_first: bool,
 }
 
+/// The file as it was last read or written.
+struct Disk {
+    text: String,
+    /// The text of the document opened from it, when `open` wrote a list another way.
+    opened: Option<String>,
+}
+
+impl Disk {
+    fn new(text: String) -> Self {
+        let opened = open(&text).ok().map(|d| d.to_string()).filter(|o| *o != text);
+        Disk { text, opened }
+    }
+
+    fn of(text: String, doc: &DocumentMut) -> Self {
+        let opened = Some(doc.to_string()).filter(|o| *o != text);
+        Disk { text, opened }
+    }
+
+    /// Whether a document that writes `text` has no edits.
+    fn holds(&self, text: &str) -> bool {
+        text == self.text || self.opened.as_deref() == Some(text)
+    }
+}
+
 pub struct Editor {
     pub path: PathBuf,
-    disk: String,
+    disk: Disk,
     doc: DocumentMut,
     undo: Vec<String>,
     redo: Vec<String>,
@@ -77,7 +102,8 @@ impl Editor {
         let path = project.layouts[i].path.clone();
         let disk = agentee_core::vfs::read_to_string(&path)
             .map_err(|e| format!("{}: {e}", path.display()))?;
-        let doc = disk.parse().map_err(|e| format!("{e}"))?;
+        let doc = open(&disk).map_err(|e| format!("{e}"))?;
+        let disk = Disk::of(disk, &doc);
         Ok(Editor {
             path,
             disk,
@@ -203,7 +229,7 @@ impl Editor {
     }
 
     fn spawn(&mut self, ctx: &egui::Context, text: String) {
-        self.dirty = text != self.disk;
+        self.dirty = !self.disk.holds(&text);
         let Some(inputs) = self.inputs.clone() else { return };
         let (tx, rx) = mpsc::channel();
         let ctx = ctx.clone();
@@ -283,12 +309,12 @@ impl Editor {
     }
 
     fn restore(&mut self, ctx: &egui::Context, text: &str) {
-        self.doc = text.parse().expect("an undo snapshot parses");
+        self.doc = open(text).expect("an undo snapshot parses");
         self.merge = None;
         self.draft = None;
         self.drag = None;
         self.note = None;
-        if text == self.disk && self.inputs.is_none() {
+        if self.disk.holds(text) && self.inputs.is_none() {
             self.shown = None;
             self.dirty = false;
             return;
@@ -300,7 +326,7 @@ impl Editor {
         let text = self.doc.to_string();
         agentee_core::vfs::write(&self.path, &text)
             .map_err(|e| format!("{}: {e}", self.path.display()))?;
-        self.disk = text;
+        self.disk = Disk { text, opened: None };
         self.dirty = false;
         self.conflict = None;
         Ok(())
@@ -312,7 +338,7 @@ impl Editor {
         }
         self.undo.push(self.doc.to_string());
         self.redo.clear();
-        let disk = self.disk.clone();
+        let disk = self.disk.text.clone();
         self.restore(ctx, &disk);
         self.shown = None;
         self.dirty = false;
@@ -325,7 +351,7 @@ impl Editor {
         if self.inputs.is_some() {
             self.inputs = project.layout_inputs(i).ok().map(Arc::new);
         }
-        if now == self.disk {
+        if now == self.disk.text {
             if self.dirty {
                 self.schedule(ctx);
             } else {
@@ -338,10 +364,10 @@ impl Editor {
             self.conflict = Some(now);
             return;
         }
-        match now.parse() {
+        match open(&now) {
             Ok(doc) => {
+                self.disk = Disk::of(now, &doc);
                 self.doc = doc;
-                self.disk = now;
                 self.undo.clear();
                 self.redo.clear();
                 self.shown = None;
@@ -354,14 +380,14 @@ impl Editor {
 
     pub fn keep_mine(&mut self) {
         if let Some(t) = self.conflict.take() {
-            self.disk = t;
+            self.disk = Disk::new(t);
         }
     }
 
     pub fn take_theirs(&mut self, ctx: &egui::Context) {
         let Some(t) = self.conflict.take() else { return };
         self.undo.push(self.doc.to_string());
-        self.disk = t.clone();
+        self.disk = Disk::new(t.clone());
         self.restore(ctx, &t);
         self.dirty = false;
         self.shown = None;
@@ -380,7 +406,7 @@ impl Editor {
             i,
             None,
             |doc| {
-                *doc = text.parse().map_err(|e| format!("{e}"))?;
+                *doc = open(text).map_err(|e| format!("{e}"))?;
                 Ok(())
             },
             |_, _| {},
@@ -1249,14 +1275,6 @@ fn read_point(item: Option<&Item>) -> Option<P> {
 }
 
 fn list<'a>(doc: &'a mut DocumentMut, key: &str) -> Result<&'a mut ArrayOfTables, String> {
-    let inline: Option<Vec<Table>> = doc.get(key).and_then(Item::as_array).map(|a| {
-        a.iter().filter_map(Value::as_inline_table).map(|t| t.clone().into_table()).collect()
-    });
-    if let Some(tables) = inline {
-        let mut aot = ArrayOfTables::new();
-        tables.into_iter().for_each(|t| aot.push(t));
-        doc[key] = Item::ArrayOfTables(aot);
-    }
     if doc.get(key).is_none() {
         doc[key] = Item::ArrayOfTables(ArrayOfTables::new());
     }

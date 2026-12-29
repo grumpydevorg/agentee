@@ -12,4 +12,5 @@ mod locked;
 mod pairs;
 mod pin_exits;
 mod rf;
+mod tables;
 mod topo;

@@ -1110,7 +1110,7 @@ pub fn unroute(p: &Project, name: &str, nets: &[String]) -> Result<usize, String
     };
     let path = &p.layouts[i].path;
     let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let mut doc: toml_edit::DocumentMut = text.parse().map_err(|e| format!("{e}"))?;
+    let mut doc = agentee_layout::tables::open(&text).map_err(|e| format!("{e}"))?;
     let mut removed = 0;
     for key in ["tracks", "vias"] {
         if let Some(arr) = doc.get_mut(key).and_then(|v| v.as_array_of_tables_mut()) {
@@ -1206,11 +1206,8 @@ fn append_route(
         text +=
             &format!("\n[[vias]]\nnet = \"{}\"\nat = {}\nvia = \"{}\"\n", v.net, pt(v.at), v.via);
     }
-    let mut file = std::fs::OpenOptions::new()
-        .append(true)
-        .open(path)
-        .map_err(|e| format!("{}: {e}", path.display()))?;
-    std::io::Write::write_all(&mut file, text.as_bytes()).map_err(|e| e.to_string())
+    let doc = edit_toml(path)?;
+    std::fs::write(path, format!("{doc}{text}")).map_err(|e| format!("{}: {e}", path.display()))
 }
 
 pub fn tune(
@@ -1229,7 +1226,7 @@ pub fn tune(
     if write && !result.edits.is_empty() {
         let path = &entry.path;
         let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-        let mut doc: toml_edit::DocumentMut = text.parse().map_err(|e| format!("{e}"))?;
+        let mut doc = agentee_layout::tables::open(&text).map_err(|e| format!("{e}"))?;
         let tracks = doc
             .get_mut("tracks")
             .and_then(|v| v.as_array_of_tables_mut())
@@ -1279,7 +1276,7 @@ pub fn neck(
     if write && !result.edits.is_empty() {
         let text =
             std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-        let mut doc: toml_edit::DocumentMut = text.parse().map_err(|e| format!("{e}"))?;
+        let mut doc = agentee_layout::tables::open(&text).map_err(|e| format!("{e}"))?;
         let tracks = doc
             .get_mut("tracks")
             .and_then(|v| v.as_array_of_tables_mut())
@@ -1355,7 +1352,7 @@ pub fn silk(root: &std::path::Path, name: &str, hide: bool, write: bool) -> Resu
         }
         let path = &entry.path;
         let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-        let mut doc: toml_edit::DocumentMut = text.parse().map_err(|e| format!("{e}"))?;
+        let mut doc = agentee_layout::tables::open(&text).map_err(|e| format!("{e}"))?;
         let parts = doc
             .get_mut("footprints")
             .and_then(|v| v.as_array_of_tables_mut())
@@ -1442,7 +1439,7 @@ fn design_sheets(p: &Project, root: &str) -> Vec<PathBuf> {
 
 fn edit_toml(path: &Path) -> Result<toml_edit::DocumentMut, String> {
     let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    text.parse().map_err(|e| format!("{}: {e}", path.display()))
+    agentee_layout::tables::open(&text).map_err(|e| format!("{}: {e}", path.display()))
 }
 
 fn add_to_sheet(path: &Path, reference: &str, net: &str) -> Result<bool, String> {
@@ -1726,11 +1723,9 @@ pub fn testpoints(root: &Path, name: &str, o: &TestpointOptions) -> Result<Value
     let path = entry.path.clone();
     let layout_name = entry.name.clone();
     drop(p);
-    let mut file = std::fs::OpenOptions::new()
-        .append(true)
-        .open(&path)
+    let doc = edit_toml(&path)?;
+    std::fs::write(&path, format!("{doc}{text}"))
         .map_err(|e| format!("{}: {e}", path.display()))?;
-    std::io::Write::write_all(&mut file, text.as_bytes()).map_err(|e| e.to_string())?;
 
     let mut p = load(root)?;
     let i = layout_index(&p, &layout_name)?;
@@ -2023,7 +2018,7 @@ pub fn place(root: &Path, name: &str, a: &PlaceArgs) -> Result<Value, String> {
         out["placements"] = json!(r.placements);
         return Ok(out);
     }
-    let mut doc: toml_edit::DocumentMut = text.parse().map_err(|e| format!("{e}"))?;
+    let mut doc = agentee_layout::tables::open(&text).map_err(|e| format!("{e}"))?;
     agentee_layout::start::write_placements(&mut doc, &r.placements)?;
     agentee_layout::start::move_board_texts(&mut doc, &r.texts_moved);
     std::fs::write(&path, doc.to_string()).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -2202,7 +2197,7 @@ fn seed_unplaced(
         write: false,
     };
     let solved = solve_place(root, name, &args)?;
-    let mut doc: toml_edit::DocumentMut = text.parse().map_err(|e| format!("{e}"))?;
+    let mut doc = agentee_layout::tables::open(&text).map_err(|e| format!("{e}"))?;
     agentee_layout::start::write_placements(&mut doc, &solved.r.placements)?;
     Ok((doc.to_string(), Some(unplaced)))
 }

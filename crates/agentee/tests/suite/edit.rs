@@ -1060,3 +1060,92 @@ fn a_file_that_does_not_load_is_not_edited() {
     assert!(err.contains("title"), "{err}");
     assert_eq!(before, sch(&d, "t.sch.toml"));
 }
+
+/// A project that keeps every list inline.
+fn compact(tag: &str) -> PathBuf {
+    let d = dir(tag);
+    let files = [
+        (
+            "b.board.toml",
+            "name = \"b\"\nfab = \"jlcpcb\"\n\
+             vias = [{ name = \"std\", drill = \"0.3mm\", diameter = \"0.6mm\" }]\n\
+             netclasses = [{ name = \"Default\", track_width = \"0.2mm\", clearance = \"0.15mm\", via = \"std\" }]\n\
+             [outline]\nsize = [30, 20]\ncutouts = [{ size = [2, 2], origin = [25, 2] }]\n\
+             [stackup]\npreset = \"jlcpcb-2l-1.6mm\"\n",
+        ),
+        (
+            "t.sch.toml",
+            "name = \"t\"\nboard = \"b\"\n\
+             parts = [\n\
+             { ref = \"R1\", symbol = \"R\", value = \"1k\", at = [10.16, 20.32], footprint = \"R_0402_1005Metric\" },\n\
+             { ref = \"R2\", symbol = \"R\", value = \"1k\", at = [30.48, 20.32], footprint = \"R_0402_1005Metric\" },\n\
+             ]\n\
+             nets = [\n\
+             { name = \"A\", pins = [\"R1.1\"] },\n\
+             { name = \"M\", pins = [\"R1.2\", \"R2.1\"] },\n\
+             { name = \"GND\", style = \"power\", pins = [\"R2.2\"] },\n\
+             ]\n",
+        ),
+        (
+            "t.pcb.toml",
+            "name = \"t\"\nboard = \"b\"\nschematic = \"t\"\n\
+             footprints = [{ ref = \"R1\", at = [8, 10] }, { ref = \"R2\", at = [18, 10] }]\n\
+             # laid by hand\n\
+             tracks = [{ net = \"A\", layer = \"F.Cu\", points = [[7.49, 10], [4, 10]] }]\n\
+             vias = [{ net = \"A\", at = [4, 10] }]\n\
+             zones = [{ net = \"GND\", layers = [\"B.Cu\"] }]\n",
+        ),
+    ];
+    for (name, text) in files {
+        std::fs::write(d.join(name), text).unwrap();
+    }
+    d
+}
+
+fn list(d: &Path, file: &str, path: &[&str]) -> usize {
+    let text = sch(d, file);
+    let doc: toml_edit::DocumentMut = text.parse().unwrap_or_else(|e| panic!("{e}{text}"));
+    let item = path.iter().try_fold(doc.as_item(), |i, k| i.get(k));
+    item.and_then(|i| i.as_array_of_tables()).map_or(0, |a| a.len())
+}
+
+#[test]
+fn an_edit_keeps_what_an_inline_list_holds() {
+    let d = compact("inline");
+    let before = sch(&d, "t.sch.toml");
+    let (out, _, _) = run(&d, &["edit", "pcb", "t", "--list"]);
+    assert!(out.contains("\"footprints\": 2") && out.contains("\"tracks\": 1"), "{out}");
+    run(&d, &["edit", "pcb", "t", "track", "M", "F.Cu", "8.51,10", "12,10"]);
+    assert_eq!(list(&d, "t.pcb.toml", &["tracks"]), 2);
+    assert!(sch(&d, "t.pcb.toml").contains("# laid by hand"));
+    run(&d, &["edit", "pcb", "t", "via", "GND", "22,10"]);
+    assert_eq!(list(&d, "t.pcb.toml", &["vias"]), 2);
+    run(&d, &["place", "t", "--parts", "R2"]);
+    assert_eq!(list(&d, "t.pcb.toml", &["footprints"]), 2);
+    assert_eq!(sch(&d, "t.sch.toml"), before, "a file the edit does not touch");
+
+    run(&d, &["edit", "sch", "t", "add", "C1", "C", "1u"]);
+    assert_eq!(list(&d, "t.sch.toml", &["parts"]), 3);
+    run(&d, &["edit", "sch", "t", "net", "X", "C1.1"]);
+    assert_eq!(list(&d, "t.sch.toml", &["nets"]), 4);
+
+    run(&d, &["edit", "board", "b", "cutout", "--size", "2,2", "--origin", "25,15"]);
+    assert_eq!(list(&d, "b.board.toml", &["outline", "cutouts"]), 2);
+}
+
+#[test]
+fn copper_added_to_an_inline_list_leaves_a_file_that_loads() {
+    for (tag, args, vias) in [
+        ("route", &["route", "t", "--nets", "M"] as &[&str], 1),
+        ("tie", &["tie", "t", "--nets", "GND"], 2),
+        ("testpoints", &["testpoints", "t", "--nets", "M"], 1),
+        ("layout", &["layout", "t"], 1),
+    ] {
+        let d = compact(tag);
+        let (out, err, _) = run(&d, args);
+        let text = sch(&d, "t.pcb.toml");
+        assert!(text.contains("[[7.49, 10], [4, 10]]"), "{tag}: {err}{out}{text}");
+        assert!(list(&d, "t.pcb.toml", &["tracks"]) > 1, "{tag}: {err}{out}{text}");
+        assert!(list(&d, "t.pcb.toml", &["vias"]) >= vias, "{tag}: {err}{out}{text}");
+    }
+}
