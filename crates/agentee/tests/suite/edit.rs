@@ -119,6 +119,32 @@ fn a_new_layout_takes_the_only_board_and_schematic_as_check_does() {
 }
 
 #[test]
+fn added_parts_do_not_land_on_each_other() {
+    let d = dir("spacing");
+    std::fs::write(d.join("t.sch.toml"), "name = \"t\"\n").unwrap();
+    let side = |first: u32| {
+        (first..first + 8)
+            .map(|n| format!("{{ number = \"{n}\", name = \"P{n}\", type = \"passive\" }}"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    std::fs::write(
+        d.join("symbols/BIG.sym.toml"),
+        format!(
+            "name = \"BIG\"\nreference = \"U\"\n[[bodies]]\nleft = [{}]\nright = [{}]\n",
+            side(1),
+            side(9)
+        ),
+    )
+    .unwrap();
+    let mut out = String::new();
+    for (r, s) in [("R1", "R"), ("U1", "BIG"), ("U2", "BIG"), ("C1", "C")] {
+        out = edit(&d, &["sch", "t", "add", r, s]);
+    }
+    assert!(!out.contains("body overlaps"), "{out}\n{}", sch(&d, "t.sch.toml"));
+}
+
+#[test]
 fn pin_names_resolve_to_numbers() {
     let d = dir("pinnames");
     std::fs::write(d.join("t.sch.toml"), "name = \"t\"\n").unwrap();
