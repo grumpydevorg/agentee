@@ -216,6 +216,14 @@ fn the_layer_being_routed_is_always_drawn() {
     h.st.pcb_layers.toggle("B.Cu");
     h.frame(vec![]);
     assert!(h.st.pcb_layers.shows("B.Cu"), "while a draft is on it");
+    // The second via is where its leg starts, so that leg has no track.
+    h.key(Key::V, Modifiers::NONE);
+    assert_eq!(h.ed().layer, "F.Cu");
+    for (layer, vias) in [("B.Cu", 1), ("F.Cu", 0)] {
+        h.key(Key::Backspace, Modifiers::NONE);
+        assert_eq!(h.ed().layer, layer, "a via taken back");
+        assert_eq!(h.ed().draft.as_ref().unwrap().legs.len(), vias);
+    }
     h.key(Key::Escape, Modifiers::NONE);
     for key in [Key::PageDown, Key::PageUp] {
         h.st.pcb_layers.hidden.extend(["F.Cu".into(), "B.Cu".into()]);

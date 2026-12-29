@@ -38,14 +38,23 @@ pub enum Drag {
     Via { source: ViaSource, start: P, grab: P, now: P },
 }
 
+/// A track being drawn: the legs that are done, and the points of the one under way, which is on
+/// the layer of the editor.
 #[derive(Clone, Debug)]
 pub struct Draft {
     pub net: usize,
-    pub layer: String,
-    pub runs: Vec<(String, Vec<P>)>,
+    pub legs: Vec<Leg>,
     pub points: Vec<P>,
-    pub vias: Vec<P>,
     pub diagonal_first: bool,
+}
+
+/// A part of a draft on one layer, up to the via it ends in. It has one point when the via is
+/// where it starts.
+#[derive(Clone, Debug)]
+pub struct Leg {
+    pub layer: String,
+    pub points: Vec<P>,
+    pub via: P,
 }
 
 /// How the document stands against its file. A conflict carries the other version, so it cannot
@@ -1012,24 +1021,22 @@ impl Editor {
     }
 
     pub fn finish_draft(&mut self, ctx: &egui::Context, project: &Project, i: usize) {
-        let Some(mut d) = self.draft.take() else { return };
-        if d.points.len() >= 2 {
-            d.runs.push((d.layer.clone(), std::mem::take(&mut d.points)));
-        }
-        d.runs.iter_mut().for_each(|(_, p)| p.dedup_by(|a, b| near(*a, *b)));
-        d.runs.retain(|(_, p)| p.len() >= 2);
-        if d.runs.is_empty() && d.vias.is_empty() {
+        let Some(Draft { net, legs, points, .. }) = self.draft.take() else { return };
+        let vias: Vec<P> = legs.iter().map(|l| l.via).collect();
+        let mut runs: Vec<(String, Vec<P>)> =
+            legs.into_iter().map(|l| (l.layer, l.points)).collect();
+        runs.push((self.layer.clone(), points));
+        runs.iter_mut().for_each(|(_, p)| p.dedup_by(|a, b| near(*a, *b)));
+        runs.retain(|(_, p)| p.len() >= 2);
+        if runs.is_empty() && vias.is_empty() {
             return;
         }
-        let name = self.layout(project, i).nets[d.net].name.clone();
-        let width = self.layout(project, i).nets[d.net].width;
-        let (runs, vias) = (d.runs.clone(), d.vias.clone());
-        let reach: Vec<(P, Vec<String>)> = d
-            .vias
+        let name = self.layout(project, i).nets[net].name.clone();
+        let width = self.layout(project, i).nets[net].width;
+        let reach: Vec<(P, Vec<String>)> = vias
             .iter()
             .map(|v| {
-                let touching: Vec<String> = d
-                    .runs
+                let touching: Vec<String> = runs
                     .iter()
                     .filter(|(_, p)| p.iter().any(|q| near(*q, *v)))
                     .map(|(l, _)| l.clone())
@@ -1037,7 +1044,7 @@ impl Editor {
                 (*v, touching)
             })
             .collect();
-        let class = self.layout(project, i).nets[d.net].class.clone();
+        let class = self.layout(project, i).nets[net].class.clone();
         let (first_track, first_via) = (self.len_of("tracks"), self.len_of("vias"));
         let names: Vec<Option<String>> = match self.inputs(project, i) {
             Ok(inputs) => reach
@@ -1065,7 +1072,7 @@ impl Editor {
                 Ok(())
             },
             |l, inputs| {
-                for (k, (layer, pts)) in d.runs.iter().enumerate() {
+                for (k, (layer, pts)) in runs.iter().enumerate() {
                     let w = inputs
                         .board
                         .netclasses
@@ -1073,11 +1080,11 @@ impl Editor {
                         .find(|c| c.name == class)
                         .map(|c| c.width_on(layer).to_mm())
                         .unwrap_or(width);
-                    push_track(l, first_track + k, d.net, layer, pts.clone(), w);
+                    push_track(l, first_track + k, net, layer, pts.clone(), w);
                 }
-                for (k, (v, n)) in d.vias.iter().zip(&names).enumerate() {
+                for (k, (v, n)) in vias.iter().zip(&names).enumerate() {
                     let source = ViaSource::File { index: first_via + k, k: 0 };
-                    push_via_with(l, inputs, d.net, *v, n.as_deref(), source);
+                    push_via_with(l, inputs, net, *v, n.as_deref(), source);
                 }
             },
         );

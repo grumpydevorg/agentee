@@ -1,6 +1,6 @@
 use crate::canvas::View;
 use crate::edit::{
-    Draft, Drag, Editor, SaveError, Sel, Tool, drag_part, drag_track, drag_via, near,
+    Draft, Drag, Editor, Leg, SaveError, Sel, Tool, drag_part, drag_track, drag_via, near,
 };
 use crate::paint::{Layers, Xf};
 use crate::pcb::copper_color;
@@ -219,8 +219,8 @@ pub fn route45(a: P, b: P, diagonal_first: bool) -> Vec<P> {
 
 fn draft_target(ed: &Editor, l: &Layout, layers: &Layers, m: P, tol: f64) -> (P, bool) {
     let Some(d) = &ed.draft else { return (ed.snap(m), false) };
-    match copper_at(l, layers, m, tol, &d.layer) {
-        Some(c) if c.net == d.net && c.layer.as_deref() == Some(d.layer.as_str()) => (c.at, true),
+    match copper_at(l, layers, m, tol, &ed.layer) {
+        Some(c) if c.net == d.net && c.layer.as_ref() == Some(&ed.layer) => (c.at, true),
         _ => (ed.snap(m), false),
     }
 }
@@ -399,14 +399,11 @@ impl Canvas<'_> {
         if ed.draft.is_none() {
             match copper_at(l, self.layers, m, tol, &ed.layer) {
                 Some(c) => {
-                    let layer = c.layer.unwrap_or_else(|| ed.layer.clone());
-                    ed.layer = layer.clone();
+                    ed.layer = c.layer.unwrap_or_else(|| ed.layer.clone());
                     ed.draft = Some(Draft {
                         net: c.net,
-                        layer,
-                        runs: Vec::new(),
+                        legs: Vec::new(),
                         points: vec![c.at],
-                        vias: Vec::new(),
                         diagonal_first: false,
                     });
                     ed.sel = None;
@@ -428,7 +425,7 @@ impl Canvas<'_> {
     pub fn draft_via(&self, ed: &mut Editor, hover: Option<P>, tol: f64) {
         let (project, i) = (self.project, self.index);
         let Some(d) = &ed.draft else { return };
-        let (net, layer) = (d.net, d.layer.clone());
+        let (net, layer) = (d.net, ed.layer.clone());
         let Some(next) = ed.reach(project, i, net, &layer) else {
             ed.note = Some(format!("no via of this net's class leaves {layer}"));
             return;
@@ -439,12 +436,8 @@ impl Canvas<'_> {
         let Some(last) = d.points.last().copied() else { return };
         let at = target.unwrap_or(last);
         d.points.extend(route45(last, at, d.diagonal_first).into_iter().skip(1));
-        let run = std::mem::replace(&mut d.points, vec![at]);
-        if run.len() >= 2 {
-            d.runs.push((layer, run));
-        }
-        d.vias.push(at);
-        d.layer = next.clone();
+        let points = std::mem::replace(&mut d.points, vec![at]);
+        d.legs.push(Leg { layer, points, via: at });
         ed.layer = next;
     }
 
@@ -517,10 +510,9 @@ impl Canvas<'_> {
             if back {
                 if d.points.len() > 1 {
                     d.points.pop();
-                } else if let Some((layer, pts)) = d.runs.pop() {
-                    d.vias.pop();
-                    d.layer = layer;
-                    d.points = pts;
+                } else if let Some(leg) = d.legs.pop() {
+                    ed.layer = leg.layer;
+                    d.points = leg.points;
                 } else {
                     ed.draft = None;
                 }
@@ -601,20 +593,20 @@ impl Canvas<'_> {
                 p.circle_filled(*q, w / 2.0, c);
             }
         };
-        for (layer, pts) in &d.runs {
-            draw(layer, pts, 0.9);
+        for leg in &d.legs {
+            draw(&leg.layer, &leg.points, 0.9);
         }
-        draw(&d.layer, &d.points, 0.9);
+        draw(&ed.layer, &d.points, 0.9);
         if let (Some(m), Some(last)) = (hover, d.points.last()) {
             let tol = PICK_PX / xf.scale as f64;
             let (target, done) = draft_target(ed, l, self.layers, m, tol);
-            draw(&d.layer, &route45(*last, target, d.diagonal_first), 0.55);
+            draw(&ed.layer, &route45(*last, target, d.diagonal_first), 0.55);
             if done {
                 p.circle_stroke(xf.world(target), 6.0, Stroke::new(1.5, OK));
             }
         }
-        for v in &d.vias {
-            p.circle_filled(xf.world(*v), xf.len(width * 1.5).max(4.0), crate::paint::PTH);
+        for leg in &d.legs {
+            p.circle_filled(xf.world(leg.via), xf.len(width * 1.5).max(4.0), crate::paint::PTH);
         }
     }
 }
