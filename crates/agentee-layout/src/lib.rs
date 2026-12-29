@@ -479,8 +479,23 @@ impl Driver<'_, '_> {
         if self.doc.version() != self.cfg.doc.version() {
             self.reload(model)?;
         }
-        if has("finish") && !has("topo") && !has("detail") {
-            model.detail = self.doc.section(ROUTE).map(route_from_section);
+        if has("finish")
+            && !has("topo")
+            && !has("detail")
+            && let Some(s) = self.doc.section(ROUTE)
+        {
+            let (plan, gone) = route_from_section(s, &model.layout);
+            model.detail = Some(plan);
+            if !gone.is_empty() {
+                let t0 = self.start("finish");
+                let note = format!(
+                    "tracks and vias of {} left out, the schematic has no such net",
+                    gone.join(", ")
+                );
+                let r =
+                    PhaseReport { phase: "finish".into(), notes: vec![note], ..Default::default() };
+                self.done(model, r, t0, 0);
+            }
         }
         Ok(())
     }
@@ -1217,9 +1232,18 @@ pub fn route_section(tracks: &[RoutedTrack], vias: &[RoutedVia]) -> doc::Section
     s
 }
 
-fn route_from_section(s: &doc::Section) -> detail::DetailPlan {
+/// The tracks and vias of the nets the layout has, and the names of the nets it does not have.
+fn route_from_section(s: &doc::Section, layout: &Layout) -> (detail::DetailPlan, Vec<String>) {
     let mut plan = detail::DetailPlan::default();
-    for t in &s.tracks {
+    let mut gone: Vec<String> = Vec::new();
+    let mut known = |net: &String| {
+        let known = layout.nets.iter().any(|n| n.name == *net);
+        if !known && !gone.contains(net) {
+            gone.push(net.clone());
+        }
+        known
+    };
+    for t in s.tracks.iter().filter(|t| known(&t.net)) {
         plan.tracks.push(RoutedTrack {
             net: t.net.clone(),
             layer: t.layer.clone(),
@@ -1227,14 +1251,14 @@ fn route_from_section(s: &doc::Section) -> detail::DetailPlan {
             points: t.points.iter().map(|q| q.to_mm()).collect(),
         });
     }
-    for v in &s.vias {
+    for v in s.vias.iter().filter(|v| known(&v.net)) {
         plan.vias.push(RoutedVia {
             net: v.net.clone(),
             at: v.at.to_mm(),
             via: v.via.clone().unwrap_or_default(),
         });
     }
-    plan
+    (plan, gone)
 }
 
 pub fn route_toml(tracks: &[RoutedTrack], vias: &[RoutedVia]) -> String {

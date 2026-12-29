@@ -164,6 +164,29 @@ fn the_count_agrees_with_check_on_routed_boards() {
     }
 }
 
+#[test]
+fn finishing_leaves_out_tracks_of_a_net_that_is_gone() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/preamp");
+    let p = Project::load(&dir).unwrap();
+    let inputs = p.layout_inputs(0).unwrap();
+    let end = "# end plan route";
+    let old = "[[tracks]]\nnet = \"GONE\"\nlayer = \"F.Cu\"\npoints = [[1.0, 1.0], [3.0, 1.0]]\n";
+    let text = std::fs::read_to_string(&p.layouts[0].path).unwrap();
+    assert!(text.contains(end));
+    let text = text.replacen(end, &format!("{old}\n{end}"), 1);
+    let run = agentee_layout::Run {
+        from: Some("finish".into()),
+        to: None,
+        only: None,
+        watch: None,
+        stop: None,
+    };
+    let r = agentee_layout::run_text(&inputs, &text, &run).unwrap();
+    let notes: Vec<&String> = r.phases.iter().flat_map(|p| &p.notes).collect();
+    assert!(notes.iter().any(|n| n.contains("GONE")), "{notes:?}");
+    assert!(inputs.resolve(&r.text).unwrap().item.ratsnest.is_empty());
+}
+
 fn open(l: &Layout, net: usize) -> usize {
     l.ratsnest.iter().filter(|(_, _, n)| *n == net).count()
 }
