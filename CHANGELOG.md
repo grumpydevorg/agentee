@@ -6,6 +6,11 @@ All notable changes to agentee are listed here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- `route` goes on up to four more times when at most eight connections are left over, and keeps the
+  best result. Such a run takes longer.
+
 ### Fixed
 
 - `edit sch add REF SYMBOL` works without a value, and new parts no longer land on top of large
@@ -17,6 +22,8 @@ All notable changes to agentee are listed here. The format follows
 - `layout` lists the connections it left open, naming the pads.
 - `check` reports two boards, schematics or layouts of the same name as an error, since only the
   first is ever used.
+- `route` and `layout` no longer leave a small pad open because a track of another net lies across
+  its only way out; that track moves.
 
 ## [0.6.0] - 2026-12-28
 
