@@ -10,5 +10,6 @@ mod footprint_clearance;
 mod keepout;
 mod locked;
 mod pairs;
+mod pin_exits;
 mod rf;
 mod topo;
