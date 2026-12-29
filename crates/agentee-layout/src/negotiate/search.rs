@@ -507,16 +507,17 @@ impl Query<'_> {
                     self.soft.track(b, y * grid.w + x) <= u8::from(fl & PARTNER != 0)
                 })
         };
-        // A cell keeps one start. Where a neck comes out of a pad both tracks and vias may leave,
-        // so a start for vias alone in the same cell is dropped, though it costs less.
-        let (last, first): (Vec<&Source>, Vec<&Source>) =
-            self.sources.iter().partition(|s| s.from == Start::ViaOnly);
-        for s in first.into_iter().chain(last) {
+        // A cell keeps its cheapest start. Where a neck comes out of a pad both tracks and vias may
+        // leave, so a start for vias alone in the same cell would cost less and hide it.
+        let necks: std::collections::HashSet<usize> = self
+            .sources
+            .iter()
+            .filter(|s| s.tag() > 0 && via_of(s.tag()).is_none())
+            .map(|s| s.at)
+            .collect();
+        for s in self.sources.iter().filter(|s| s.from != Start::ViaOnly || !necks.contains(&s.at))
+        {
             let Some(k) = local(s.at) else { continue };
-            let neck = tag.get(&k).is_some_and(|&t| t > 0 && via_of(t).is_none());
-            if s.from == Start::ViaOnly && neck {
-                continue;
-            }
             let via =
                 via_of(s.tag()).map_or(LastVia::NONE, |(_, vk)| LastVia::new(vk, false, k % area));
             let dir = match s.from {
