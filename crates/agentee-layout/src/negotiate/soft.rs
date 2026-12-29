@@ -4,11 +4,19 @@ use super::shape::PadRef;
 use agentee_core::geom::{self, P};
 use std::sync::atomic::{AtomicU8, Ordering::Relaxed};
 
+/// The tracks of a piece whose first or last point is just somewhere on copper of the net, so that
+/// `trim::loose_ends` may cut them back.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Loose {
+    pub front: Option<usize>,
+    pub back: Option<usize>,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Piece {
     pub tracks: Vec<Run>,
     pub vias: Vec<(P, usize)>,
-    pub trimmed: Option<Vec<Run>>,
+    pub loose: Loose,
     pub ms: f64,
     pub coupled: bool,
 }

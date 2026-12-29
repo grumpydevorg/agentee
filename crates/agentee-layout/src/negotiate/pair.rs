@@ -103,7 +103,7 @@ impl Partner {
         let mut segs = Vec::new();
         let mut vias = Vec::new();
         for p in pieces {
-            for r in p.trimmed.as_ref().unwrap_or(&p.tracks) {
+            for r in &p.tracks {
                 let h = r.width / 2.0;
                 if r.points.len() == 1 {
                     segs.push((r.layer, r.points[0], r.points[0], h));
@@ -437,10 +437,8 @@ fn centreline_inner(
         }
         let piece = |pts: Vec<P>, w: f64| Piece {
             tracks: vec![Run { layer: l, points: pts, width: w, neck: false }],
-            vias: Vec::new(),
-            trimmed: None,
-            ms: 0.0,
             coupled: true,
+            ..Default::default()
         };
         return Ok([piece(runp, wp), piece(runn, wn)]);
     }
@@ -637,7 +635,7 @@ pub fn trim_runs(st: &mut NetState) {
     };
     for (i, p) in st.pieces.iter().enumerate().filter(|(i, _)| *i != k) {
         let _ = i;
-        for r in p.trimmed.as_ref().unwrap_or(&p.tracks).iter().filter(|r| r.layer == l) {
+        for r in p.tracks.iter().filter(|r| r.layer == l) {
             for q in &r.points {
                 touch(*q, r.width / 2.0);
             }

@@ -1,7 +1,7 @@
 use super::grid::{Grid, edge_dist};
 use super::rules::{NetRule, Rules};
 use super::search::{DIRS, Found, seg_cells};
-use super::soft::{Piece, Run, Soft};
+use super::soft::{Loose, Piece, Run, Soft};
 use agentee_core::geom::{self, P};
 
 const REACH_CENTRE: f64 = 0.6;
@@ -415,13 +415,7 @@ impl Ctx<'_> {
         }
     }
 
-    pub fn piece(
-        &self,
-        found: &Found,
-        pads: &[PadRef],
-        access: &[Access],
-        ends: (&[Seg], &[Seg]),
-    ) -> Piece {
+    pub fn piece(&self, found: &Found, pads: &[PadRef], access: &[Access]) -> Piece {
         let g = self.grid;
         let mut runs: Vec<(usize, Vec<P>)> = Vec::new();
         let mut vias = Vec::new();
@@ -464,7 +458,7 @@ impl Ctx<'_> {
                     neck: n.width < self.rule.width[n.layer] - 1e-6,
                 })
                 .collect();
-            return Piece { tracks, vias: vec![va], trimmed: None, ms: 0.0, coupled: false };
+            return Piece { tracks, vias: vec![va], ..Default::default() };
         }
         match start {
             Some(a) => {
@@ -514,7 +508,10 @@ impl Ctx<'_> {
             })
             .filter(|r| r.points.len() >= 2 || !vias.is_empty())
             .collect();
-        let runs = tracks.len();
+        let loose = Loose {
+            front: (start.is_none() && !tracks.is_empty()).then_some(0),
+            back: tracks.len().checked_sub(1).filter(|_| end.is_none()),
+        };
         for (n, link) in extra {
             let neck = n.width < self.rule.width[n.layer] - 1e-6;
             let mut points = vec![n.from, n.to];
@@ -535,23 +532,7 @@ impl Ctx<'_> {
             tracks.push(Run { layer: n.layer, points, width: n.width, neck });
             tracks.extend(tail);
         }
-        let mut trimmed = tracks.clone();
-        let last = runs.saturating_sub(1);
-        if start.is_none()
-            && runs > 0
-            && let Some(r) = trimmed.first_mut()
-        {
-            trim(&mut r.points, r.layer, r.width, ends.0, true);
-        }
-        if end.is_none()
-            && runs > 0
-            && let Some(r) = trimmed.get_mut(last)
-        {
-            trim(&mut r.points, r.layer, r.width, ends.1, false);
-        }
-        let trimmed =
-            (trimmed.iter().zip(&tracks).any(|(a, b)| a.points != b.points)).then_some(trimmed);
-        Piece { tracks, vias, trimmed, ms: 0.0, coupled: false }
+        Piece { tracks, vias, loose, ..Default::default() }
     }
 
     fn extend(&self, l: usize, pts: &mut Vec<P>, pads: &[PadRef], front: bool) {
@@ -686,23 +667,6 @@ impl Ctx<'_> {
         }
         out.push(*pts.last().unwrap());
         out
-    }
-}
-
-fn trim(pts: &mut Vec<P>, l: usize, width: f64, copper: &[Seg], front: bool) {
-    let near = |p: P| {
-        copper.iter().any(|&(cl, a, b, h)| {
-            cl == l && geom::point_segment_distance(p, a, b) < width / 2.0 + h
-        })
-    };
-    if front {
-        while pts.len() >= 3 && near(pts[1]) {
-            pts.remove(0);
-        }
-    } else {
-        while pts.len() >= 3 && near(pts[pts.len() - 2]) {
-            pts.pop();
-        }
     }
 }
 

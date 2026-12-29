@@ -6,6 +6,7 @@ mod search;
 mod shape;
 mod soft;
 mod spread;
+mod trim;
 
 use agentee_core::board::Board;
 use agentee_core::geom::{self, P};
@@ -883,13 +884,14 @@ pub fn route_on(layout: &Layout, base: &Base, opts: &Options, guide: &Guide) -> 
     log(spend.summary());
 
     for st in states.iter_mut() {
+        trim::loose_ends(layout, islands, rules, &st.copper, &mut st.pieces);
         pair::trim_runs(st);
     }
     let mut out = Drawn::default();
     for st in &states {
         let name = layout.nets[st.net].name.clone();
         for p in &st.pieces {
-            for r in p.trimmed.as_ref().unwrap_or(&p.tracks) {
+            for r in &p.tracks {
                 if r.points.len() < 2 {
                     continue;
                 }
@@ -2305,13 +2307,6 @@ fn within_fence(env: &Env, st: &NetState, a: &Access) -> bool {
         && a.via.is_none_or(|(at, _)| inside(at))
 }
 
-fn seg_of(it: &Item) -> Option<Seg> {
-    match it {
-        Item::Seg { layer, shape: Shape::Seg(a, b, h) } => Some((*layer, *a, *b, *h)),
-        _ => None,
-    }
-}
-
 fn piece_points(p: &Piece) -> Vec<P> {
     let mut out: Vec<P> = p.vias.iter().map(|v| v.0).collect();
     for r in &p.tracks {
@@ -2769,26 +2764,7 @@ fn search_piece(
                 }
                 continue;
             }
-            let src: Vec<Seg> = nc
-                .items
-                .iter()
-                .zip(&nc.group)
-                .filter(|(_, k)| **k == g)
-                .filter_map(|(it, _)| seg_of(it))
-                .collect();
-            let dst: Vec<Seg> = nc
-                .items
-                .iter()
-                .zip(&nc.group)
-                .filter(|(_, k)| tree.contains(k))
-                .filter_map(|(it, _)| seg_of(it))
-                .chain(pieces.iter().flat_map(|p| {
-                    p.tracks.iter().flat_map(|r| {
-                        r.points.windows(2).map(move |w| (r.layer, w[0], w[1], r.width / 2.0))
-                    })
-                }))
-                .collect();
-            return Ok(ctx.piece(&found, &st.pads, &access, (&src, &dst)));
+            return Ok(ctx.piece(&found, &st.pads, &access));
         }
         if env.fenced {
             return Err(DEFERRED.into());
