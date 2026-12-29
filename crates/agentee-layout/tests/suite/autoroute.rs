@@ -87,6 +87,83 @@ fn a_connection_counts_only_when_the_copper_makes_it() {
     }
 }
 
+#[test]
+fn a_connection_made_through_copper_that_was_there_counts() {
+    use agentee_core::route::{Drawn, RoutedTrack};
+    use agentee_layout::negotiate::{Base, Options};
+    let (inputs, text, layout) = stripped_text("lna", "");
+    // A line between two pads whose middle is on the board already, joined to neither.
+    let &(a, b, net) = layout
+        .ratsnest
+        .iter()
+        .max_by(|x, y| {
+            let long = |r: &(_, _, usize)| agentee_core::geom::dist(r.0, r.1);
+            long(x).total_cmp(&long(y))
+        })
+        .unwrap();
+    let at = |t: f64| [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+    let track = |points: Vec<[f64; 2]>| RoutedTrack {
+        net: layout.nets[net].name.clone(),
+        layer: "F.Cu".into(),
+        width: None,
+        points,
+    };
+    let middle = Drawn { tracks: vec![track(vec![at(0.4), at(0.6)])], ..Default::default() };
+    let with = format!("{text}\n{}", agentee_layout::routed_toml(&middle));
+    let with = inputs.resolve(&with).unwrap().item;
+    let base = Base::between(&with, &inputs.board, &Options::default(), net, (a, b)).unwrap();
+    let ends = vec![track(vec![a, at(0.4)]), track(vec![at(0.6), b])];
+    for (tracks, routed) in [(ends.clone(), 1), (ends[..1].to_vec(), 0)] {
+        let r = base.measure(&with, &inputs.board, Drawn { tracks, ..Default::default() });
+        assert_eq!((r.connections, r.routed), (1, routed));
+    }
+}
+
+#[test]
+fn the_count_agrees_with_check_on_routed_boards() {
+    use agentee_core::route::{Drawn, RoutedTrack, RoutedVia};
+    use agentee_layout::negotiate::{Base, Options};
+    for (example, name) in [("sdr", "sdr"), ("hackrf-pro", "praline"), ("ladder-vcf", "ladder-vcf")]
+    {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples").join(example);
+        let p = Project::load(&dir).unwrap();
+        let i = p.layouts.iter().position(|l| l.name == name).unwrap();
+        let done = &p.layouts[i].item;
+        let board = p.layout_inputs(i).unwrap().board;
+        let mut bare = done.clone();
+        bare.tracks.clear();
+        bare.vias.clear();
+        let opts = Options { nets: vec!["*".into()], ..Default::default() };
+        let base = Base::new(&bare, &board, &opts).unwrap();
+        let drawn = Drawn {
+            tracks: done
+                .tracks
+                .iter()
+                .map(|t| RoutedTrack {
+                    net: done.nets[t.net].name.clone(),
+                    layer: t.layer.clone(),
+                    width: Some(t.width),
+                    points: t.points.clone(),
+                })
+                .collect(),
+            vias: done
+                .vias
+                .iter()
+                .map(|v| RoutedVia {
+                    net: done.nets[v.net].name.clone(),
+                    at: v.at,
+                    via: v.name.clone(),
+                })
+                .collect(),
+            ..Default::default()
+        };
+        let r = base.measure(&bare, &board, drawn);
+        let left: usize = base.nets.iter().map(|&n| done.nets[n].unrouted).sum();
+        assert_eq!(r.connections - r.routed, left, "{example}: {:?}", r.failed);
+        assert!(r.connections > 50, "{example} has {} connections", r.connections);
+    }
+}
+
 fn open(l: &Layout, net: usize) -> usize {
     l.ratsnest.iter().filter(|(_, _, n)| *n == net).count()
 }

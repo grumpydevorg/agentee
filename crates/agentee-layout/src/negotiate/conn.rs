@@ -96,7 +96,6 @@ pub struct NetCopper {
     pub groups: usize,
     net: usize,
     solid: usize,
-    part_of: Vec<Option<usize>>,
 }
 
 impl NetCopper {
@@ -183,8 +182,7 @@ pub fn via_item(layout: &Layout, v: &Via) -> Item {
 pub fn net_copper(layout: &Layout, islands: &Islands, net: usize) -> NetCopper {
     let layer_of = |n: &str| layout.copper.iter().position(|c| c == n);
     let mut items: Vec<Item> = Vec::new();
-    let mut part_of: Vec<Option<usize>> = Vec::new();
-    for (pi, part) in layout.parts.iter().enumerate() {
+    for part in &layout.parts {
         if !part.pads.iter().any(|q| q.net == Some(net)) {
             continue;
         }
@@ -204,22 +202,19 @@ pub fn net_copper(layout: &Layout, islands: &Islands, net: usize) -> NetCopper {
             let centre =
                 pad.drill.map(|d| d.0).unwrap_or([(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0]);
             items.push(Item::Pad { shapes, layers, centre, pitch });
-            part_of.push(Some(pi));
         }
     }
     for t in layout.tracks.iter().filter(|t| t.net == net) {
         let Some(l) = layer_of(&t.layer) else { continue };
         items.extend(track_items(l, &t.points, t.width));
-        part_of.resize(items.len(), None);
     }
     for v in
         layout.vias.iter().filter(|v| v.net == net && !matches!(v.source, ViaSource::Stitch(_)))
     {
         items.push(via_item(layout, v));
-        part_of.push(None);
     }
     let solid = items.len();
-    group_items(layout, islands, net, items, part_of, solid)
+    group_items(layout, islands, net, items, solid)
 }
 
 impl NetCopper {
@@ -243,20 +238,15 @@ impl NetCopper {
         let (from, to) =
             pieces(a).find_map(|from| Some((from, pieces(b).find(|&to| to != from)?)))?;
         let kept = (0..self.solid).filter(|&i| self.group[i] == from || self.group[i] == to);
-        let (items, part_of): (Vec<Item>, Vec<Option<usize>>) =
-            kept.map(|i| (self.items[i].clone(), self.part_of[i])).unzip();
+        let items: Vec<Item> = kept.map(|i| self.items[i].clone()).collect();
         let solid = items.len();
-        Some(group_items(layout, islands, self.net, items, part_of, solid))
+        Some(group_items(layout, islands, self.net, items, solid))
     }
 
     pub fn with(&self, layout: &Layout, islands: &Islands, extra: Vec<Item>) -> NetCopper {
         let mut items: Vec<Item> = self.items[..self.solid].to_vec();
-        let mut part_of = self.part_of[..self.solid].to_vec();
-        for it in extra {
-            items.push(it);
-            part_of.push(None);
-        }
-        group_items(layout, islands, self.net, items, part_of, self.solid)
+        items.extend(extra);
+        group_items(layout, islands, self.net, items, self.solid)
     }
 }
 
@@ -265,7 +255,6 @@ fn group_items(
     islands: &Islands,
     net: usize,
     mut items: Vec<Item>,
-    part_of: Vec<Option<usize>>,
     base: usize,
 ) -> NetCopper {
     let layer_of = |n: &str| layout.copper.iter().position(|c| c == n);
@@ -302,18 +291,9 @@ fn group_items(
     };
     for i in 0..solid {
         for j in i + 1..solid {
-            if apart(i, j) {
-                continue;
-            }
-            if let (Some(a), Some(b)) = (part_of[i], part_of[j])
-                && a == b
-                && !all[i].iter().any(|(l, s)| all[j].iter().any(|(m, t)| l == m && touch(s, t)))
-            {
-                continue;
-            }
-            let joined =
-                all[i].iter().any(|(l, s)| all[j].iter().any(|(m, t)| l == m && touch(s, t)));
-            if joined {
+            let touching =
+                || all[i].iter().any(|(l, s)| all[j].iter().any(|(m, t)| l == m && touch(s, t)));
+            if !apart(i, j) && touching() {
                 let (a, b) = (find(&mut parent, i), find(&mut parent, j));
                 parent[a] = b;
             }
@@ -383,7 +363,7 @@ fn group_items(
         group.push(*ids.entry(r).or_insert(n));
     }
     let groups = ids.len();
-    NetCopper { items, group, groups, net, solid: base, part_of }
+    NetCopper { items, group, groups, net, solid: base }
 }
 
 pub fn group_distance(

@@ -37,10 +37,14 @@ All notable changes to agentee are listed here. The format follows
   could only leave it with a via.
 - `route` says how many connections the new copper really makes. On a grid of 0.1 mm or coarser it
   counted two small pads that lie close together as joined with nothing drawn between them.
+- `route` no longer leaves a gap where two tracks of a net run into each other and both were cut
+  back, which it counted as joined.
+- `route` and `layout` use the width a class gives its tracks on each layer (`widths`) also when
+  they check the new tracks against the rules and cut them back. They took its `track_width`.
 - `route` and `layout` keep vias clear of the ends of slots in pads. They kept clear of a round hole
   as wide as the slot, and the via was dropped after.
 - Backspace while drawing a track in `agentee view` goes back to the layer the last via came from,
-  also on the toolbar.
+  also on the toolbar. Tracks of a class with `widths` show at the width of their layer at once.
 - `route --nets '*' --reroute` no longer deletes the tracks and vias of plane nets, which it does not route again.
 - `route --reroute` no longer deletes the old tracks and vias when it stops with an error, as with a mistyped via name.
 - `check` reports schematics that include each other in a loop; the parts of one were left out in silence.

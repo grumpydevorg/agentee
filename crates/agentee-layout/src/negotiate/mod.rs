@@ -417,13 +417,14 @@ impl Base {
         }
     }
 
-    /// Works out from the copper itself which of the open connections `drawn` makes.
+    /// Works out from the copper itself which of the open connections `drawn` makes, with all the
+    /// copper of the net the board has. A pour counts as it was filled before.
     pub fn measure(&self, layout: &Layout, board: &Board, mut drawn: Drawn) -> RouteResult {
         let mut new: HashMap<&str, Vec<conn::Item>> = HashMap::new();
         for t in &drawn.tracks {
             let Some(l) = layout.copper.iter().position(|c| *c == t.layer) else { continue };
             let Some(n) = layout.nets.iter().find(|n| n.name == t.net) else { continue };
-            let width = t.width.unwrap_or(n.width);
+            let width = t.width_in(&layout.nets);
             new.entry(&n.name).or_default().extend(conn::track_items(l, &t.points, width));
         }
         for v in &drawn.vias {
@@ -441,7 +442,13 @@ impl Base {
             }
             let name = layout.nets[n].name.as_str();
             let extra = new.remove(name).unwrap_or_default();
-            let after = copper.with(layout, &self.islands, extra).pieces();
+            let whole = conn::net_copper(layout, &self.islands, n);
+            let after = whole.with(layout, &self.islands, extra);
+            let after = match self.only {
+                Some((a, b)) if after.between(layout, &self.islands, a, b).is_some() => vec![a, b],
+                Some((a, _)) => vec![a],
+                None => after.pieces(),
+            };
             connections += before - 1;
             routed += before - after.len();
             if after.len() == 1 {
@@ -451,7 +458,8 @@ impl Base {
                     net: name.to_string(),
                     from: after[0],
                     to: after[1],
-                    reason: "the new copper does not join them".into(),
+                    reason: "the new copper does not join them; route the net again, or draw the missing track"
+                        .into(),
                 });
             }
         }
