@@ -565,7 +565,11 @@ pub fn pinswap(ui: &mut Ui, project: &Project, i: usize, ed: &mut Editor, part: 
                 && ui.add(Key::new("write to the schematic").solid(READOUT)).clicked()
             {
                 let swaps = s.swaps.clone();
-                ed.engine.swap_note = Some(write_swaps(project, part, &swaps));
+                let note = ed
+                    .inputs(project, i)
+                    .and_then(|x| write_swaps(project, &x.schematic, part, &swaps))
+                    .unwrap_or_else(|e| e);
+                ed.engine.swap_note = Some(note);
                 ed.engine.swap = None;
             }
         }
@@ -609,17 +613,21 @@ fn start_swap(ed: &mut Editor, project: &Project, i: usize, part: &str, ctx: &eg
     ed.engine.swap_note = None;
 }
 
-fn write_swaps(project: &Project, part: &str, swaps: &[agentee_layout::pinswap::Swap]) -> String {
-    let mut written = 0;
+fn write_swaps(
+    project: &Project,
+    schematic: &agentee_core::schematic::Schematic,
+    part: &str,
+    swaps: &[agentee_layout::pinswap::Swap],
+) -> Result<String, String> {
+    let mut edited = Vec::new();
     for s in &project.schematics {
-        let Ok(src) = agentee_core::vfs::read_to_string(&s.path) else { continue };
-        let out = agentee_layout::pinswap::rewrite(&src, part, swaps);
-        if out != src {
-            if let Err(e) = agentee_core::vfs::write(&s.path, &out) {
-                return format!("{}: {e}", s.path.display());
-            }
-            written += 1;
-        }
+        let at = |e: String| format!("{}: {e}", s.path.display());
+        let src = agentee_core::vfs::read_to_string(&s.path).map_err(|e| at(e.to_string()))?;
+        let out = agentee_layout::pinswap::rewrite(&src, schematic, part, swaps).map_err(at)?;
+        edited.extend(out.map(|out| (&s.path, out)));
     }
-    format!("{} swaps written into {written} schematic files", swaps.len())
+    for (path, out) in &edited {
+        agentee_core::vfs::write(path, out).map_err(|e| format!("{}: {e}", path.display()))?;
+    }
+    Ok(format!("{} swaps written into {} schematic files", swaps.len(), edited.len()))
 }

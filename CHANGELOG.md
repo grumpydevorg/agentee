@@ -22,6 +22,8 @@ All notable changes to agentee are listed here. The format follows
 - `layout` lists the connections it left open, naming the pads.
 - `route` and `layout` no longer leave a small pad open because a track of another net lies across
   its only way out; that track moves.
+- `pinswap` also swaps a pin that the schematic gives by its name. It stayed where it was, so two
+  nets could end up on one pin. Text that only looks like a pin is left alone.
 
 ## [0.6.0] - 2026-12-28
 
