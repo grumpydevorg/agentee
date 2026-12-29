@@ -10,6 +10,8 @@ All notable changes to agentee are listed here. The format follows
 
 - `fab` refuses a layout when its board, its schematic, or a symbol or footprint it uses has errors,
   not only the layout itself.
+- `route` goes on up to four more times when at most eight connections are left over, and keeps the
+  best result. Such a run takes longer.
 
 ### Fixed
 
@@ -20,6 +22,8 @@ All notable changes to agentee are listed here. The format follows
 - Unrouted pads, dropped routes, unplaced parts, overlapping symbols and thin silk now say what
   to change.
 - `layout` lists the connections it left open, naming the pads.
+- `route` and `layout` no longer leave a small pad open because a track of another net lies across
+  its only way out; that track moves.
 
 ## [0.6.0] - 2026-12-28
 
