@@ -402,27 +402,6 @@ impl Ctx<'_> {
         ends: (&[Seg], &[Seg]),
     ) -> Piece {
         let g = self.grid;
-        if found.cells.len() <= 1 {
-            let start = (found.tag > 0).then(|| access.get(found.tag as usize - 1)).flatten();
-            let Some(a) = start.filter(|a| a.via.is_some()) else { return Piece::default() };
-            let tracks = a
-                .neck
-                .iter()
-                .map(|n| Run {
-                    layer: n.layer,
-                    points: vec![n.from, n.to],
-                    width: n.width,
-                    neck: n.width < self.rule.width[n.layer] - 1e-6,
-                })
-                .collect();
-            return Piece {
-                tracks,
-                vias: a.via.into_iter().collect(),
-                trimmed: None,
-                ms: 0.0,
-                coupled: false,
-            };
-        }
         let mut runs: Vec<(usize, Vec<P>)> = Vec::new();
         let mut vias = Vec::new();
         for (ci, &(l, x, y)) in found.cells.iter().enumerate() {
@@ -455,6 +434,7 @@ impl Ctx<'_> {
         let end = (found.end_tag > 0).then(|| access.get(found.end_tag as usize - 1)).flatten();
         if let (Some(a), Some(b)) = (start, end)
             && let (Some(va), Some(vb)) = (a.via, b.via)
+            && va.1 == vb.1
             && geom::dist(va.0, vb.0) < self.rules.vias[va.1].r.min(self.rules.vias[vb.1].r)
         {
             let tracks = a
@@ -542,11 +522,13 @@ impl Ctx<'_> {
         let mut trimmed = tracks.clone();
         let last = runs.saturating_sub(1);
         if start.is_none()
+            && runs > 0
             && let Some(r) = trimmed.first_mut()
         {
             trim(&mut r.points, r.layer, r.width, ends.0, true);
         }
         if end.is_none()
+            && runs > 0
             && let Some(r) = trimmed.get_mut(last)
         {
             trim(&mut r.points, r.layer, r.width, ends.1, false);

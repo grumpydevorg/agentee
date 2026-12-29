@@ -2586,6 +2586,14 @@ fn search_piece(
                 .collect();
             targets = thin;
         }
+        // A cell where a neck comes out of a pad is a start for tracks and vias. The same cell as
+        // a start for vias alone costs less and would hide it.
+        let exits: std::collections::HashSet<usize> = sources
+            .iter()
+            .filter(|s| s.tag > 0 && access[s.tag as usize - 1].via.is_none())
+            .map(|s| s.at)
+            .collect();
+        sources.retain(|s| !s.via_only || !exits.contains(&s.at));
         let source_cells: std::collections::HashSet<usize> =
             sources.iter().filter(|s| s.tag == 0).map(|s| s.at).collect();
         targets.retain(|(c, tag)| *tag != 0 || !source_cells.contains(c));
@@ -2675,7 +2683,7 @@ fn search_piece(
             );
         }
         if let Some(found) = q.run() {
-            if found.cells.len() <= 1 && found.tag == 0 {
+            if found.cells.len() <= 1 && found.tag == 0 && found.end_tag == 0 {
                 margin *= 3.0;
                 if win.is_whole(grid) || tries > env.opts.escalate {
                     return Err("the groups already touch".into());
