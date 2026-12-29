@@ -145,6 +145,29 @@ fn added_parts_do_not_land_on_each_other() {
 }
 
 #[test]
+fn unrouted_names_the_pads_narrower_than_the_class_track_and_the_fix() {
+    let d = dir("neck");
+    let wide = TWO_LAYER.replace("track_width = \"0.2mm\"", "track_width = \"1mm\"");
+    std::fs::write(d.join("b.board.toml"), format!("name = \"b\"\n{wide}")).unwrap();
+    std::fs::write(d.join("t.sch.toml"), "name = \"t\"\n").unwrap();
+    std::fs::write(d.join("l.pcb.toml"), "name = \"l\"\n").unwrap();
+    for r in ["R1", "R2", "R3"] {
+        edit(&d, &["sch", "t", "add", r, "R", "--footprint", "R_0402_1005Metric"]);
+    }
+    edit(&d, &["sch", "t", "net", "A", "R1.1", "R2.1", "R3.1"]);
+    edit(&d, &["sch", "t", "nc", "R1.2", "R2.2", "R3.2"]);
+    for (r, at) in [("R1", "5,5"), ("R2", "10,5"), ("R3", "20,15")] {
+        run(&d, &["edit", "pcb", "l", "place", r, at]);
+    }
+    let (before, _, _) = run(&d, &["check"]);
+    assert!(before.contains("[unrouted]") && !before.contains("neckdown"), "{before}");
+    run(&d, &["edit", "pcb", "l", "track", "A", "F.Cu", "4.49,5", "9.49,5"]);
+    let (after, _, _) = run(&d, &["check"]);
+    assert!(after.contains("R3.1 is narrower than the 1 mm track of class Default"), "{after}");
+    assert!(after.contains("agentee edit board b class Default --neckdown 2mm"), "{after}");
+}
+
+#[test]
 fn pin_names_resolve_to_numbers() {
     let d = dir("pinnames");
     std::fs::write(d.join("t.sch.toml"), "name = \"t\"\n").unwrap();

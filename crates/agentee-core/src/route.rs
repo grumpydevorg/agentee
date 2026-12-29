@@ -773,12 +773,9 @@ pub fn hold_to_rules(layout: &Layout, board: &Board, mut r: RouteResult) -> Rout
         };
         let reason = match first {
             Some(v) => format!(
-                "the route broke [{}]: {} is {:.3} mm from {}, needs {:.3} mm; {} of its {} new tracks and vias were dropped",
+                "the route broke [{}]: {}; {} of its {} new tracks and vias were dropped",
                 v.rule,
-                v.subject,
-                v.gap,
-                v.other,
-                v.need,
+                what_broke(&v),
                 dropped.len(),
                 pieces.len()
             ),
@@ -819,6 +816,16 @@ fn plan_of(pieces: &[Piece], which: &[usize]) -> crate::rules::Plan {
         }
     }
     plan
+}
+
+fn what_broke(v: &crate::rules::Violation) -> String {
+    match v.need > 0.0 {
+        true => {
+            format!("{} is {:.3} mm from {}, needs {:.3} mm", v.subject, v.gap, v.other, v.need)
+        }
+        false if v.detail.is_empty() => format!("{} against {}", v.subject, v.other),
+        false => format!("{} {}", v.subject, v.detail),
+    }
 }
 
 fn admit(
@@ -3506,6 +3513,24 @@ fn band(grid: &Grid, geo: &[&Conn], gap: f64, widths: &[f64]) -> std::collection
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_dropped_route_with_no_distance_rule_says_what_is_wrong() {
+        let v = crate::rules::Violation {
+            subject: "tracks[20]".into(),
+            other: "planned track".into(),
+            detail: "runs on top of planned track on F.Cu for 0.50 mm".into(),
+            ..Default::default()
+        };
+        assert_eq!(
+            super::what_broke(&v),
+            "tracks[20] runs on top of planned track on F.Cu for 0.50 mm"
+        );
+        let near = crate::rules::Violation { gap: 0.1, need: 0.2, ..v };
+        assert_eq!(
+            super::what_broke(&near),
+            "tracks[20] is 0.100 mm from planned track, needs 0.200 mm"
+        );
+    }
     use super::*;
 
     fn test_via(layers: &[usize], in_pad: bool) -> ViaOption {
