@@ -64,6 +64,57 @@ fn pad(number: &str, at: [f64; 2], size: [f64; 2]) -> String {
 }
 
 #[test]
+fn finishing_works_the_same_beside_tracks_of_a_net_that_is_gone() {
+    // A wide track between small pads, which the finish narrows at both ends.
+    let p = beside_a_resistor(
+        "gone",
+        &pad("1", [0.0, 0.0], [0.5; 2]),
+        &[("N", "Wide", "\"U1.1\", \"R1.1\"")],
+    );
+    let inputs = p.layout_inputs(0).unwrap();
+    let track = |net: &str, y: f64| {
+        format!(
+            "[[tracks]]\nnet = \"{net}\"\nlayer = \"F.Cu\"\nwidth = 1.2\n\
+             points = [[10, {y}], [24.49, {y}]]\n\n"
+        )
+    };
+    let via = "[[vias]]\nnet = \"GONE\"\nat = [5, 5]\ncount = 2\npitch = [2, 0]\n\n";
+    let finished = |before: &str, after: &str| {
+        let n = track("N", 10.0);
+        let text = format!("{PCB}\n# plan route\n{before}{n}{after}# end plan route\n");
+        let run = agentee_layout::Run {
+            from: Some("finish".into()),
+            to: None,
+            only: None,
+            watch: None,
+            stop: None,
+        };
+        let r = agentee_layout::run_text(&inputs, &text, &run).unwrap();
+        let notes: Vec<String> = r.phases.into_iter().flat_map(|p| p.notes).collect();
+        let file: agentee_core::layout::LayoutFile = toml::from_str(&r.text).unwrap();
+        (file, notes)
+    };
+    let (alone, steps) = finished("", "");
+    assert!(steps.iter().any(|n| n.starts_with("neck: ")), "{steps:?}");
+    let old = track("GONE", 3.0);
+    for (before, after) in [("", &*format!("{old}{via}")), (old.as_str(), via)] {
+        let (mut file, mut notes) = finished(before, after);
+        assert!(notes.remove(0).contains("GONE kept as they are"));
+        assert_eq!(notes, steps, "every step does the same");
+        let gone: Vec<_> = file.tracks.extract_if(.., |t| t.net == "GONE").collect();
+        assert_eq!(gone.len(), 1);
+        assert_eq!(gone[0].points.len(), 2);
+        let vias: Vec<_> = file.vias.extract_if(.., |v| v.net == "GONE").collect();
+        assert_eq!(vias.len(), 1);
+        let same = |a: &agentee_core::layout::LayoutFile| {
+            (serde_json::to_value(&a.tracks).unwrap(), serde_json::to_value(&a.vias).unwrap())
+        };
+        assert_eq!(same(&file), same(&alone));
+        assert_eq!((&vias[0].via, vias[0].count, vias[0].pitch.is_some()), (&None, Some(2), true));
+    }
+}
+
+#[test]
 fn a_connection_from_one_of_two_pads_on_a_spot_counts() {
     // A pad on each side of the board at the same spot, on one net and not joined to each other.
     let front = pad("1", [0.0, 0.0], [1.0; 2]);

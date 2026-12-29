@@ -37,7 +37,7 @@ All notable changes to agentee are listed here. The format follows
   could only leave it with a via.
 - `route` says how many connections the new copper really makes. On a grid of 0.1 mm or coarser it
   counted two small pads that lie close together as joined with nothing drawn between them.
-- `layout --from finish` says which tracks and vias it leaves out because their net is gone.
+- `layout --from finish` says which tracks and vias it keeps as they are because their net is gone.
 - `route` and `layout` no longer leave a gap where two tracks of a net run into each other and both
   were cut back, which they counted as joined.
 - `route` and `layout` use the width a class gives its tracks on each layer (`widths`) also when

@@ -65,7 +65,16 @@ impl Section {
             t += &crate::track_toml(&tr.net, &tr.layer, tr.width.map(|w| w.to_mm()), &pts);
         }
         for v in &self.vias {
-            t += &crate::via_toml(&v.net, v.at.to_mm(), v.via.as_deref().unwrap_or(""));
+            t += &format!("\n[[vias]]\nnet = \"{}\"\nat = {}\n", v.net, pt(v.at.to_mm()));
+            if let Some(via) = &v.via {
+                t += &format!("via = \"{via}\"\n");
+            }
+            if let Some(n) = v.count {
+                t += &format!("count = {n}\n");
+            }
+            if let Some(p) = v.pitch {
+                t += &format!("pitch = {}\n", pt(p.to_mm()));
+            }
         }
         t
     }
@@ -79,6 +88,9 @@ fn pt(q: P) -> String {
 pub struct Doc {
     pub base: LayoutFile,
     sections: Vec<(String, Section)>,
+    /// Tracks and vias of the route whose nets the schematic does not have. They are in none of
+    /// the files handed out, and go back behind the route when the text is written.
+    gone: Section,
     changed: bool,
     version: u64,
     base_version: u64,
@@ -143,6 +155,7 @@ impl Doc {
         Ok(Doc {
             base,
             sections,
+            gone: Section::default(),
             changed: false,
             version: 0,
             base_version: 0,
@@ -191,6 +204,27 @@ impl Doc {
 
     pub fn section(&self, name: &str) -> Option<&Section> {
         self.sections.iter().find(|(n, _)| n == name).map(|(_, s)| s)
+    }
+
+    /// Sets the tracks and vias of the route aside whose nets are not `known`, and names the nets.
+    pub fn set_aside(&mut self, known: impl Fn(&str) -> bool) -> Vec<String> {
+        let Some((_, s)) = self.sections.iter_mut().find(|(n, _)| n == crate::ROUTE) else {
+            return Vec::new();
+        };
+        let tracks: Vec<TrackFile> = s.tracks.extract_if(.., |t| !known(&t.net)).collect();
+        let vias: Vec<ViaFile> = s.vias.extract_if(.., |v| !known(&v.net)).collect();
+        let mut names: Vec<String> = tracks.iter().map(|t| t.net.clone()).collect();
+        names.extend(vias.iter().map(|v| v.net.clone()));
+        names.sort_unstable();
+        names.dedup();
+        if !names.is_empty() {
+            self.gone.tracks.extend(tracks);
+            self.gone.vias.extend(vias);
+            // The text stays as it was, so this alone is no reason to write it.
+            self.version += 1;
+            *self.section_versions.entry(crate::ROUTE.to_string()).or_default() += 1;
+        }
+        names
     }
 
     pub fn strip(&mut self, name: &str) {
@@ -321,7 +355,11 @@ impl Doc {
         sync_graphics(&mut doc, &was, &self.base);
         let mut t = doc.to_string();
         for (name, s) in &self.sections {
-            t = crate::write_plan(&t, name, s.toml().trim_start_matches('\n').trim_end());
+            let mut body = s.toml();
+            if name == crate::ROUTE {
+                body += &self.gone.toml();
+            }
+            t = crate::write_plan(&t, name, body.trim_start_matches('\n').trim_end());
         }
         Ok(t)
     }
