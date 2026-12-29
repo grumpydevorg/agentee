@@ -22,6 +22,9 @@ All notable changes to agentee are listed here. The format follows
 - `layout` lists the connections it left open, naming the pads.
 - `route` and `layout` no longer leave a small pad open because a track of another net lies across
   its only way out; that track moves.
+- `layout` keeps the vias of the route that name no `via`, and all of a `count`, when it does not
+  route anew. It took them out and routed those connections again without a word.
+- `layout` says so when routing anew deletes the old route of a net that the schematic no longer has.
 
 ## [0.6.0] - 2026-12-28
 
