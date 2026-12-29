@@ -33,6 +33,10 @@ All notable changes to agentee are listed here. The format follows
 - Unrouted pads, dropped routes, unplaced parts, overlapping symbols and thin silk now say what
   to change.
 - `layout` lists the connections it left open, naming the pads.
+- `route` and `layout` find the way out of a pad that is a little narrower than its track; they
+  could only leave it with a via.
+- `route` on a grid of 0.1 mm or coarser no longer counts two small pads that lie close together as
+  joined without drawing copper between them.
 - `route --nets '*' --reroute` no longer deletes the tracks and vias of plane nets, which it does not route again.
 - `route --reroute` no longer deletes the old tracks and vias when it stops with an error, as with a mistyped via name.
 - `check` reports schematics that include each other in a loop; the parts of one were left out in silence.
