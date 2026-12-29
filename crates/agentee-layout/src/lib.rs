@@ -470,6 +470,7 @@ impl<'c, 'a> Driver<'c, 'a> {
 impl Driver<'_, '_> {
     fn begin(&mut self, model: &mut Model, has: &dyn Fn(&str) -> bool) -> Result<(), String> {
         if has("global") || has("topo") || has("detail") {
+            self.note_gone(model);
             for p in std::iter::once(ROUTE).chain(RETIRED_PLANS.iter().copied()) {
                 self.doc.strip(p);
             }
@@ -483,7 +484,7 @@ impl Driver<'_, '_> {
         if has("finish") && !has("topo") && !has("detail") {
             let known = |net: &str| model.layout.nets.iter().any(|n| n.name == net);
             let names = self.doc.set_aside(known).join(", ");
-            model.detail = self.doc.section(ROUTE).map(route_from_section);
+            model.detail = self.doc.section(ROUTE).map(|s| route_from_section(s, model));
             if !names.is_empty() {
                 let t0 = self.start("finish");
                 let note = format!(
@@ -495,6 +496,26 @@ impl Driver<'_, '_> {
             }
         }
         Ok(())
+    }
+
+    /// Says which nets lose their old route for good: the schematic no longer has them, so they are
+    /// not routed again.
+    fn note_gone(&mut self, model: &Model) {
+        let Some(s) = self.doc.section(ROUTE) else { return };
+        let nets = s.tracks.iter().map(|t| &t.net).chain(s.vias.iter().map(|v| &v.net));
+        let gone: std::collections::BTreeSet<&str> = nets
+            .map(String::as_str)
+            .filter(|n| !model.layout.nets.iter().any(|x| x.name == *n))
+            .collect();
+        if gone.is_empty() {
+            return;
+        }
+        let names = gone.into_iter().collect::<Vec<_>>().join(", ");
+        let note =
+            format!("the old route of {names} is deleted, the schematic has no net of that name");
+        let t0 = self.start("route");
+        let r = PhaseReport { phase: "route".into(), notes: vec![note], ..Default::default() };
+        self.done(model, r, t0, 0);
     }
 
     fn place_stage(&mut self, model: &mut Model, pass: u32) -> Result<(), String> {
@@ -1229,7 +1250,7 @@ pub fn route_section(tracks: &[RoutedTrack], vias: &[RoutedVia]) -> doc::Section
     s
 }
 
-fn route_from_section(s: &doc::Section) -> detail::DetailPlan {
+fn route_from_section(s: &doc::Section, model: &Model) -> detail::DetailPlan {
     let mut plan = detail::DetailPlan::default();
     for t in &s.tracks {
         plan.tracks.push(RoutedTrack {
@@ -1240,11 +1261,16 @@ fn route_from_section(s: &doc::Section) -> detail::DetailPlan {
         });
     }
     for v in &s.vias {
-        plan.vias.push(RoutedVia {
-            net: v.net.clone(),
-            at: v.at.to_mm(),
-            via: v.via.clone().unwrap_or_default(),
-        });
+        // One without a type gets that of its class, as in the layout. Older versions wrote such a
+        // type as "".
+        let of_class = || {
+            let class = &model.layout.nets.iter().find(|n| n.name == v.net)?.class;
+            let class = model.board.netclasses.iter().find(|c| c.name == *class);
+            model.board.via_for(None, class, &[]).map(|s| s.name.clone())
+        };
+        let via = v.via.clone().filter(|n| !n.is_empty()).or_else(of_class).unwrap_or_default();
+        let one = |at| RoutedVia { net: v.net.clone(), at, via: via.clone() };
+        plan.vias.extend(v.spots().map(one));
     }
     plan
 }

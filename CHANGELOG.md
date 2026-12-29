@@ -84,6 +84,9 @@ All notable changes to agentee are listed here. The format follows
 - A list that a file writes inline, `tracks = [{ .. }]`, is edited like one of `[[tracks]]` entries,
   and written as such. `edit` and `place` deleted what it held, `route`, `tie` and `testpoints`
   left a file that does not load, and `layout`, `silk` and `untrack` refused it.
+- `layout` keeps the vias of the route that name no `via`, and all of a `count`, when it does not
+  route anew. It took them out and routed those connections again without a word.
+- `layout` says so when routing anew deletes the old route of a net that the schematic no longer has.
 
 ## [0.6.0] - 2026-12-28
 

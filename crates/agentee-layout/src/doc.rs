@@ -510,4 +510,16 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn writing_another_section_keeps_vias_as_they_were() {
+        let route = "# plan route\n[[vias]]\nnet = \"A\"\nat = [1.0, 2.0]\ncount = 2\npitch = [1.0, 0.0]\n# end plan route\n";
+        let text = format!("name = \"x\"\n\n{route}");
+        let mut doc = Doc::new(&text).unwrap();
+        let mut s = Section::default();
+        s.track("B", "F.Cu", None, &[[0.0, 0.0], [1.0, 0.0]]);
+        doc.set("planes", s);
+        let out = doc.write(&text).unwrap();
+        assert!(out.contains("# plan planes") && out.contains(route), "{out}");
+    }
 }

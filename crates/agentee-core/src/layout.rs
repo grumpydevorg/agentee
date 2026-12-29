@@ -181,6 +181,14 @@ pub struct ViaFile {
     pub pitch: Option<Point>,
 }
 
+impl ViaFile {
+    /// Where its vias go: one at `at`, or `count` of them a `pitch` apart.
+    pub fn spots(&self) -> impl Iterator<Item = P> {
+        let ([x, y], [dx, dy]) = (self.at.to_mm(), self.pitch.unwrap_or(Point::ZERO).to_mm());
+        (0..self.count.unwrap_or(1).max(1)).map(move |k| [x + dx * k as f64, y + dy * k as f64])
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ZoneFile {
@@ -1289,21 +1297,13 @@ impl LayoutFile {
                 d.error(&at, "the board defines no [[vias]]");
                 continue;
             };
-            let count = v.count.unwrap_or(1).max(1);
-            if count > 1 && v.pitch.is_none() {
+            if v.count.is_some_and(|n| n > 1) && v.pitch.is_none() {
                 d.error(&at, "`count` needs a `pitch`");
             }
-            let pitch = v.pitch.unwrap_or(Point::ZERO).to_mm();
-            for k in 0..count {
-                let [x, y] = v.at.to_mm();
+            for (k, spot) in (0..).zip(v.spots()) {
                 vias.push(Via {
                     source: ViaSource::File { index: i, k },
-                    ..Via::of(
-                        spec,
-                        net,
-                        [x + pitch[0] * k as f64, y + pitch[1] * k as f64],
-                        &copper,
-                    )
+                    ..Via::of(spec, net, spot, &copper)
                 });
             }
         }
