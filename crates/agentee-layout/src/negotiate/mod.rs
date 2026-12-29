@@ -1019,7 +1019,7 @@ fn pad_access(
             let mut vias = 0;
             for &l in &p.layers {
                 if rule.track[l] || !entry.is_empty() {
-                    exits += ctx.necks(&p, l, true, 0.0).len();
+                    exits += ctx.necks(&p, l, false, 0.0).len();
                 }
                 vias += ctx
                     .stubs(&p, l, false, opts.via_cost, 0.0)

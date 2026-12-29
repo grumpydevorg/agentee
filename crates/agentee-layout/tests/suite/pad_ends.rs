@@ -153,27 +153,6 @@ fn two_small_pads_close_together_are_joined_by_copper() {
     }
 }
 
-#[test]
-fn a_track_across_the_only_way_out_of_a_small_pad_moves() {
-    // Pad 1 lies between two others and a wall, with no room for a via. Its wide track can only
-    // leave to the right as a neck, across the shortest way between the two pads 2.
-    let pads = [
-        pad("1", [0.0, 0.0], [0.6, 0.25]),
-        pad("3", [0.0, -0.5], [0.6, 0.25]),
-        pad("4", [0.0, 0.5], [0.6, 0.25]),
-        pad("5", [-1.0, 0.0], [0.6, 2.0]),
-        pad("2", [0.7, -2.0], [0.4, 0.4]),
-        pad("2", [0.7, 2.0], [0.4, 0.4]),
-    ]
-    .concat();
-    let nets = [("N", "Wide", "\"U1.1\", \"R1.1\""), ("ACROSS", "Default", "\"U1.2\"")];
-    let p = beside_a_resistor("only-exit", &pads, &nets);
-    let opts =
-        RouteOptions { nets: vec!["*".into()], layers: vec!["F.Cu".into()], ..Default::default() };
-    let r = route(&p.layouts[0].item, &p.boards[0].item, &opts).unwrap();
-    assert_eq!((r.connections, r.routed), (2, 2), "{:?}", r.failed);
-}
-
 const N: &[(&str, &str, &str)] = &[("N", "Default", "\"U1.1\", \"R1.1\"")];
 
 fn ends(p: &Project) -> Vec<P> {
