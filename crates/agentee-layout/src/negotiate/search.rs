@@ -102,12 +102,32 @@ pub struct Query<'a> {
     pub entering: Option<&'a [bool]>,
 }
 
+/// A cell where a path may start.
 #[derive(Clone, Copy, Debug)]
 pub struct Source {
     pub at: usize,
     pub cost: f32,
-    pub tag: u32,
-    pub via_only: bool,
+    pub from: Start,
+}
+
+/// What may leave from the start of a path.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Start {
+    /// Copper of the net where a track of its full width fits.
+    Copper,
+    /// Copper of the net where it does not: only a via.
+    ViaOnly,
+    /// The end of a way out of a pad: its place in `Query::access`, from 1.
+    Access(u32),
+}
+
+impl Source {
+    pub fn tag(&self) -> u32 {
+        match self.from {
+            Start::Access(tag) => tag,
+            Start::Copper | Start::ViaOnly => 0,
+        }
+    }
 }
 
 /// What stacking a via costs on top of it, in vias. It is the last resort: a stack is less
@@ -487,19 +507,25 @@ impl Query<'_> {
                     self.soft.track(b, y * grid.w + x) <= u8::from(fl & PARTNER != 0)
                 })
         };
-        for s in &self.sources {
+        // A cell keeps one start. Where a neck comes out of a pad both tracks and vias may leave,
+        // so a start for vias alone in the same cell is dropped, though it costs less.
+        let (last, first): (Vec<&Source>, Vec<&Source>) =
+            self.sources.iter().partition(|s| s.from == Start::ViaOnly);
+        for s in first.into_iter().chain(last) {
             let Some(k) = local(s.at) else { continue };
+            let neck = tag.get(&k).is_some_and(|&t| t > 0 && via_of(t).is_none());
+            if s.from == Start::ViaOnly && neck {
+                continue;
+            }
             let via =
-                via_of(s.tag).map_or(LastVia::NONE, |(_, vk)| LastVia::new(vk, false, k % area));
-            let dir = if via != LastVia::NONE {
-                LANDED
-            } else if s.via_only {
-                VIA_ONLY
-            } else {
-                START
+                via_of(s.tag()).map_or(LastVia::NONE, |(_, vk)| LastVia::new(vk, false, k % area));
+            let dir = match s.from {
+                Start::ViaOnly => VIA_ONLY,
+                _ if via != LastVia::NONE => LANDED,
+                _ => START,
             };
             if offer(slots, k, Slot { cost: s.cost, stamp: epoch, dir, via, ..FRESH }) {
-                tag.insert(k, s.tag);
+                tag.insert(k, s.tag());
                 heap.push(Node { f: s.cost + h(k % area), i: k as u32 });
             }
         }

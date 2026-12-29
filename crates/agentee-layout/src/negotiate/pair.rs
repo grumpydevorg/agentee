@@ -1,6 +1,6 @@
 use super::grid::{Grid, Who};
 use super::rules::{Bucket, Hole, Need, NetRule, Rules, ViaOpt, um};
-use super::search::{BLOCKED, Query, Source, Window};
+use super::search::{BLOCKED, Query, Source, Start, Window};
 use super::shape::{Seg, simplify};
 use super::soft::{Copper, Footprint, Piece, Run, Soft};
 use super::{Env, NetState};
@@ -369,12 +369,7 @@ fn centreline_inner(
                             continue;
                         }
                         if src {
-                            sources.push(Source {
-                                at: i3,
-                                cost: d as f32,
-                                tag: 0,
-                                via_only: false,
-                            });
+                            sources.push(Source { at: i3, cost: d as f32, from: Start::Copper });
                         } else {
                             targets.push((i3, 0));
                         }

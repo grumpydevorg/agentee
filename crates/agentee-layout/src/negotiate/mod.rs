@@ -14,7 +14,7 @@ use agentee_core::route::{Drawn, RoutedTrack, RoutedVia, Unrouted};
 use conn::{Islands, Item, NetCopper};
 pub use grid::{Fence, Grid, Shape, ball_phase};
 pub use rules::{Need, NetRule, Rules, um};
-use search::{Query, Source, Window, seg_cells};
+use search::{Query, Source, Start, Window, seg_cells};
 pub use shape::{Access, Ctx, PadRef, Seg};
 pub use spread::{illegal, spread};
 
@@ -2628,7 +2628,8 @@ fn search_piece(
                             let tag = access.len() as u32;
                             for i3 in cells {
                                 if mine {
-                                    sources.push(Source { at: i3, cost, tag, via_only: false });
+                                    let from = Start::Access(tag);
+                                    sources.push(Source { at: i3, cost, from });
                                 } else {
                                     targets.push((i3, tag));
                                 }
@@ -2640,12 +2641,8 @@ fn search_piece(
             for c in cells {
                 let necked = narrow.contains(&(c / grid.plane()));
                 if mine {
-                    sources.push(Source {
-                        at: c,
-                        cost: 0.0,
-                        tag: 0,
-                        via_only: necked || !legal(c),
-                    });
+                    let from = if necked || !legal(c) { Start::ViaOnly } else { Start::Copper };
+                    sources.push(Source { at: c, cost: 0.0, from });
                 } else if !necked {
                     targets.push((c, 0));
                 }
@@ -2672,21 +2669,13 @@ fn search_piece(
                 .collect();
             targets = thin;
         }
-        // A cell where a neck comes out of a pad is a start for tracks and vias. The same cell as
-        // a start for vias alone costs less and would hide it.
-        let exits: std::collections::HashSet<usize> = sources
-            .iter()
-            .filter(|s| s.tag > 0 && access[s.tag as usize - 1].via.is_none())
-            .map(|s| s.at)
-            .collect();
-        sources.retain(|s| !s.via_only || !exits.contains(&s.at));
         let source_cells: std::collections::HashSet<usize> =
-            sources.iter().filter(|s| s.tag == 0).map(|s| s.at).collect();
+            sources.iter().filter(|s| s.tag() == 0).map(|s| s.at).collect();
         targets.retain(|(c, tag)| *tag != 0 || !source_cells.contains(c));
         let source_vias: Vec<(P, usize)> = sources
             .iter()
-            .filter(|s| s.tag > 0)
-            .filter_map(|s| access[s.tag as usize - 1].via)
+            .filter(|s| s.tag() > 0)
+            .filter_map(|s| access[s.tag() as usize - 1].via)
             .collect();
         targets.retain(|&(_, tag)| {
             let Some((at, k)) = (tag > 0).then(|| access[tag as usize - 1].via).flatten() else {
@@ -2756,7 +2745,7 @@ fn search_piece(
             .unwrap_or_default();
         let trace = traced.iter().any(|t| geom::dist(*t, a) < 0.05 || geom::dist(*t, b) < 0.05);
         if trace {
-            let planar = q.sources.iter().filter(|s| !s.via_only).count();
+            let planar = q.sources.iter().filter(|s| s.from != Start::ViaOnly).count();
             eprintln!(
                 "trace {} {:?}->{:?} hard {hard} try {tries} margin {margin:.1} win {}x{} sources {} ({} planar) targets {}",
                 env.layout.nets[st.net].name,
