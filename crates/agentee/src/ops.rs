@@ -408,7 +408,7 @@ pub fn write_fills(p: &Project, name: &str) -> Result<Value, String> {
     Ok(report)
 }
 
-fn leading_comments(doc: &toml_edit::DocumentMut) -> String {
+fn leading_comments(doc: &agentee_layout::tables::File) -> String {
     let prefix = doc
         .get("fills")
         .and_then(|i| i.as_array_of_tables())
@@ -436,7 +436,7 @@ fn with_fills(
             .map(|(k, z)| agentee_core::layout::fill_file(k, z))
             .collect(),
     };
-    let mut doc: toml_edit::DocumentMut = text.parse().map_err(|e| format!("{e}"))?;
+    let mut doc = agentee_layout::tables::open(text).map_err(|e| format!("{e}"))?;
     let lead = leading_comments(&doc);
     doc.remove("fills");
     let mut out = doc.to_string().trim_end().to_string();
@@ -1298,6 +1298,8 @@ pub fn neck(
             t["points"] = points(&e.points);
             for n in &e.necks {
                 let mut neck = toml_edit::Table::new();
+                // In the section of the layout engine when its track is.
+                neck.set_position(t.position());
                 for key in ["net", "layer"] {
                     if let Some(v) = t.get(key) {
                         neck[key] = v.clone();
@@ -1437,7 +1439,7 @@ fn design_sheets(p: &Project, root: &str) -> Vec<PathBuf> {
         .collect()
 }
 
-fn edit_toml(path: &Path) -> Result<toml_edit::DocumentMut, String> {
+fn edit_toml(path: &Path) -> Result<agentee_layout::tables::File, String> {
     let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
     agentee_layout::tables::open(&text).map_err(|e| format!("{}: {e}", path.display()))
 }
@@ -2538,8 +2540,12 @@ mod tests {
     #[test]
     fn a_plan_end_marker_before_the_fills_survives_a_refill() {
         let text = "name = \"x\"\n\n# plan route\n[[tracks]]\nnet = \"A\"\nlayer = \"F.Cu\"\npoints = [[0, 0], [1, 0]]\n# end plan route\n\n[[fills]]\nzone = 0\nlayer = \"B.Cu\"\nhash = \"0\"\nrings = []\n";
-        let doc: toml_edit::DocumentMut = text.parse().unwrap();
-        assert_eq!(super::leading_comments(&doc), "# end plan route\n");
+        let mut doc = agentee_layout::tables::open(text).unwrap();
+        doc.remove("fills");
+        assert!(
+            doc.to_string().ends_with("points = [[0, 0], [1, 0]]\n# end plan route\n"),
+            "{doc}"
+        );
     }
 
     #[test]

@@ -53,14 +53,14 @@ pub fn usage(name: &str) -> &'static str {
     }
 }
 
-fn part_index(doc: &DocumentMut, reference: &str) -> Result<usize, String> {
+fn part_index(doc: &File, reference: &str) -> Result<usize, String> {
     doc.get("parts")
         .and_then(|v| v.as_array_of_tables())
         .and_then(|a| a.iter().position(|t| text(t, "ref").as_deref() == Some(reference)))
         .ok_or(format!("no part `{reference}` in this schematic"))
 }
 
-fn units_of(doc: &DocumentMut, reference: &str) -> Vec<(usize, i64)> {
+fn units_of(doc: &File, reference: &str) -> Vec<(usize, i64)> {
     doc.get("parts")
         .and_then(|v| v.as_array_of_tables())
         .map(|a| {
@@ -77,14 +77,14 @@ fn unit_number(u: &str) -> Result<i64, String> {
     u.parse::<i64>().map_err(|_| format!("--unit `{u}` is not a number"))
 }
 
-fn refs(doc: &DocumentMut) -> Vec<String> {
+fn refs(doc: &File) -> Vec<String> {
     doc.get("parts")
         .and_then(|v| v.as_array_of_tables())
         .map(|a| a.iter().filter_map(|t| text(t, "ref")).collect())
         .unwrap_or_default()
 }
 
-fn next_ref(doc: &DocumentMut, symbol: &str) -> String {
+fn next_ref(doc: &File, symbol: &str) -> String {
     let prefix = doc
         .get("parts")
         .and_then(|v| v.as_array_of_tables())
@@ -104,7 +104,7 @@ fn next_ref(doc: &DocumentMut, symbol: &str) -> String {
     format!("{prefix}{}", (1..).find(|n| !used.contains(n)).unwrap_or(1))
 }
 
-fn place(s: &Session, doc: &DocumentMut, new: &Symbol, unit: u32) -> [f64; 2] {
+fn place(s: &Session, doc: &File, new: &Symbol, unit: u32) -> [f64; 2] {
     let mut right = f64::MIN;
     let mut top = f64::MAX;
     for t in doc.get("parts").and_then(|v| v.as_array_of_tables()).into_iter().flatten() {
@@ -315,7 +315,7 @@ fn resolve_symbol(
     Ok(hit.item.clone())
 }
 
-fn show_point(doc: &DocumentMut, reference: &str) -> Value {
+fn show_point(doc: &File, reference: &str) -> Value {
     doc.get("parts")
         .and_then(|v| v.as_array_of_tables())
         .and_then(|a| a.iter().find(|t| text(t, "ref").as_deref() == Some(reference)))
@@ -636,7 +636,7 @@ fn net(s: &mut Session, path: &Path, mut o: Opts) -> Result<Report, String> {
     })
 }
 
-fn net_index(doc: &DocumentMut, name: &str) -> Option<usize> {
+fn net_index(doc: &File, name: &str) -> Option<usize> {
     doc.get("nets")
         .and_then(|v| v.as_array_of_tables())
         .and_then(|a| a.iter().position(|t| text(t, "name").as_deref() == Some(name)))
@@ -704,7 +704,7 @@ fn label_of(given: &str, number: &str) -> String {
     format!("{reference}.{number}")
 }
 
-fn owner(doc: &DocumentMut, pin: &str) -> Option<(String, String)> {
+fn owner(doc: &File, pin: &str) -> Option<(String, String)> {
     doc.get("nets")
         .and_then(|v| v.as_array_of_tables())
         .and_then(|a| {
@@ -775,7 +775,7 @@ fn texts_pin(t: &Table) -> Vec<String> {
     texts(t, "pins")
 }
 
-fn nets_of(doc: &DocumentMut) -> Vec<String> {
+fn nets_of(doc: &File) -> Vec<String> {
     doc.get("nets")
         .and_then(|v| v.as_array_of_tables())
         .map(|a| a.iter().filter_map(|t| text(t, "name")).collect())

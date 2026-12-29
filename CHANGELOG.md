@@ -22,6 +22,9 @@ All notable changes to agentee are listed here. The format follows
 - `layout` lists the connections it left open, naming the pads.
 - `route` and `layout` no longer leave a small pad open because a track of another net lies across
   its only way out; that track moves.
+- An entry added by hand (`edit pcb`, `agentee view`) after `layout` has routed a board no longer
+  goes into the section of the engine, where the next run deleted it. Removing the entry below a
+  section no longer takes its `# end plan` line along.
 - A list that a file writes inline, `tracks = [{ .. }]`, is edited like one of `[[tracks]]` entries,
   and written as such. `edit` and `place` deleted what it held, `route`, `tie` and `testpoints`
   left a file that does not load, and `layout`, `silk` and `untrack` refused it.

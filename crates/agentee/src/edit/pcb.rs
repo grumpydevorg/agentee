@@ -164,7 +164,7 @@ impl Session {
     }
 }
 
-fn part_index_of(doc: &DocumentMut, reference: &str) -> bool {
+fn part_index_of(doc: &File, reference: &str) -> bool {
     doc.get("parts")
         .and_then(|v| v.as_array_of_tables())
         .is_some_and(|a| a.iter().any(|t| text(t, "ref").as_deref() == Some(reference)))
