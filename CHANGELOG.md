@@ -22,6 +22,8 @@ All notable changes to agentee are listed here. The format follows
 - `layout` lists the connections it left open, naming the pads.
 - `route` and `layout` no longer leave a small pad open because a track of another net lies across
   its only way out; that track moves.
+- `edit` writes only the files it changes. It put back the old text of any file of the project that
+  was saved while it ran. When the file it changes was saved meanwhile, it stops and says so.
 
 ## [0.6.0] - 2026-12-28
 
