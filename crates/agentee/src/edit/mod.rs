@@ -477,6 +477,13 @@ impl Session {
         ))
     }
 
+    pub fn parsed_doc(&mut self, path: &Path) -> Result<&mut DocumentMut, String> {
+        self.docs.get_mut(path).ok_or_else(|| {
+            let broken = self.broken.iter().find(|b| b.starts_with(&format!("{}:", path.display())));
+            broken.cloned().unwrap_or_else(|| format!("{} is not in the project", path.display()))
+        })
+    }
+
     pub fn doc(&mut self, path: &Path) -> Result<&mut DocumentMut, String> {
         if let Some(b) = self.broken.iter().find(|b| b.starts_with(&format!("{}:", path.display())))
         {

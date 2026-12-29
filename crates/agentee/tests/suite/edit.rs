@@ -91,6 +91,33 @@ fn a_batch_error_names_the_line_it_is_on() {
     }
 }
 
+const TWO_LAYER: &str = "fab = \"jlcpcb\"\n[outline]\nsize = [30, 20]\n[stackup]\npreset = \"jlcpcb-2l-1.6mm\"\n\
+     [[netclasses]]\nname = \"Default\"\ntrack_width = \"0.2mm\"\nclearance = \"0.15mm\"\n";
+
+#[test]
+fn a_new_layout_takes_the_only_board_and_schematic_as_check_does() {
+    let d = dir("onlyrefs");
+    std::fs::write(d.join("b.board.toml"), format!("name = \"b\"\n{TWO_LAYER}")).unwrap();
+    std::fs::write(d.join("t.sch.toml"), "name = \"t\"\n").unwrap();
+    std::fs::write(d.join("l.pcb.toml"), "name = \"l\"\n").unwrap();
+    edit(&d, &["sch", "t", "add", "R1", "R", "1k", "--footprint", "R_0402_1005Metric"]);
+    edit(&d, &["sch", "t", "net", "A", "R1.1"]);
+    edit(&d, &["sch", "t", "nc", "R1.2"]);
+    let (out, _, _) = run(&d, &["edit", "pcb", "l", "place", "R1", "5,5"]);
+    assert!(out.contains("R1 placed at 5,5"), "{out}");
+    run(&d, &["silk", "l"]);
+    edit(&d, &["pcb", "l", "zone", "A", "--layers", "B.Cu"]);
+
+    std::fs::write(d.join("c.board.toml"), format!("name = \"c\"\n{TWO_LAYER}")).unwrap();
+    std::fs::write(d.join("u.sch.toml"), "name = \"u\"\n").unwrap();
+    let (_, err, ok) = run(&d, &["edit", "pcb", "l", "zone", "A", "--layers", "F.Cu"]);
+    assert!(!ok && err.contains("agentee edit pcb l schematic NAME"), "{err}");
+    run(&d, &["edit", "pcb", "l", "schematic", "t"]);
+    let (_, err, ok) = run(&d, &["edit", "pcb", "l", "zone", "A", "--layers", "F.Cu"]);
+    assert!(!ok && err.contains("agentee edit pcb l board NAME"), "{err}");
+    edit(&d, &["pcb", "l", "board", "b"]);
+}
+
 #[test]
 fn pin_names_resolve_to_numbers() {
     let d = dir("pinnames");
