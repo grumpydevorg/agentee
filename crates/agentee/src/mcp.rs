@@ -170,7 +170,10 @@ fn tools() -> Value {
         {
             "name": "run_sim",
             "description": "Run a simulation (*.sim.toml): an FDTD run of a layout on the GPU (ports on pads, lumped models for passives, S-parameters saved as JSON and Touchstone next to the spec), any other kind (dc, thermal, cascade, channel, pdn), or a logic sim of the schematic netlist (stimulus, assertions, setup and hold, a VCD next to the spec). Render the sim afterwards to see the plot or the waveforms.",
-            "inputSchema": s(json!({ "name": { "type": "string" } }), &["name"]),
+            "inputSchema": s(json!({
+                "name": { "type": "string" },
+                "dry_run": { "type": "boolean" },
+            }), &["name"]),
         },
         {
             "name": "serpentine",
@@ -200,7 +203,7 @@ fn tools() -> Value {
                 "nets": { "type": "string", "description": "comma separated, * and ? globs" },
                 "layers": { "type": "string", "description": "comma separated copper layers, default all" },
                 "grid": { "type": "number", "default": 0.05 },
-                "via": { "type": "string", "description": "comma separated [[vias]] names from the board to choose from, default the class vias" },
+                "via": { "type": ["string", "array"], "items": { "type": "string" }, "description": "[[vias]] names from the board to choose from, a list or comma separated, default the class vias" },
                 "via_cost": { "type": "number", "default": 3.0 },
                 "bend_cost": { "type": "number", "default": 0.1, "description": "mm of track per 45 degree bend, three times that for 90" },
                 "via_in_pad": { "type": "boolean", "description": "allow vias fully inside SMD pads (filled and capped); by default vias keep off every SMD pad" },
@@ -289,7 +292,7 @@ fn tools() -> Value {
             "description": "Analyse a finished sim or cascade: passivity and reciprocity, a TDR of one port (impedance against time with a Gaussian edge), mixed-mode Sdd/Scc/Scd for a pair given as IN+,IN-,OUT+,OUT-, and crosstalk FROM,TO in frequency and as a step.",
             "inputSchema": s(json!({
                 "name": { "type": "string" },
-                "tdr": { "type": "string", "description": "port name or number" },
+                "tdr": { "type": "string", "description": "port name, or its number as text" },
                 "rise": { "type": "string", "description": "10-90% rise, e.g. 35ps" },
                 "pair": { "type": "string" },
                 "xtalk": { "type": "string" },
@@ -363,7 +366,7 @@ fn tools() -> Value {
             "inputSchema": s(json!({
                 "name": { "type": "string", "description": "a reference (U3), a symbol, a part number or a library part" },
                 "find": { "type": "string" },
-                "pages": { "type": "string", "description": "page or range, e.g. 4 or 4-6" },
+                "pages": { "type": "string", "description": "page or range as text, e.g. \"4\" or \"4-6\"" },
                 "context": { "type": "integer", "default": 2, "description": "lines around each match" },
             }), &["name"]),
         },
@@ -497,6 +500,67 @@ fn png_size(png: &[u8]) -> (u32, u32) {
 
 fn under(root: &Path, rel: Option<&str>, default: &str) -> PathBuf {
     root.join(rel.unwrap_or(default))
+}
+
+/// The kinds a tool declares for a setting. An integer is a count, 0 or more.
+fn kinds(setting: &Value) -> Vec<&str> {
+    match &setting["type"] {
+        Value::Array(all) => all.iter().filter_map(Value::as_str).collect(),
+        one => one.as_str().into_iter().collect(),
+    }
+}
+
+/// `v` as a value of the kind `setting` declares. A whole number may come as 3.0.
+fn fit(setting: &Value, v: Value) -> Option<Value> {
+    let whole = |n: f64| (n.fract() == 0.0 && (0.0..=2f64.powi(53)).contains(&n)).then_some(n);
+    kinds(setting).into_iter().find_map(|kind| match (kind, &v) {
+        ("string", Value::String(_))
+        | ("boolean", Value::Bool(_))
+        | ("number", Value::Number(_)) => Some(v.clone()),
+        ("integer", Value::Number(n)) => match n.as_u64() {
+            Some(n) => Some(json!(n)),
+            None => n.as_f64().and_then(whole).map(|n| json!(n as u64)),
+        },
+        ("array", Value::Array(l)) => l
+            .iter()
+            .map(|x| fit(&setting["items"], x.clone()))
+            .collect::<Option<_>>()
+            .map(Value::Array),
+        _ => None,
+    })
+}
+
+/// The settings a call gives, each of the kind its tool declares. One left null is not given.
+/// `call` takes what it cannot read as not given, so a `dry_run` of "true" would write the files.
+fn settings(tool: &str, given: Value) -> Result<Value, String> {
+    let given = match given {
+        Value::Object(o) => o,
+        Value::Null => Default::default(),
+        _ => return Err("the arguments are not an object".into()),
+    };
+    let all = tools();
+    let Some(t) = all.as_array().into_iter().flatten().find(|t| t["name"] == tool) else {
+        return Ok(Value::Object(given));
+    };
+    let declared = &t["inputSchema"]["properties"];
+    let mut out = serde_json::Map::new();
+    for (k, v) in given {
+        let Some(setting) = declared.get(&k) else {
+            let names: Vec<&str> =
+                declared.as_object().into_iter().flatten().map(|(k, _)| k.as_str()).collect();
+            return Err(format!("{tool} has no setting `{k}`; it takes: {}", names.join(", ")));
+        };
+        if v.is_null() {
+            continue;
+        }
+        let Some(v) = fit(setting, v.clone()) else {
+            let of = setting["items"]["type"].as_str().map(|i| format!(" of {i}"));
+            let want = kinds(setting).join(" or ") + &of.unwrap_or_default();
+            return Err(format!("`{k}` of {tool} must be {want}, not {v}"));
+        };
+        out.insert(k, v);
+    }
+    Ok(Value::Object(out))
 }
 
 fn call(root: &Path, name: &str, a: &Value) -> Result<Value, String> {
@@ -1152,8 +1216,8 @@ fn handle(root: &Path, msg: &Value) -> Option<Value> {
         "tools/list" => Ok(json!({ "tools": tools() })),
         "tools/call" => {
             let name = params.get("name").and_then(Value::as_str).unwrap_or("");
-            let args = params.get("arguments").cloned().unwrap_or(json!({}));
-            Ok(call(root, name, &args).unwrap_or_else(fail))
+            let given = params.get("arguments").cloned().unwrap_or_default();
+            Ok(settings(name, given).and_then(|a| call(root, name, &a)).unwrap_or_else(fail))
         }
         m if m.starts_with("notifications/") => return None,
         m => Err(json!({ "code": -32601, "message": format!("method `{m}` not found") })),
@@ -1419,6 +1483,14 @@ mod tests {
                 serde_json::from_str(r["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
             v
         };
+        for wrong in
+            [json!({ "name": "t", "dry_run": "true" }), json!({ "name": "t", "dryrun": true })]
+        {
+            let c = json!({ "jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": { "name": "neck", "arguments": wrong } });
+            let r = handle(&dir, &c).unwrap();
+            assert_eq!(std::fs::read_to_string(dir.join("t.pcb.toml")).unwrap(), pcb, "{wrong}");
+            assert_eq!(r["result"]["isError"], true, "{r}");
+        }
         let v = call(true);
         assert_eq!(v["necked"].as_array().unwrap().len(), 2, "{v}");
         assert_eq!(std::fs::read_to_string(dir.join("t.pcb.toml")).unwrap(), pcb);
@@ -1439,6 +1511,43 @@ mod tests {
         );
         assert!(p.layouts[0].item.fill_keys.iter().all(|k| k.stored));
         assert!(call(false)["necked"].as_array().unwrap().is_empty());
+    }
+
+    #[test]
+    fn settings_must_be_of_the_declared_kind() {
+        for (tool, given, taken) in [
+            ("neck", json!({ "dry_run": false, "nets": null }), json!({ "dry_run": false })),
+            (
+                "layout",
+                json!({ "search": true, "keep": 4.0 }),
+                json!({ "search": true, "keep": 4 }),
+            ),
+            ("layout", json!({ "search": 8.0 }), json!({ "search": 8 })),
+            ("route", json!({ "via": "a,b", "grid": 1 }), json!({ "via": "a,b", "grid": 1 })),
+            ("route", json!({ "via": ["a", "b"] }), json!({ "via": ["a", "b"] })),
+            ("run_sim", json!({ "dry_run": true }), json!({ "dry_run": true })),
+            ("bom", json!({ "boards": [1, 10.0] }), json!({ "boards": [1, 10] })),
+            ("check", Value::Null, json!({})),
+        ] {
+            assert_eq!(settings(tool, given), Ok(taken));
+        }
+        for (tool, given, says) in [
+            (
+                "neck",
+                json!({ "dry_run": "true" }),
+                "`dry_run` of neck must be boolean, not \"true\"",
+            ),
+            ("neck", json!({ "dry_run": 1 }), "must be boolean, not 1"),
+            ("neck", json!({ "dryrun": true }), "neck has no setting `dryrun`; it takes: "),
+            ("layout", json!({ "search": "8" }), "must be boolean or integer, not \"8\""),
+            ("fit", json!({ "verify": -1 }), "must be integer, not -1"),
+            ("fit", json!({ "verify": 2.5 }), "must be integer, not 2.5"),
+            ("bom", json!({ "boards": [1, "10"] }), "must be array of integer, not [1,\"10\"]"),
+            ("check", json!("all"), "not an object"),
+        ] {
+            let e = settings(tool, given).unwrap_err();
+            assert!(e.contains(says), "{e}");
+        }
     }
 
     #[test]

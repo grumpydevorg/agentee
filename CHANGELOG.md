@@ -11,6 +11,7 @@ All notable changes to agentee are listed here. The format follows
 - `edit pcb untrack` takes `--layer`.
 
 ### Changed
+- The MCP tools refuse a setting they do not have, or of the wrong kind, and say what they take.
 - `route` goes on up to four more times when at most eight connections are left over, and keeps the
   best result. Such a run takes longer.
 - `route --reroute` writes nothing when a net would have more open connections than before, and lists the nets under `worse`.
@@ -72,6 +73,7 @@ All notable changes to agentee are listed here. The format follows
 - A differential pair stays coupled through a keepout that lists both of its nets, and beside an isolation barrier.
 - `route` and `layout` join tracks of a net that leave a pad the same way. They dropped one of them for doubled copper, which left its connection open.
 - `route` ends its tracks at the centre of large square and round pads again, not just inside their edge.
+- An MCP tool called with `dry_run` as text, `"true"`, or misspelled wrote the files.
 - `route` and `layout` no longer leave a small pad open because a track of another net lies across
   its only way out; that track moves.
 
