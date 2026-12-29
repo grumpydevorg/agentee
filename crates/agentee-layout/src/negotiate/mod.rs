@@ -435,19 +435,23 @@ impl Base {
         }
         let (mut connections, mut routed) = (0, 0);
         for &n in &self.nets {
-            let Some(copper) = self.copper(layout, n) else { continue };
-            let before = copper.pieces().len();
-            if before < 2 {
-                continue;
-            }
+            let whole = conn::net_copper(layout, &self.islands, n);
             let name = layout.nets[n].name.as_str();
             let extra = new.remove(name).unwrap_or_default();
-            let whole = conn::net_copper(layout, &self.islands, n);
-            let after = whole.with(layout, &self.islands, extra);
-            let after = match self.only {
-                Some((a, b)) if after.between(layout, &self.islands, a, b).is_some() => vec![a, b],
-                Some((a, _)) => vec![a],
-                None => after.pieces(),
+            let (before, after) = match self.only {
+                Some((a, b)) => {
+                    let Some((i, j)) = whole.ends(a, b) else { continue };
+                    // The pads keep their indices when copper is added.
+                    let after = whole.with(layout, &self.islands, extra);
+                    (2, if after.group[i] == after.group[j] { vec![a] } else { vec![a, b] })
+                }
+                None => {
+                    let before = whole.pieces().len();
+                    if before < 2 {
+                        continue;
+                    }
+                    (before, whole.with(layout, &self.islands, extra).pieces())
+                }
             };
             connections += before - 1;
             routed += before - after.len();

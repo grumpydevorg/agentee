@@ -218,11 +218,11 @@ pub fn net_copper(layout: &Layout, islands: &Islands, net: usize) -> NetCopper {
 }
 
 impl NetCopper {
-    /// Only the two pieces of copper that hold the pads centred on `a` and `b`, so that joining
-    /// this copper makes that one connection. None if they are not two separate pieces.
-    pub fn between(&self, layout: &Layout, islands: &Islands, a: P, b: P) -> Option<NetCopper> {
+    /// The pads centred on `a` and `b`, as indices of `items`, that lie in two separate pieces.
+    /// None if there are no such two.
+    pub fn ends(&self, a: P, b: P) -> Option<(usize, usize)> {
         // Several where pads on both sides of the board share the spot.
-        let pieces = |at: P| {
+        let pads = |at: P| {
             let here = move |it: &Item| {
                 let Item::Pad { shapes, .. } = it else { return false };
                 let (lo, hi) = shapes.iter().map(Shape::bounds).fold(
@@ -233,10 +233,16 @@ impl NetCopper {
                 );
                 geom::dist([(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0], at) < 1e-6
             };
-            self.items.iter().zip(&self.group).filter(move |(it, _)| here(it)).map(|(_, &g)| g)
+            self.items.iter().enumerate().filter(move |(_, it)| here(it)).map(|(i, _)| i)
         };
-        let (from, to) =
-            pieces(a).find_map(|from| Some((from, pieces(b).find(|&to| to != from)?)))?;
+        pads(a).find_map(|i| Some((i, pads(b).find(|&j| self.group[i] != self.group[j])?)))
+    }
+
+    /// Only the two pieces of copper that hold the pads centred on `a` and `b`, so that joining
+    /// this copper makes that one connection. None if they are not two separate pieces.
+    pub fn between(&self, layout: &Layout, islands: &Islands, a: P, b: P) -> Option<NetCopper> {
+        let (i, j) = self.ends(a, b)?;
+        let (from, to) = (self.group[i], self.group[j]);
         let kept = (0..self.solid).filter(|&i| self.group[i] == from || self.group[i] == to);
         let items: Vec<Item> = kept.map(|i| self.items[i].clone()).collect();
         let solid = items.len();

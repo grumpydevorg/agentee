@@ -64,6 +64,19 @@ fn pad(number: &str, at: [f64; 2], size: [f64; 2]) -> String {
 }
 
 #[test]
+fn a_connection_from_one_of_two_pads_on_a_spot_counts() {
+    // A pad on each side of the board at the same spot, on one net and not joined to each other.
+    let front = pad("1", [0.0, 0.0], [1.0; 2]);
+    let back = pad("2", [0.0, 0.0], [1.0; 2]).replace("F.", "B.");
+    let nets = [("N", "Default", "\"U1.1\", \"U1.2\", \"R1.1\"")];
+    let p = beside_a_resistor("both-sides", &(front + &back), &nets);
+    let (l, board) = (&p.layouts[0].item, &p.boards[0].item);
+    let &(a, b, net) = l.ratsnest.iter().find(|r| dist(r.0, r.1) > 1.0).unwrap();
+    let r = agentee_layout::autoroute::join_pads(l, board, net, (a, b)).unwrap();
+    assert_eq!((r.connections, r.routed), (1, 1), "{:?}", r.failed);
+}
+
+#[test]
 fn two_small_pads_close_together_are_joined_by_copper() {
     // The track is wider than the pads, so it leaves them as a neck. On the finest grid the ways
     // out end in cells of the pads themselves, on the coarser ones both can end in the same cell.
