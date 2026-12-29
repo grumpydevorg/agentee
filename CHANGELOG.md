@@ -8,6 +8,7 @@ All notable changes to agentee are listed here. The format follows
 
 ### Changed
 
+- The MCP tools refuse a setting they do not have, or of the wrong kind, and say what they take.
 - `route` goes on up to four more times when at most eight connections are left over, and keeps the
   best result. Such a run takes longer.
 
@@ -20,6 +21,7 @@ All notable changes to agentee are listed here. The format follows
 - Unrouted pads, dropped routes, unplaced parts, overlapping symbols and thin silk now say what
   to change.
 - `layout` lists the connections it left open, naming the pads.
+- An MCP tool called with `dry_run` as text, `"true"`, or misspelled wrote the files.
 - `route` and `layout` no longer leave a small pad open because a track of another net lies across
   its only way out; that track moves.
 
