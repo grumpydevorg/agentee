@@ -11,6 +11,7 @@ All notable changes to agentee are listed here. The format follows
 - `edit pcb untrack` takes `--layer`.
 
 ### Changed
+- `route` goes on up to four more times when at most eight connections are left over, and keeps the best result. Such a run takes longer.
 - `route --reroute` writes nothing when a net would have more open connections than before, and lists the nets under `worse`.
 - `route --dry-run --reroute` routes without the old copper, as the run that writes does.
 - `route` reports the nets a glob left to their pour as `left_to_planes`.

@@ -1615,7 +1615,10 @@ tracks cut. `--allow-worse` (MCP `allow_worse`) writes it anyway, to finish with
 ends at the centre of its pad, or just inside a long pad it enters from the end, so the pad does
 not count as track length. A track wider than its pad runs in at full width as long as that keeps
 clearance; `agentee neck` narrows such ends afterwards.
-When a few connections fail, route them again together with the nets around them and `--reroute`,
+When at most eight connections are left over, the router goes on up to four more times with what it
+learned of the crowded places, and keeps the best result. A pad with no way out, even across tracks
+that could move, does not count.
+When some still fail, route them again together with the nets around them and `--reroute`,
 so the router can reorder the whole area, or drop to `--grid 0.025`. `--dry-run` reports without
 writing. Route the nets that matter by hand first, then let the router fill in the rest.
 

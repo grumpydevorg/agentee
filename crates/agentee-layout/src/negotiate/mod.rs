@@ -152,6 +152,8 @@ pub struct Outcome {
     pub overlap: Vec<(usize, usize, P)>,
     pub rounds: usize,
     pub overlap_left: usize,
+    /// Open connections that had a way when tracks could still overlap, so another go may join them.
+    pub winnable: usize,
 }
 
 type Conflicts = (Vec<(usize, usize)>, Vec<bool>);
@@ -505,6 +507,8 @@ pub fn route_on(layout: &Layout, base: &Base, opts: &Options, guide: &Guide) -> 
             st.fp = Some(fp);
             cold[si] = !st.failed.is_empty();
         }
+        let open: usize = states.iter().map(|s| s.failed.len()).sum();
+        log(format!("going on with {open} connections open"));
     }
     log(format!(
         "grid {}x{}x{}, {} nets, {} connections, {} track buckets, {} via buckets, {} corridors",
@@ -856,7 +860,12 @@ pub fn route_on(layout: &Layout, base: &Base, opts: &Options, guide: &Guide) -> 
             .map(|st| (st.net, (st.pieces.clone(), st.failed.clone(), st.dead.clone())))
             .collect(),
     };
+    let winnable = states
+        .iter()
+        .map(|st| st.failed.len().saturating_sub(st.dead.union(&st.sealed).count()))
+        .sum();
     Outcome {
+        winnable,
         warm,
         spend,
         hist: soft.hist,

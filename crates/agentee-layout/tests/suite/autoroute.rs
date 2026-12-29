@@ -100,6 +100,24 @@ fn layers_hold_tracks_to_the_named_copper() {
 }
 
 #[test]
+fn a_connection_left_over_gets_another_go() {
+    // One layer is too few for this board, but the first go leaves more open than has to be.
+    use agentee_layout::{autoroute, negotiate};
+    let (inputs, layout) = stripped("preamp", "");
+    let opts = RouteOptions { layers: vec!["F.Cu".into()], grid: 0.1, ..all() };
+    let r = autoroute::route(&layout, &inputs.board, &opts).unwrap();
+    let once = negotiate::Options {
+        nets: opts.nets.clone(),
+        layers: opts.layers.clone(),
+        grid: opts.grid,
+        ..Default::default()
+    };
+    let once = negotiate::route(&layout, &inputs.board, &once).unwrap();
+    let once = agentee_core::route::hold_to_rules(&layout, &inputs.board, once);
+    assert!(r.routed > once.routed, "{} against {} in one go", r.routed, once.routed);
+}
+
+#[test]
 fn an_unknown_layer_or_via_is_an_error() {
     let (inputs, layout) = stripped("lna", "");
     let bad = RouteOptions { layers: vec!["X.Cu".into()], ..all() };
