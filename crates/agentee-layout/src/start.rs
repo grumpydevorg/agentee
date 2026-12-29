@@ -1,3 +1,4 @@
+use crate::tables::File;
 use agentee_core::layout::{LabelFix, LayoutFile};
 use agentee_core::place::{self as pl, PlaceOptions, PlaceResult, Placement, TextMove};
 use agentee_core::project::LayoutInputs;
@@ -158,7 +159,7 @@ pub fn place_text(
     Ok((doc.to_string(), r))
 }
 
-fn parts(doc: &mut DocumentMut) -> Result<&mut ArrayOfTables, String> {
+fn parts(doc: &mut File) -> Result<&mut ArrayOfTables, String> {
     if doc.get("footprints").is_none() {
         doc["footprints"] = Item::ArrayOfTables(ArrayOfTables::new());
     }
@@ -174,7 +175,7 @@ fn point(p: [f64; 2]) -> Array {
     a
 }
 
-pub fn write_placements(doc: &mut DocumentMut, placements: &[Placement]) -> Result<(), String> {
+pub fn write_placements(doc: &mut File, placements: &[Placement]) -> Result<(), String> {
     let parts = parts(doc)?;
     for pm in placements {
         let found = parts
@@ -230,7 +231,7 @@ pub fn write_placements(doc: &mut DocumentMut, placements: &[Placement]) -> Resu
     Ok(())
 }
 
-pub fn write_labels(doc: &mut DocumentMut, moved: &[LabelFix]) -> Result<(), String> {
+pub fn write_labels(doc: &mut File, moved: &[LabelFix]) -> Result<(), String> {
     if moved.is_empty() {
         return Ok(());
     }
@@ -255,7 +256,7 @@ pub fn write_labels(doc: &mut DocumentMut, moved: &[LabelFix]) -> Result<(), Str
     Ok(())
 }
 
-pub fn move_board_texts(doc: &mut DocumentMut, moves: &[TextMove]) {
+pub fn move_board_texts(doc: &mut File, moves: &[TextMove]) {
     let Some(graphics) = doc.get_mut("graphics").and_then(Item::as_array_of_tables_mut) else {
         return;
     };

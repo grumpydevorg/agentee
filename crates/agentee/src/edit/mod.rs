@@ -4,11 +4,11 @@ pub mod sch;
 
 use agentee_core::Severity;
 use agentee_core::project::{Kind, Project};
-use agentee_layout::tables::{open, spread};
+use agentee_layout::tables::{File, open, spread};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use toml_edit::{Array, ArrayOfTables, DocumentMut, Item, Table, Value as TValue};
+use toml_edit::{Array, ArrayOfTables, Item, Table, Value as TValue};
 
 pub fn tv<T: Into<TValue>>(v: T) -> TValue {
     v.into()
@@ -194,7 +194,7 @@ pub fn table_of(item: Option<&Item>) -> Result<Table, String> {
     }
 }
 
-pub fn insert_into(doc: &mut DocumentMut, key: &str, t: Table) {
+pub fn insert_into(doc: &mut File, key: &str, t: Table) {
     match doc.get_mut(key).and_then(|v| v.as_array_of_tables_mut()) {
         Some(a) => a.push(t),
         None => {
@@ -205,11 +205,11 @@ pub fn insert_into(doc: &mut DocumentMut, key: &str, t: Table) {
     }
 }
 
-pub fn insert(doc: &mut DocumentMut, key: &str, t: Table) {
+pub fn insert(doc: &mut File, key: &str, t: Table) {
     insert_into(doc, key, t)
 }
 
-pub fn arr<'a>(doc: &'a mut DocumentMut, key: &str) -> Result<&'a mut Array, String> {
+pub fn arr<'a>(doc: &'a mut File, key: &str) -> Result<&'a mut Array, String> {
     if doc.get(key).is_none() {
         doc[key] = Item::Value(TValue::Array(Array::new()));
     }
@@ -402,7 +402,7 @@ fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
 pub struct Session {
     pub root: PathBuf,
     pub project: Project,
-    pub docs: BTreeMap<PathBuf, DocumentMut>,
+    pub docs: BTreeMap<PathBuf, File>,
     /// The text each of `docs` was read from.
     texts: BTreeMap<PathBuf, String>,
     broken: Vec<String>,
@@ -443,7 +443,7 @@ impl Session {
         let stem = |p: &Path| {
             p.file_name().map(|n| n.to_string_lossy().replace(kind.ext(), "")).unwrap_or_default()
         };
-        let docs: Vec<(&PathBuf, &DocumentMut)> =
+        let docs: Vec<(&PathBuf, &File)> =
             self.docs.iter().filter(|(p, _)| Kind::of(p) == Some(kind)).collect();
         for (path, doc) in &docs {
             let named = doc.get("name").and_then(|v| v.as_str()).unwrap_or_default();
@@ -486,7 +486,7 @@ impl Session {
         ))
     }
 
-    pub fn parsed_doc(&mut self, path: &Path) -> Result<&mut DocumentMut, String> {
+    pub fn parsed_doc(&mut self, path: &Path) -> Result<&mut File, String> {
         self.docs.get_mut(path).ok_or_else(|| {
             let broken =
                 self.broken.iter().find(|b| b.starts_with(&format!("{}:", path.display())));
@@ -494,7 +494,7 @@ impl Session {
         })
     }
 
-    pub fn doc(&mut self, path: &Path) -> Result<&mut DocumentMut, String> {
+    pub fn doc(&mut self, path: &Path) -> Result<&mut File, String> {
         if let Some(b) = self.broken.iter().find(|b| b.starts_with(&format!("{}:", path.display())))
         {
             return Err(b.clone());
@@ -502,7 +502,7 @@ impl Session {
         self.docs.get_mut(path).ok_or_else(|| format!("{} is not in the project", path.display()))
     }
 
-    pub fn read(&self, path: &Path) -> Result<&DocumentMut, String> {
+    pub fn read(&self, path: &Path) -> Result<&File, String> {
         self.docs.get(path).ok_or_else(|| format!("{} is not in the project", path.display()))
     }
 

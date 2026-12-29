@@ -1,8 +1,9 @@
+use crate::tables::File;
 use agentee_core::geom::P;
 use agentee_core::layout::{LabelFile, LayoutFile, StitchFile, TrackFile, ViaFile, ZoneFile};
 use agentee_core::units::{Length, Point};
 use serde::Deserialize;
-use toml_edit::{DocumentMut, Item, value};
+use toml_edit::{Item, value};
 
 #[derive(Clone, Debug, Default, Deserialize)]
 pub struct Section {
@@ -119,7 +120,7 @@ pub(crate) fn strip_all(text: &str) -> String {
     bare
 }
 
-fn unclosed(text: &str) -> Option<(usize, String)> {
+pub(crate) fn unclosed(text: &str) -> Option<(usize, String)> {
     let mut open: Option<(usize, String)> = None;
     for (i, line) in text.lines().enumerate() {
         if let Some(name) = line.strip_prefix("# end plan ") {
@@ -377,11 +378,7 @@ fn point_value(q: Point) -> Item {
     value(a)
 }
 
-fn sync_footprints(
-    doc: &mut DocumentMut,
-    was: &LayoutFile,
-    now: &LayoutFile,
-) -> Result<(), String> {
+fn sync_footprints(doc: &mut File, was: &LayoutFile, now: &LayoutFile) -> Result<(), String> {
     let changed: Vec<_> = now
         .footprints
         .iter()
@@ -473,7 +470,7 @@ fn sync_footprints(
     Ok(())
 }
 
-fn sync_graphics(doc: &mut DocumentMut, was: &LayoutFile, now: &LayoutFile) {
+fn sync_graphics(doc: &mut File, was: &LayoutFile, now: &LayoutFile) {
     let Some(graphics) = doc.get_mut("graphics").and_then(Item::as_array_of_tables_mut) else {
         return;
     };

@@ -141,7 +141,7 @@ fn set_knob(text: &str, key: &str, value: &toml::Value) -> Result<String, String
     let mut path = vec!["engine".to_string()];
     path.extend(knob_path(key));
     let (last, parents) = path.split_last().ok_or("an empty knob")?;
-    let mut node = doc.as_table_mut();
+    let mut node: &mut toml_edit::Table = &mut doc;
     for k in parents {
         if !node.get(k).is_some_and(|v| v.is_table_like()) {
             let mut t = toml_edit::Table::new();

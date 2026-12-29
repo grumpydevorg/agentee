@@ -5,11 +5,11 @@ use agentee_core::layout::{Layout, Track, TrackSource, Via, ViaSource};
 use agentee_core::project::{Entry, LayoutInputs, Project};
 use agentee_core::route::Drawn;
 use agentee_core::units::{Length, Point};
-use agentee_layout::tables::open;
+use agentee_layout::tables::{File, open};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use toml_edit::{Array, ArrayOfTables, DocumentMut, Item, Table, TableLike, Value};
+use toml_edit::{Array, ArrayOfTables, Item, Table, TableLike, Value};
 
 type Resolved = Result<Entry<Layout>, String>;
 
@@ -108,7 +108,7 @@ impl Disk {
         Disk { text, opened }
     }
 
-    fn of(text: String, doc: &DocumentMut) -> Self {
+    fn of(text: String, doc: &File) -> Self {
         let opened = Some(doc.to_string()).filter(|o| *o != text);
         Disk { text, opened }
     }
@@ -124,7 +124,7 @@ pub struct Editor {
     /// What `doc` was edited from.
     disk: Disk,
     saved: Saved,
-    doc: DocumentMut,
+    doc: File,
     undo: Vec<String>,
     redo: Vec<String>,
     merge: Option<(String, Instant)>,
@@ -263,7 +263,7 @@ impl Editor {
         project: &Project,
         i: usize,
         key: Option<&str>,
-        edit: impl FnOnce(&mut DocumentMut) -> Result<(), String>,
+        edit: impl FnOnce(&mut File) -> Result<(), String>,
         patch: impl FnOnce(&mut Layout, &LayoutInputs),
     ) -> bool {
         if self.paused() {
@@ -1231,8 +1231,8 @@ fn subtable<'a>(t: &'a mut Table, key: &str) -> Option<&'a mut Table> {
     t.get_mut(key)?.as_table_mut()
 }
 
-fn set_engine(doc: &mut DocumentMut, section: &str, key: &str, value: Option<Value>) {
-    let Some(engine) = subtable(doc.as_table_mut(), "engine") else { return };
+fn set_engine(doc: &mut File, section: &str, key: &str, value: Option<Value>) {
+    let Some(engine) = subtable(doc, "engine") else { return };
     let target = if section.is_empty() { Some(engine) } else { subtable(engine, section) };
     let Some(t) = target else { return };
     match value {
@@ -1260,7 +1260,7 @@ fn net_index(l: &Layout, name: &str) -> Option<usize> {
     l.nets.iter().position(|n| n.name == name)
 }
 
-fn locked_of(doc: &DocumentMut, reference: &str) -> bool {
+fn locked_of(doc: &File, reference: &str) -> bool {
     doc.get("footprints")
         .and_then(Item::as_array_of_tables)
         .and_then(|a| a.iter().find(|t| t.get("ref").and_then(Item::as_str) == Some(reference)))
@@ -1415,18 +1415,18 @@ fn read_point(item: Option<&Item>) -> Option<P> {
     Some([length(a.get(0)?)?, length(a.get(1)?)?])
 }
 
-fn list<'a>(doc: &'a mut DocumentMut, key: &str) -> Result<&'a mut ArrayOfTables, String> {
+fn list<'a>(doc: &'a mut File, key: &str) -> Result<&'a mut ArrayOfTables, String> {
     if doc.get(key).is_none() {
         doc[key] = Item::ArrayOfTables(ArrayOfTables::new());
     }
     doc[key].as_array_of_tables_mut().ok_or_else(|| format!("`{key}` is not a list of tables"))
 }
 
-fn entry<'a>(doc: &'a mut DocumentMut, key: &str, i: usize) -> Result<&'a mut Table, String> {
+fn entry<'a>(doc: &'a mut File, key: &str, i: usize) -> Result<&'a mut Table, String> {
     list(doc, key)?.get_mut(i).ok_or_else(|| format!("{key}[{i}] is not in the file"))
 }
 
-fn part<'a>(doc: &'a mut DocumentMut, reference: &str) -> Result<&'a mut Table, String> {
+fn part<'a>(doc: &'a mut File, reference: &str) -> Result<&'a mut Table, String> {
     list(doc, "footprints")?
         .iter_mut()
         .find(|t| t.get("ref").and_then(Item::as_str) == Some(reference))
@@ -1455,7 +1455,7 @@ fn set(t: &mut dyn TableLike, key: &str, v: Value) {
 }
 
 pub fn add_track(
-    doc: &mut DocumentMut,
+    doc: &mut File,
     net: &str,
     layer: &str,
     pts: &[P],
@@ -1473,12 +1473,7 @@ pub fn add_track(
     Ok(l.len() - 1)
 }
 
-pub fn add_via(
-    doc: &mut DocumentMut,
-    net: &str,
-    at: P,
-    via: Option<&str>,
-) -> Result<usize, String> {
+pub fn add_via(doc: &mut File, net: &str, at: P, via: Option<&str>) -> Result<usize, String> {
     let mut t = Table::new();
     t.insert("net", Item::Value(net.into()));
     t.insert("at", Item::Value(point(at)));
@@ -1490,7 +1485,7 @@ pub fn add_via(
     Ok(l.len() - 1)
 }
 
-fn skip_at(doc: &mut DocumentMut, key: &str, j: usize, at: P) -> Result<(), String> {
+fn skip_at(doc: &mut File, key: &str, j: usize, at: P) -> Result<(), String> {
     let t = entry(doc, key, j)?;
     match t.get_mut("skip_at").and_then(Item::as_array_mut) {
         Some(a) => a.push(point(at)),
@@ -1503,7 +1498,7 @@ fn skip_at(doc: &mut DocumentMut, key: &str, j: usize, at: P) -> Result<(), Stri
     Ok(())
 }
 
-fn split_array(doc: &mut DocumentMut, index: usize, k: usize) -> Result<(), String> {
+fn split_array(doc: &mut File, index: usize, k: usize) -> Result<(), String> {
     let vias = list(doc, "vias")?;
     let t = vias.get_mut(index).ok_or_else(|| format!("vias[{index}] is not in the file"))?;
     let at = read_point(t.get("at")).ok_or("the via has no readable `at`")?;
@@ -1540,7 +1535,7 @@ fn split_array(doc: &mut DocumentMut, index: usize, k: usize) -> Result<(), Stri
 }
 
 fn detach_via(
-    doc: &mut DocumentMut,
+    doc: &mut File,
     source: ViaSource,
     at: P,
     net: &str,
@@ -1559,7 +1554,7 @@ fn detach_via(
 mod tests {
     use super::*;
 
-    fn doc(s: &str) -> DocumentMut {
+    fn doc(s: &str) -> File {
         s.parse().unwrap()
     }
 

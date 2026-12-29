@@ -64,7 +64,7 @@ pub fn usage(name: &str) -> &'static str {
     }
 }
 
-fn netclass_index(doc: &DocumentMut, name: &str) -> Result<usize, String> {
+fn netclass_index(doc: &File, name: &str) -> Result<usize, String> {
     doc.get("netclasses")
         .and_then(|v| v.as_array_of_tables())
         .and_then(|a| a.iter().position(|t| text(t, "name").as_deref() == Some(name)))
@@ -470,7 +470,7 @@ fn stackup(s: &mut Session, path: &Path, mut o: Opts) -> Result<Report, String> 
     Ok(Report { log: vec!["stackup set".into()], facts: Vec::new() })
 }
 
-fn names(doc: &DocumentMut, key: &str, field: &str) -> Vec<String> {
+fn names(doc: &File, key: &str, field: &str) -> Vec<String> {
     doc.get(key)
         .and_then(|v| v.as_array_of_tables())
         .map(|a| a.iter().filter_map(|t| text(t, field)).collect())
@@ -560,7 +560,7 @@ fn undomain(s: &mut Session, path: &Path, mut o: Opts) -> Result<Report, String>
     Ok(Report { log, facts: Vec::new() })
 }
 
-fn pair(o: &mut Opts, doc: &DocumentMut, cmd: &str) -> Result<[String; 2], String> {
+fn pair(o: &mut Opts, doc: &File, cmd: &str) -> Result<[String; 2], String> {
     let a = o.word("two domain names")?;
     let b = o.word("two domain names")?;
     if a == b {
