@@ -71,6 +71,148 @@ fn adds_parts_and_nets_by_pin_name() {
 }
 
 #[test]
+fn add_takes_a_ref_and_symbol_with_no_value() {
+    let d = dir("novalue");
+    std::fs::write(d.join("t.sch.toml"), "name = \"t\"\n").unwrap();
+    edit(&d, &["sch", "t", "add", "R7", "R", "--footprint", "R_0402_1005Metric"]);
+    let text = sch(&d, "t.sch.toml");
+    assert!(text.contains("ref = \"R7\""), "{text}");
+    assert!(!text.contains("value"), "{text}");
+}
+
+#[test]
+fn a_batch_error_names_the_line_it_is_on() {
+    let d = dir("lineno");
+    std::fs::write(d.join("t.sch.toml"), "name = \"t\"\n").unwrap();
+    for bad in ["add R2 nothing", "net A R9.1", "add R2 R --rotation", "net A \"R1.1"] {
+        std::fs::write(d.join("cmds"), format!("# parts\nadd R1 R 1k\n{bad}\n")).unwrap();
+        let (_, err, ok) = run(&d, &["edit", "sch", "t", "cmds"]);
+        assert!(!ok && err.contains("line 3: "), "{bad}: {err}");
+    }
+}
+
+const TWO_LAYER: &str = "fab = \"jlcpcb\"\n[outline]\nsize = [30, 20]\n[stackup]\npreset = \"jlcpcb-2l-1.6mm\"\n\
+     [[netclasses]]\nname = \"Default\"\ntrack_width = \"0.2mm\"\nclearance = \"0.15mm\"\n";
+
+#[test]
+fn a_new_layout_takes_the_only_board_and_schematic_as_check_does() {
+    let d = dir("onlyrefs");
+    std::fs::write(d.join("b.board.toml"), format!("name = \"b\"\n{TWO_LAYER}")).unwrap();
+    std::fs::write(d.join("t.sch.toml"), "name = \"t\"\n").unwrap();
+    std::fs::write(d.join("l.pcb.toml"), "name = \"l\"\n").unwrap();
+    edit(&d, &["sch", "t", "add", "R1", "R", "1k", "--footprint", "R_0402_1005Metric"]);
+    edit(&d, &["sch", "t", "net", "A", "R1.1"]);
+    edit(&d, &["sch", "t", "nc", "R1.2"]);
+    let (out, _, _) = run(&d, &["edit", "pcb", "l", "place", "R1", "5,5"]);
+    assert!(out.contains("R1 placed at 5,5"), "{out}");
+    run(&d, &["silk", "l"]);
+    edit(&d, &["pcb", "l", "zone", "A", "--layers", "B.Cu"]);
+
+    std::fs::write(d.join("c.board.toml"), format!("name = \"c\"\n{TWO_LAYER}")).unwrap();
+    std::fs::write(d.join("u.sch.toml"), "name = \"u\"\n").unwrap();
+    let (_, err, ok) = run(&d, &["edit", "pcb", "l", "zone", "A", "--layers", "F.Cu"]);
+    assert!(!ok && err.contains("agentee edit pcb l schematic NAME"), "{err}");
+    run(&d, &["edit", "pcb", "l", "schematic", "t"]);
+    let (_, err, ok) = run(&d, &["edit", "pcb", "l", "zone", "A", "--layers", "F.Cu"]);
+    assert!(!ok && err.contains("agentee edit pcb l board NAME"), "{err}");
+    edit(&d, &["pcb", "l", "board", "b"]);
+}
+
+#[test]
+fn added_parts_do_not_land_on_each_other() {
+    let d = dir("spacing");
+    std::fs::write(d.join("t.sch.toml"), "name = \"t\"\n").unwrap();
+    let side = |first: u32| {
+        (first..first + 8)
+            .map(|n| format!("{{ number = \"{n}\", name = \"P{n}\", type = \"passive\" }}"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    std::fs::write(
+        d.join("symbols/BIG.sym.toml"),
+        format!(
+            "name = \"BIG\"\nreference = \"U\"\n[[bodies]]\nleft = [{}]\nright = [{}]\n",
+            side(1),
+            side(9)
+        ),
+    )
+    .unwrap();
+    let mut out = String::new();
+    for (r, s) in [("R1", "R"), ("U1", "BIG"), ("U2", "BIG"), ("C1", "C")] {
+        out = edit(&d, &["sch", "t", "add", r, s]);
+    }
+    assert!(!out.contains("body overlaps"), "{out}\n{}", sch(&d, "t.sch.toml"));
+}
+
+#[test]
+fn unrouted_names_the_pads_narrower_than_the_class_track_and_the_fix() {
+    let d = dir("neck");
+    let wide = TWO_LAYER.replace("track_width = \"0.2mm\"", "track_width = \"1mm\"");
+    std::fs::write(d.join("b.board.toml"), format!("name = \"b\"\n{wide}")).unwrap();
+    std::fs::write(d.join("t.sch.toml"), "name = \"t\"\n").unwrap();
+    std::fs::write(d.join("l.pcb.toml"), "name = \"l\"\n").unwrap();
+    for r in ["R1", "R2", "R3"] {
+        edit(&d, &["sch", "t", "add", r, "R", "--footprint", "R_0402_1005Metric"]);
+    }
+    edit(&d, &["sch", "t", "net", "A", "R1.1", "R2.1", "R3.1"]);
+    edit(&d, &["sch", "t", "nc", "R1.2", "R2.2", "R3.2"]);
+    for (r, at) in [("R1", "5,5"), ("R2", "10,5"), ("R3", "20,15")] {
+        run(&d, &["edit", "pcb", "l", "place", r, at]);
+    }
+    let (before, _, _) = run(&d, &["check"]);
+    assert!(before.contains("[unrouted]") && !before.contains("neckdown"), "{before}");
+    run(&d, &["edit", "pcb", "l", "track", "A", "F.Cu", "4.49,5", "9.49,5"]);
+    let (after, _, _) = run(&d, &["check"]);
+    assert!(after.contains("R3.1 is narrower than the 1 mm track of class Default"), "{after}");
+    assert!(after.contains("agentee edit board b class Default --neckdown 2mm"), "{after}");
+}
+
+#[test]
+fn warnings_from_a_first_board_say_what_to_do_next() {
+    let d = dir("nextstep");
+    let fp = d.join("footprints/R_0402_1005Metric.fp.toml");
+    let thin = std::fs::read_to_string(&fp).unwrap()
+        + "\n[[graphics]]\nkind = \"line\"\nstart = [0.0, 1.0]\nend = [1.0, 1.0]\nwidth = 0.12\nlayer = \"F.SilkS\"\n";
+    std::fs::write(&fp, thin).unwrap();
+    std::fs::write(d.join("b.board.toml"), format!("name = \"b\"\n{TWO_LAYER}")).unwrap();
+    std::fs::write(d.join("t.sch.toml"), "name = \"t\"\n").unwrap();
+    std::fs::write(d.join("l.pcb.toml"), "name = \"l\"\n").unwrap();
+    for r in ["R1", "R2"] {
+        edit(
+            &d,
+            &["sch", "t", "add", r, "R", "--footprint", "R_0402_1005Metric", "--at", "5.08,5.08"],
+        );
+    }
+    let (check, _, _) = run(&d, &["check"]);
+    assert!(check.contains("set `width = 0.15` or more on those [[graphics]]"), "{check}");
+    assert!(check.contains("agentee edit sch t move R1 X,Y"), "{check}");
+    assert!(check.contains("`agentee edit pcb l place R1 X,Y`"), "{check}");
+    let (_, err, ok) = run(&d, &["edit", "sch", "t", "nc", "R1.1"]);
+    assert!(!err.contains("--flag"), "{err} {ok}");
+    let (_, err, _) = run(&d, &["edit", "pcb", "l", "board", "b", "c"]);
+    assert!(err.contains("`c` is one word too many") && err.contains("help"), "{err}");
+    let (out, _, _) = run(&d, &["edit", "sch", "t", "note", "x"]);
+    assert!(out.contains("`agentee check` lists them"), "{out}");
+}
+
+#[test]
+fn layout_names_the_unrouted_pads_it_leaves() {
+    let d = dir("layoutopen");
+    std::fs::write(d.join("b.board.toml"), format!("name = \"b\"\n{TWO_LAYER}")).unwrap();
+    std::fs::write(d.join("t.sch.toml"), "name = \"t\"\n").unwrap();
+    std::fs::write(d.join("l.pcb.toml"), "name = \"l\"\n").unwrap();
+    for r in ["R1", "R2"] {
+        edit(&d, &["sch", "t", "add", r, "R", "--footprint", "R_0402_1005Metric"]);
+    }
+    edit(&d, &["sch", "t", "net", "A", "R1.1", "R2.1"]);
+    edit(&d, &["sch", "t", "nc", "R1.2", "R2.2"]);
+    let (out, err, ok) = run(&d, &["layout", "l", "--to", "place", "--dry-run"]);
+    assert!(ok && out.contains("net A: [unrouted] 1 unrouted: "), "{out}{err}");
+    let (out, err, _) = run(&d, &["layout", "l", "--dry-run"]);
+    assert!(!out.contains("[unrouted]"), "{out}{err}");
+}
+
+#[test]
 fn pin_names_resolve_to_numbers() {
     let d = dir("pinnames");
     std::fs::write(d.join("t.sch.toml"), "name = \"t\"\n").unwrap();

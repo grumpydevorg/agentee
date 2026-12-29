@@ -1418,6 +1418,9 @@ fn run(cli: Cli) -> Result<bool, String> {
                 }
                 print!("{}", r["score_table"].as_str().unwrap_or(""));
                 print!("{}", r["time_table"].as_str().unwrap_or(""));
+                for u in r["unrouted"].as_array().into_iter().flatten() {
+                    println!("{}", u.as_str().unwrap_or(""));
+                }
             }
             Ok(true)
         }

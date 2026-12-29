@@ -26,6 +26,13 @@ All notable changes to agentee are listed here. The format follows
 - `agentee view` runs one job at a time and takes no edits while the placer or the layout engine works out a new layout.
 
 ### Fixed
+- `edit sch add REF SYMBOL` works without a value, and new parts no longer land on top of large
+  symbols. A batch error names its line.
+- `edit pcb` takes the only board and schematic as `check` does, and `board` and `schematic` can
+  be set when there are several.
+- Unrouted pads, dropped routes, unplaced parts, overlapping symbols and thin silk now say what
+  to change.
+- `layout` lists the connections it left open, naming the pads.
 - `route --nets '*' --reroute` no longer deletes the tracks and vias of plane nets, which it does not route again.
 - `route --reroute` no longer deletes the old tracks and vias when it stops with an error, as with a mistyped via name.
 - `check` reports schematics that include each other in a loop; the parts of one were left out in silence.

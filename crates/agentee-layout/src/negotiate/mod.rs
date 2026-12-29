@@ -69,7 +69,9 @@ fn net_finished() {
 }
 
 const DEAD: &str = "no path within the rules in an earlier round";
-const SEALED: &str = "pad has no legal exit";
+const SEALED: &str = "pad has no legal exit: nothing of this class width and clearance gets out, \
+                      raise the class --neckdown, lower its --track-width or --clearance, or move \
+                      the parts beside the pad";
 use soft::{Copper, Footprint, Piece, Soft};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::time::Instant;

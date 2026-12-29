@@ -189,8 +189,9 @@ agentee new sim NAME --kind circuit # an analog circuit sim of the schematic
 agentee check
 ```
 
-The schematic and layout starters are only a `name`. Add `board = "NAME"` to the schematic and
-`board` plus `schematic` to the layout before anything else.
+The schematic and layout starters are only a `name`. With one board and one schematic nothing
+needs adding. With more, put `board = "NAME"` in the schematic and run `agentee edit pcb NAME
+board B` and `agentee edit pcb NAME schematic S` before anything else.
 
 Past a few dozen parts, give each section its own schematic (power, MCU, RF, ...) and list them
 in a top schematic with `sheets = [...]`; the layout places the top one. Nets join across sheets
@@ -260,6 +261,8 @@ Go round this loop until check has no errors:
    - Unrouted nets in one crowded area: lock the parts that came out well and widen the search,
      `--search 40 --keep 8`.
    - No placement routes: the board is too small, `agentee fit NAME --strategy balanced --write`.
+   - A pad with no legal exit (a wide class on a fine pitch part): let the track stay thin for
+     longer, `agentee edit board NAME class Power --neckdown 2mm`, or lower the class width.
    - Too many vias or detours: give `[engine.search]` knobs to branch on,
      `knobs = { "detail.via_cost" = ["1mm", "3mm"] }`.
 5. **Finish what is left by hand**, once only a few connections are open: the tools below, then

@@ -545,7 +545,13 @@ impl Schematic {
             }
             for (j, q) in self.parts.iter().enumerate().skip(i + 1) {
                 if p.body_bounds().overlaps(&q.body_bounds()) {
-                    d.warn(&at, format!("body overlaps {} (parts[{j}])", q.reference));
+                    d.warn(
+                        &at,
+                        format!(
+                            "body overlaps {} (parts[{j}]), move one with `agentee edit sch {} move {} X,Y`",
+                            q.reference, self.name, p.reference
+                        ),
+                    );
                 }
             }
         }

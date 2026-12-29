@@ -1,5 +1,6 @@
 use super::*;
 use agentee_core::schematic::GRID_MM;
+use agentee_core::symbol::Symbol;
 use serde_json::json;
 
 pub const COMMANDS: &[&str] =
@@ -103,17 +104,53 @@ fn next_ref(doc: &DocumentMut, symbol: &str) -> String {
     format!("{prefix}{}", (1..).find(|n| !used.contains(n)).unwrap_or(1))
 }
 
-fn place(doc: &DocumentMut) -> [f64; 2] {
-    let mut bounds = agentee_core::graphic::Bounds::EMPTY;
+fn place(s: &Session, doc: &DocumentMut, new: &Symbol, unit: u32) -> [f64; 2] {
+    let mut right = f64::MIN;
+    let mut top = f64::MAX;
     for t in doc.get("parts").and_then(|v| v.as_array_of_tables()).into_iter().flatten() {
-        if let Some(at) = table_point(t, "at") {
-            bounds.add(at);
+        let Some(at) = table_point(t, "at") else { continue };
+        let mut reach = at[0];
+        if let Some(sym) = text(t, "symbol").and_then(|n| s.symbol(&n).ok()) {
+            let unit = t.get("unit").and_then(|v| v.as_integer()).unwrap_or(1) as u32;
+            let rotation =
+                t.get("rotation").and_then(|v| v.as_float().or(v.as_integer().map(|i| i as f64)));
+            let mirror = t.get("mirror").and_then(|v| v.as_bool()).unwrap_or(false);
+            let b = extent(sym, at, unit, rotation.unwrap_or(0.0), mirror);
+            reach = reach.max(b.max[0]);
         }
+        right = right.max(reach);
+        top = top.min(at[1]);
     }
-    if bounds.is_empty() {
+    if right == f64::MIN {
         return [round(GRID_MM * 4.0), 0.0];
     }
-    [round(bounds.max[0] + GRID_MM * 4.0), round(bounds.min[1])]
+    let b = extent(new, [0.0, 0.0], unit, 0.0, false);
+    let left = if b.is_empty() { 0.0 } else { b.min[0].min(0.0) };
+    let x = ((right - left) / GRID_MM + 4.0 - 1e-6).ceil() * GRID_MM;
+    [round(x), round(top)]
+}
+
+fn extent(
+    symbol: &Symbol,
+    at: [f64; 2],
+    unit: u32,
+    rotation: f64,
+    mirror: bool,
+) -> agentee_core::graphic::Bounds {
+    agentee_core::schematic::Part {
+        reference: String::new(),
+        value: String::new(),
+        footprint: None,
+        at: agentee_core::units::Point::mm(at[0], at[1]),
+        rotation,
+        mirror,
+        unit,
+        dnp: false,
+        fields: Default::default(),
+        symbol: symbol.clone(),
+        symbol_name: String::new(),
+    }
+    .bounds()
 }
 
 fn round(v: f64) -> f64 {
@@ -158,7 +195,10 @@ fn add(s: &mut Session, path: &Path, mut o: Opts) -> Result<Report, String> {
                     "`{first}` looks like a value; `add` wants REF SYMBOL [VALUE]"
                 ));
             }
-            let value = o.word("a value, or --value")?;
+            let value = match o.pos.is_empty() {
+                true => o.take("value").unwrap_or_default(),
+                false => o.pos.remove(0),
+            };
             (first, second, value)
         }
     };
@@ -186,7 +226,11 @@ fn add(s: &mut Session, path: &Path, mut o: Opts) -> Result<Report, String> {
             return Err(format!("`{reference}` is a `{other}` here, not a `{}`", sym.name));
         }
     }
-    let at = o.at("at")?.unwrap_or_else(|| tv(point_value(place(doc))));
+    let new_unit = match unit.as_deref() {
+        Some(u) => unit_number(u)? as u32,
+        None => 1,
+    };
+    let at = o.at("at")?.unwrap_or_else(|| tv(point_value(place(s, doc, &sym, new_unit))));
     let (at, snapped) = grid_point(&at);
     let rotation = o.typed("rotation")?;
     let mirror = o.flag("mirror");
