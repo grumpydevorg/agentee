@@ -902,7 +902,7 @@ fn pad_access(
             let mut vias = 0;
             for &l in &p.layers {
                 if rule.track[l] || !entry.is_empty() {
-                    exits += ctx.necks(&p, l).len();
+                    exits += ctx.necks(&p, l, false, 0.0).len();
                 }
                 vias += ctx
                     .stubs(&p, l, false, opts.via_cost, 0.0)
@@ -2502,13 +2502,12 @@ fn search_piece(
                         };
                         let mut found: Vec<(Access, Vec<usize>)> = Vec::new();
                         if (!any || wide) && (rule.track[l] || !entry.is_empty()) {
-                            for nk in ctx.necks(&pad, l) {
+                            for (nk, cost) in ctx.necks(&pad, l, hard, pres) {
                                 let (x, y) = grid.cell(nk.to);
                                 if !grid.inside(x, y) || !win.contains(x as usize, y as usize) {
                                     continue;
                                 }
                                 let i3 = grid.idx(l, x as usize, y as usize);
-                                let cost = geom::dist(nk.from, nk.to) as f32;
                                 found.push((Access { neck: Some(nk), via: None, cost }, vec![i3]));
                             }
                         }
@@ -2642,6 +2641,7 @@ fn search_piece(
             outside: env.opts.corridor_cost as f32,
             gain: env.opts.prefer_gain as f32,
             own: &st.own,
+            access: &access,
             holes: &holes,
             old: env.jacobi.then_some(st.fp.as_ref()).flatten(),
             partner,
