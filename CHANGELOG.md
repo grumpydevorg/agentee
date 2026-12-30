@@ -6,6 +6,13 @@ All notable changes to agentee are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-30
+
+### Changed
+
+- `route` goes on up to four more times when at most eight connections are left over, and keeps the
+  best result. Such a run takes longer.
+
 ### Fixed
 
 - `edit sch add REF SYMBOL` works without a value, and new parts no longer land on top of large
@@ -15,6 +22,8 @@ All notable changes to agentee are listed here. The format follows
 - Unrouted pads, dropped routes, unplaced parts, overlapping symbols and thin silk now say what
   to change.
 - `layout` lists the connections it left open, naming the pads.
+- `route` and `layout` no longer leave a small pad open because a track of another net lies across
+  its only way out; that track moves.
 
 ## [0.6.0] - 2026-12-28
 
@@ -211,7 +220,8 @@ First release.
 - An MCP server and an agent skill.
 - Demo, LNA, HDI and HackRF Pro examples.
 
-[Unreleased]: https://github.com/v0l/agentee/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/v0l/agentee/compare/v0.6.1...HEAD
+[0.6.1]: https://github.com/v0l/agentee/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/v0l/agentee/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/v0l/agentee/compare/v0.4.1...v0.5.0
 [0.4.1]: https://github.com/v0l/agentee/compare/v0.4.0...v0.4.1
