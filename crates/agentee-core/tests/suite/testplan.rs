@@ -1,5 +1,8 @@
 use agentee_core::Project;
-use agentee_core::testplan::{self, Expect, FIRMWARE, Models, Plan, Verdict};
+use agentee_core::testplan::{
+    self, BoardResult, Comparison, Expect, FIRMWARE, Limits, Measurements, Models, Outcome, Plan,
+    Verdict,
+};
 use std::path::Path;
 
 const FIXED: &str = "name = \"LDO33\"\nreference = \"U\"\ndatasheet = \"ldo33.pdf\"\n\
@@ -397,29 +400,38 @@ fn thresholds_case(tag: &str) -> Plan {
     plan(&c)
 }
 
-fn verdict(p: &Plan, r: &str, v: Option<f64>) -> (Verdict, Option<String>, f64) {
-    let c = p.compare(&[(r.to_string(), v)]);
-    let row = c.rows.into_iter().find(|x| x.reference == r).unwrap();
-    (row.verdict, row.level, row.off_by)
+fn verdict(p: &Plan, r: &str, v: f64) -> Verdict {
+    verdict_in(&p.compare(&measured(&[(r, v)])), r)
+}
+
+fn verdict_in(c: &Comparison, r: &str) -> Verdict {
+    c.rows.iter().find(|x| x.reference == r).unwrap().verdict()
+}
+
+fn off_by(c: &Comparison, r: &str) -> f64 {
+    match &c.rows.iter().find(|x| x.reference == r).unwrap().outcome {
+        Outcome::Measured { value, limits } => limits.off_by(*value),
+        o => panic!("{r}: {o:?}"),
+    }
 }
 
 #[test]
 fn measure_compare_accepts_a_valid_high_and_low_logic_level() {
     let p = thresholds_case("cmp-valid");
-    assert_eq!(verdict(&p, "TP12", Some(3.3)).0, Verdict::Pass);
-    assert_eq!(verdict(&p, "TP12", Some(3.3)).1.as_deref(), Some("high"));
-    assert_eq!(verdict(&p, "TP12", Some(0.2)).0, Verdict::Pass);
-    assert_eq!(verdict(&p, "TP12", Some(0.2)).1.as_deref(), Some("low"));
+    for (v, level) in [(3.3, "reads high"), (0.2, "reads low")] {
+        let c = p.compare(&measured(&[("TP12", v)]));
+        assert_eq!(verdict_in(&c, "TP12"), Verdict::Pass);
+        assert!(c.to_text().contains(level), "{}", c.to_text());
+    }
 }
 
 #[test]
 fn measure_compare_fails_a_logic_level_in_the_forbidden_band() {
     let p = thresholds_case("cmp-band");
-    let (v, level, off) = verdict(&p, "TP12", Some(1.5));
-    assert_eq!(v, Verdict::Fail);
-    assert_eq!(level.as_deref(), Some("forbidden"));
-    assert!((off - (-0.5)).abs() < 1e-9, "{off}");
-    let text = p.compare(&[("TP12".into(), Some(1.5))]).to_text();
+    let c = p.compare(&measured(&[("TP12", 1.5)]));
+    assert_eq!(verdict_in(&c, "TP12"), Verdict::Fail);
+    assert!((off_by(&c, "TP12") - (-0.5)).abs() < 1e-9, "{}", off_by(&c, "TP12"));
+    let text = c.to_text();
     assert!(text.contains("FAIL TP12") && text.contains("forbidden band"), "{text}");
 }
 
@@ -427,18 +439,15 @@ fn measure_compare_fails_a_logic_level_in_the_forbidden_band() {
 fn measure_compare_skips_a_firmware_row() {
     let p = plan(&rich("cmp-fw", ""));
     assert_eq!(row(&p, "TP7").expect, Expect::Unknown(FIRMWARE.into()));
-    let c = p.compare(&[("TP7".into(), Some(3.3))]);
-    assert_eq!(
-        c.rows.iter().find(|r| r.reference == "TP7").unwrap().verdict,
-        Verdict::NoExpectation
-    );
-    assert!(c.ok());
+    let c = p.compare(&measured(&[("TP7", 3.3)]));
+    assert_eq!(verdict_in(&c, "TP7"), Verdict::NoExpectation);
+    assert_eq!(c.result(), BoardResult::Incomplete);
 }
 
 #[test]
 fn a_logic_row_without_thresholds_is_not_compared() {
     let p = plan(&rich("cmp-pull", ""));
-    assert_eq!(verdict(&p, "TP6", Some(1.0)).0, Verdict::NoExpectation);
+    assert_eq!(verdict(&p, "TP6", 1.0), Verdict::NoExpectation);
 }
 
 #[test]
@@ -577,29 +586,73 @@ fn bench_plan() -> Plan {
     testplan::build(&p.schematics[0].item, None, p.boards.first().map(|b| &b.item))
 }
 
-fn measured(rows: &[(&str, f64)]) -> Vec<(String, Option<f64>)> {
-    rows.iter().map(|(r, v)| (r.to_string(), Some(*v))).collect()
+fn measured(rows: &[(&str, f64)]) -> Measurements {
+    let mut m = Measurements::default();
+    for (r, v) in rows {
+        m.add(r, *v).unwrap();
+    }
+    m
 }
 
 #[test]
 fn all_readings_in_range_pass() {
     let plan = bench_plan();
     let c = plan.compare(&measured(&[("TP1", 3.3), ("TP3", 0.0)]));
-    assert_eq!(c.failed(), 0, "{}", c.to_text());
-    assert!(c.ok());
-    assert_eq!(c.passed(), 2);
+    assert_eq!(c.count(Verdict::Fail), 0, "{}", c.to_text());
+    assert_eq!(c.count(Verdict::Pass), 2);
+}
+
+#[test]
+fn a_board_passes_only_when_every_limit_was_measured() {
+    let plan = bench_plan();
+    let all: Vec<(&str, f64)> = plan
+        .rows
+        .iter()
+        .filter_map(|r| match r.expect.limits()? {
+            Limits::Range { min, max, .. } => Some((r.reference.as_str(), (min + max) / 2.0)),
+            Limits::Levels { vih, .. } => Some((r.reference.as_str(), vih)),
+        })
+        .collect();
+    assert!(all.len() > 2 && all.len() < plan.rows.len(), "{all:?}");
+    let result = |rows: &[(&str, f64)]| {
+        let c = plan.compare(&measured(rows));
+        (c.result(), c.summary())
+    };
+    let (passed, text) = result(&all);
+    assert_eq!(passed, BoardResult::Passed, "{text}");
+    assert!(text.starts_with("passed: "), "{text}");
+    for rows in [&all[1..], &[]] {
+        let (r, text) = result(rows);
+        assert_eq!(r, BoardResult::Incomplete, "{text}");
+        assert!(text.starts_with("incomplete: "), "{text}");
+    }
+    let csv: String = plan
+        .to_csv()
+        .lines()
+        .map(|l| {
+            let of = |(r, _): &&(&str, f64)| l.split(',').nth(1) == Some(*r);
+            let value = all.iter().find(of).map(|(_, v)| v.to_string()).unwrap_or_default();
+            format!("{l}{value}\n")
+        })
+        .collect();
+    let filled = plan.compare(&Measurements::parse(&csv).unwrap());
+    assert_eq!(filled.result(), BoardResult::Passed, "{}", filled.to_text());
+    let mut bad = all[1..].to_vec();
+    bad[0].1 += 1000.0;
+    assert_eq!(result(&bad).0, BoardResult::Failed);
+    let mut other = all.clone();
+    other.push(("TP99", 1.0));
+    assert_eq!(result(&other).0, BoardResult::Failed);
 }
 
 #[test]
 fn one_reading_out_of_range_reports_that_pad_and_the_difference() {
     let plan = bench_plan();
     let c = plan.compare(&measured(&[("TP1", 3.5), ("TP3", 0.0)]));
-    assert_eq!(c.failed(), 1);
-    assert!(!c.ok());
-    let bad = c.rows.iter().find(|r| r.reference == "TP1").unwrap();
-    assert_eq!(bad.verdict, testplan::Verdict::Fail);
-    assert!((bad.off_by - 0.134).abs() < 1e-9, "{}", bad.off_by);
-    assert!((bad.from_nominal.unwrap() - 0.2).abs() < 1e-9);
+    assert_eq!(c.count(Verdict::Fail), 1);
+    assert_eq!(c.result(), BoardResult::Failed);
+    assert_eq!(verdict_in(&c, "TP1"), Verdict::Fail);
+    assert!((off_by(&c, "TP1") - 0.134).abs() < 1e-9, "{}", off_by(&c, "TP1"));
     let text = c.to_text();
     assert!(text.contains("FAIL TP1") && text.contains("0.134 V above"), "{text}");
     assert!(!text.contains("FAIL TP3"), "{text}");
@@ -609,26 +662,44 @@ fn one_reading_out_of_range_reports_that_pad_and_the_difference() {
 fn a_reading_below_the_range_is_negative_and_unknown_pads_are_skipped() {
     let plan = bench_plan();
     let c = plan.compare(&measured(&[("TP1", 3.0), ("TP9", 1.0)]));
-    let bad = c.rows.iter().find(|r| r.reference == "TP1").unwrap();
-    assert!(bad.off_by < 0.0);
+    assert!(off_by(&c, "TP1") < 0.0);
     assert_eq!(c.unmatched, ["TP9"]);
     assert!(c.to_text().contains("below"));
 }
 
 #[test]
 fn the_measured_csv_reads_the_ref_and_measured_columns() {
-    let rows = testplan::parse_measured("order,ref,measured\n1,TP1,3.31\n2,\"TP2\",\n").unwrap();
-    assert_eq!(rows, [("TP1".to_string(), Some(3.31)), ("TP2".to_string(), None)]);
-    assert!(testplan::parse_measured("ref,measured\nTP1,abc\n").is_err());
-    assert!(testplan::parse_measured("ref,volts\n").is_err());
+    let rows = Measurements::parse("order,ref,measured\n1,TP1,3.31\n2,\"TP2\",\n").unwrap();
+    assert_eq!(rows, measured(&[("TP1", 3.31)]));
+    assert!(Measurements::parse("ref,measured\nTP1,abc\n").is_err());
+    assert!(Measurements::parse("ref,volts\n").is_err());
+}
+
+#[test]
+fn a_test_point_has_one_value() {
+    let m = Measurements::parse("ref,measured\nTP1,9\nTP1,\n").unwrap();
+    assert_eq!(m, measured(&[("TP1", 9.0)]), "a blank row takes nothing back");
+    let e = Measurements::parse("ref,measured\nTP1,9\n\ntp1,3.3\n").unwrap_err();
+    assert!(e.starts_with("line 4: ") && e.contains("two values"), "{e}");
+}
+
+#[test]
+fn a_decimal_comma_is_not_read_as_zero() {
+    let e = Measurements::parse("ref,measured\nTP3,0,5\n").unwrap_err();
+    assert!(e.starts_with("line 2: TP3") && e.contains("point"), "{e}");
+    let quoted = Measurements::parse("ref,measured\nTP3,\"0,5\"\n").unwrap_err();
+    assert!(quoted.contains("not a number"), "{quoted}");
+    let spare = Measurements::parse("ref,measured\nTP3,0.5,,\n").unwrap();
+    assert_eq!(spare, measured(&[("TP3", 0.5)]));
 }
 
 #[test]
 fn a_measured_value_that_is_no_finite_number_is_refused() {
     for raw in ["nan", "NaN", "-nan", "inf", "-inf", "infinity", "1e999"] {
-        let e = testplan::parse_measured(&format!("ref,measured\nTP1,{raw}\n")).unwrap_err();
-        assert!(e.contains(raw) && e.contains("TP1"), "{e}");
+        let e = Measurements::parse(&format!("ref,measured\nTP1,{raw}\n")).unwrap_err();
+        assert!(e.starts_with("line 2: ") && e.contains("TP1 is not a number"), "{e}");
     }
+    assert!(Measurements::default().add("TP1", f64::NAN).is_err());
 }
 
 #[test]
@@ -637,8 +708,7 @@ fn a_reading_passes_only_from_the_lower_to_the_upper_limit() {
     let r = reading(&plan, "TP1");
     let of = |v: f64| {
         let c = plan.compare(&measured(&[("TP1", v)]));
-        let row = c.rows.iter().find(|r| r.reference == "TP1").unwrap();
-        (row.verdict.clone(), c.to_text())
+        (verdict_in(&c, "TP1"), c.to_text())
     };
     assert_eq!(of(r.min).0, Verdict::Pass);
     assert_eq!(of(r.max).0, Verdict::Pass);
@@ -648,7 +718,6 @@ fn a_reading_passes_only_from_the_lower_to_the_upper_limit() {
     let (under, text) = of(r.min - 1e-7);
     assert_eq!(under, Verdict::Fail);
     assert!(text.contains("below") && !text.contains(" is 0 V"), "{text}");
-    assert_eq!(of(f64::NAN).0, Verdict::Fail);
 }
 
 #[test]
@@ -658,5 +727,5 @@ fn a_limit_that_is_no_number_does_not_pass() {
     let Expect::Reading(r) = &mut row.expect else { panic!("{row:?}") };
     r.max = f64::NAN;
     let plan = Plan::parse(&plan.to_toml().unwrap()).unwrap();
-    assert_eq!(verdict(&plan, "TP1", Some(3.3)).0, Verdict::Fail);
+    assert_eq!(verdict(&plan, "TP1", 3.3), Verdict::Fail);
 }

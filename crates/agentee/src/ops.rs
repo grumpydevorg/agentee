@@ -2837,7 +2837,15 @@ pub fn testplan_measured(
     let src = std::fs::read_to_string(&path)
         .map_err(|e| format!("{}: {e}; run `agentee testplan {name}` first", path.display()))?;
     let plan = tp::Plan::parse(&src).map_err(|e| format!("{}: {e}", path.display()))?;
+    if plan.is_stale(&entry.item) {
+        return Err(format!(
+            "{}: the schematic changed since the test plan was generated; run `agentee testplan {name}` first",
+            path.display()
+        ));
+    }
     let csv =
         std::fs::read_to_string(measured).map_err(|e| format!("{}: {e}", measured.display()))?;
-    Ok(plan.compare(&tp::parse_measured(&csv)?))
+    let readings =
+        tp::Measurements::parse(&csv).map_err(|e| format!("{}: {e}", measured.display()))?;
+    Ok(plan.compare(&readings))
 }

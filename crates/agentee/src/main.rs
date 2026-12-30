@@ -1381,7 +1381,7 @@ fn run(cli: Cli) -> Result<bool, String> {
             let _ = (md, csv);
             let c = ops::testplan_measured(&project, &name, &file)?;
             print!("{}", c.to_text());
-            Ok(c.ok())
+            Ok(c.result() != agentee_core::testplan::BoardResult::Failed)
         }
         Cmd::Testplan { name, project, md, csv, measured: None } => {
             let format = if md {

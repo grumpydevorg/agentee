@@ -1749,7 +1749,7 @@ impl Plan {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Verdict {
     Pass,
     Fail,
@@ -1757,18 +1757,111 @@ pub enum Verdict {
     NotMeasured,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub enum Limits {
+    Range { unit: String, min: f64, max: f64 },
+    Levels { vil: f64, vih: f64 },
+}
+
+impl Limits {
+    pub fn allow(&self, v: f64) -> bool {
+        match *self {
+            Limits::Range { min, max, .. } => v >= min && v <= max,
+            Limits::Levels { vil, vih } => v <= vil || v >= vih,
+        }
+    }
+
+    pub fn off_by(&self, v: f64) -> f64 {
+        match *self {
+            _ if self.allow(v) => 0.0,
+            Limits::Range { min, .. } if v < min => v - min,
+            Limits::Range { max, .. } => v - max,
+            Limits::Levels { vil, vih } if vih - v <= v - vil => v - vih,
+            Limits::Levels { vil, .. } => v - vil,
+        }
+    }
+
+    fn text(&self, v: f64) -> String {
+        let off = self.off_by(v);
+        match self {
+            Limits::Range { unit, min, max } if self.allow(v) => {
+                format!("{v} {unit} within {min} to {max}")
+            }
+            Limits::Range { unit, min, max } => format!(
+                "{v} {unit} is {} {unit} {} the {min} to {max} range",
+                distance(off),
+                if off > 0.0 { "above" } else { "below" },
+            ),
+            Limits::Levels { vil, vih } if self.allow(v) => format!(
+                "{v} V reads {} (low <= {vil} V, high >= {vih} V)",
+                if v >= *vih { "high" } else { "low" },
+            ),
+            Limits::Levels { vil, vih } => format!(
+                "{v} V is in the forbidden band between {vil} V and {vih} V, {} V from the nearest threshold",
+                distance(off)
+            ),
+        }
+    }
+}
+
+impl Expect {
+    pub fn limits(&self) -> Option<Limits> {
+        match self {
+            Expect::Unknown(_) => None,
+            Expect::Logic(l) => l.thresholds().map(|(vil, vih)| Limits::Levels { vil, vih }),
+            Expect::Reading(x) => {
+                Some(Limits::Range { unit: x.unit.clone(), min: x.min, max: x.max })
+            }
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Outcome {
+    NoExpectation { measured: Option<f64> },
+    NotMeasured,
+    Measured { value: f64, limits: Limits },
+}
+
 #[derive(Clone, Debug)]
 pub struct Compared {
     pub reference: String,
     pub net: String,
-    pub verdict: Verdict,
-    pub measured: Option<f64>,
-    pub unit: String,
-    pub min: f64,
-    pub max: f64,
-    pub off_by: f64,
-    pub from_nominal: Option<f64>,
-    pub level: Option<String>,
+    pub outcome: Outcome,
+}
+
+impl Compared {
+    pub fn verdict(&self) -> Verdict {
+        match &self.outcome {
+            Outcome::NoExpectation { .. } => Verdict::NoExpectation,
+            Outcome::NotMeasured => Verdict::NotMeasured,
+            Outcome::Measured { value, limits } if limits.allow(*value) => Verdict::Pass,
+            Outcome::Measured { .. } => Verdict::Fail,
+        }
+    }
+
+    fn text(&self) -> String {
+        let (word, what) = match &self.outcome {
+            Outcome::NoExpectation { measured: Some(m) } => {
+                ("skip", format!("{m} measured, the plan has no expectation"))
+            }
+            Outcome::NoExpectation { measured: None } => {
+                ("skip", "the plan has no expectation".into())
+            }
+            Outcome::NotMeasured => ("skip", "not measured".into()),
+            Outcome::Measured { value, limits } => {
+                (if limits.allow(*value) { "pass" } else { "FAIL" }, limits.text(*value))
+            }
+        };
+        format!("{word} {} {}: {what}", self.reference, self.net)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum BoardResult {
+    Passed,
+    Incomplete,
+    Failed,
 }
 
 #[derive(Clone, Debug)]
@@ -1778,78 +1871,39 @@ pub struct Comparison {
 }
 
 impl Comparison {
-    pub fn failed(&self) -> usize {
-        self.rows.iter().filter(|r| r.verdict == Verdict::Fail).count()
+    pub fn count(&self, v: Verdict) -> usize {
+        self.rows.iter().filter(|r| r.verdict() == v).count()
     }
 
-    pub fn passed(&self) -> usize {
-        self.rows.iter().filter(|r| r.verdict == Verdict::Pass).count()
-    }
-
-    pub fn ok(&self) -> bool {
-        self.failed() == 0 && self.unmatched.is_empty()
+    pub fn result(&self) -> BoardResult {
+        if self.count(Verdict::Fail) > 0 || !self.unmatched.is_empty() {
+            BoardResult::Failed
+        } else if self.count(Verdict::NotMeasured) > 0 || self.count(Verdict::Pass) == 0 {
+            BoardResult::Incomplete
+        } else {
+            BoardResult::Passed
+        }
     }
 
     pub fn summary(&self) -> String {
-        let count = |v: Verdict| self.rows.iter().filter(|r| r.verdict == v).count();
         format!(
-            "{} pass, {} fail, {} not measured, {} without an expectation",
-            self.passed(),
-            self.failed(),
-            count(Verdict::NotMeasured),
-            count(Verdict::NoExpectation)
+            "{}: {} pass, {} fail, {} not measured, {} without an expectation",
+            match self.result() {
+                BoardResult::Passed => "passed",
+                BoardResult::Incomplete => "incomplete",
+                BoardResult::Failed => "FAILED",
+            },
+            self.count(Verdict::Pass),
+            self.count(Verdict::Fail),
+            self.count(Verdict::NotMeasured),
+            self.count(Verdict::NoExpectation)
         )
     }
 
     pub fn to_text(&self) -> String {
         let mut out = String::new();
         for r in &self.rows {
-            let line = match (&r.verdict, r.measured) {
-                (Verdict::Pass, Some(m)) if r.level.is_some() => format!(
-                    "pass {} {}: {} V reads {} (low <= {} V, high >= {} V)",
-                    r.reference,
-                    r.net,
-                    m,
-                    r.level.as_deref().unwrap_or_default(),
-                    r.min,
-                    r.max
-                ),
-                (Verdict::Fail, Some(m)) if r.level.is_some() => format!(
-                    "FAIL {} {}: {} V is in the forbidden band between {} V and {} V, {} V from the nearest threshold",
-                    r.reference,
-                    r.net,
-                    m,
-                    r.min,
-                    r.max,
-                    distance(r.off_by)
-                ),
-                (Verdict::Pass, Some(m)) => {
-                    format!(
-                        "pass {} {}: {} {} within {} to {}",
-                        r.reference, r.net, m, r.unit, r.min, r.max
-                    )
-                }
-                (Verdict::Fail, Some(m)) => format!(
-                    "FAIL {} {}: {} {} is {} {} {} the {} to {} range",
-                    r.reference,
-                    r.net,
-                    m,
-                    r.unit,
-                    distance(r.off_by),
-                    r.unit,
-                    if r.off_by > 0.0 { "above" } else { "below" },
-                    r.min,
-                    r.max
-                ),
-                (Verdict::NoExpectation, Some(m)) => {
-                    format!(
-                        "skip {} {}: {} measured, the plan has no expectation",
-                        r.reference, r.net, m
-                    )
-                }
-                _ => format!("skip {} {}: not measured", r.reference, r.net),
-            };
-            out += &line;
+            out += &r.text();
             out.push('\n');
         }
         for u in &self.unmatched {
@@ -1885,107 +1939,81 @@ fn split_csv_line(line: &str) -> Vec<String> {
     out
 }
 
-pub fn parse_measured(csv: &str) -> Result<Vec<(String, Option<f64>)>, String> {
-    let mut lines = csv.lines().filter(|l| !l.trim().is_empty());
-    let header = split_csv_line(lines.next().ok_or("the measured file is empty")?);
-    let col = |name: &str| header.iter().position(|h| h.trim().eq_ignore_ascii_case(name));
-    let (Some(r), Some(m)) = (col("ref"), col("measured")) else {
-        return Err("the measured file needs `ref` and `measured` columns in its first line".into());
-    };
-    let mut out = Vec::new();
-    for (i, line) in lines.enumerate() {
-        let cells = split_csv_line(line);
-        let reference = cells.get(r).map(|c| c.trim()).unwrap_or_default();
-        if reference.is_empty() {
-            continue;
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Measurements(Vec<(String, f64)>);
+
+impl Measurements {
+    pub fn add(&mut self, reference: &str, value: f64) -> Result<(), String> {
+        if !value.is_finite() {
+            return Err(format!("`{value}` for {reference} is not a number"));
         }
-        let raw = cells.get(m).map(|c| c.trim()).unwrap_or_default();
-        let value = if raw.is_empty() {
-            None
-        } else {
-            let number = raw.parse::<f64>().ok().filter(|v| v.is_finite());
-            Some(number.ok_or_else(|| {
-                format!("line {}: `{raw}` for {reference} is not a number", i + 2)
-            })?)
-        };
-        out.push((reference.to_string(), value));
+        if let Some(first) = self.of(reference) {
+            return Err(format!(
+                "{reference} has two values, {first} and {value}; keep the one to compare"
+            ));
+        }
+        self.0.push((reference.to_string(), value));
+        Ok(())
     }
-    Ok(out)
+
+    pub fn of(&self, reference: &str) -> Option<f64> {
+        self.0.iter().find(|(r, _)| r.eq_ignore_ascii_case(reference)).map(|(_, v)| *v)
+    }
+
+    pub fn parse(csv: &str) -> Result<Measurements, String> {
+        let mut lines = csv.lines().enumerate().filter(|(_, l)| !l.trim().is_empty());
+        let header = split_csv_line(lines.next().ok_or("the measured file is empty")?.1);
+        let col = |name: &str| header.iter().position(|h| h.trim().eq_ignore_ascii_case(name));
+        let (Some(r), Some(m)) = (col("ref"), col("measured")) else {
+            return Err(
+                "the measured file needs `ref` and `measured` columns in its first line".into()
+            );
+        };
+        let mut out = Measurements::default();
+        for (i, line) in lines {
+            let cells = split_csv_line(line);
+            let cell = |c: usize| cells.get(c).map(|c| c.trim()).unwrap_or_default();
+            let (reference, raw) = (cell(r), cell(m));
+            if reference.is_empty() {
+                continue;
+            }
+            if cells.iter().skip(header.len()).any(|c| !c.trim().is_empty()) {
+                return Err(format!(
+                    "line {}: {reference} has more cells than the first line; is there a comma for a decimal point?",
+                    i + 1
+                ));
+            }
+            if raw.is_empty() {
+                continue;
+            }
+            raw.parse()
+                .map_err(|_| format!("`{raw}` for {reference} is not a number"))
+                .and_then(|v| out.add(reference, v))
+                .map_err(|e| format!("line {}: {e}", i + 1))?;
+        }
+        Ok(out)
+    }
 }
 
 impl Plan {
-    pub fn compare(&self, measured: &[(String, Option<f64>)]) -> Comparison {
+    pub fn compare(&self, measured: &Measurements) -> Comparison {
         let rows = self
             .rows
             .iter()
             .map(|row| {
-                let value = measured
-                    .iter()
-                    .rev()
-                    .find(|(r, _)| r.eq_ignore_ascii_case(&row.reference))
-                    .and_then(|(_, v)| *v);
-                let mut c = Compared {
-                    reference: row.reference.clone(),
-                    net: row.net.clone(),
-                    verdict: Verdict::NotMeasured,
-                    measured: value,
-                    unit: String::new(),
-                    min: 0.0,
-                    max: 0.0,
-                    off_by: 0.0,
-                    from_nominal: None,
-                    level: None,
+                let value = measured.of(&row.reference);
+                let outcome = match (row.expect.limits(), value) {
+                    (None, measured) => Outcome::NoExpectation { measured },
+                    (Some(_), None) => Outcome::NotMeasured,
+                    (Some(limits), Some(value)) => Outcome::Measured { value, limits },
                 };
-                match (&row.expect, value) {
-                    (Expect::Unknown(_), Some(_)) => c.verdict = Verdict::NoExpectation,
-                    (Expect::Logic(l), Some(m)) => match l.thresholds() {
-                        None => c.verdict = Verdict::NoExpectation,
-                        Some((vil, vih)) => {
-                            c.unit = "V".into();
-                            c.min = vil;
-                            c.max = vih;
-                            let (level, verdict) = if m >= vih {
-                                ("high", Verdict::Pass)
-                            } else if m <= vil {
-                                ("low", Verdict::Pass)
-                            } else {
-                                ("forbidden", Verdict::Fail)
-                            };
-                            c.level = Some(level.into());
-                            c.verdict = verdict;
-                            if c.verdict == Verdict::Fail {
-                                c.off_by = if vih - m <= m - vil { m - vih } else { m - vil };
-                            }
-                        }
-                    },
-                    (Expect::Unknown(_), None) | (_, None) => {
-                        if let Expect::Reading(x) = &row.expect {
-                            c.unit = x.unit.clone();
-                            c.min = x.min;
-                            c.max = x.max;
-                        }
-                    }
-                    (Expect::Reading(x), Some(m)) => {
-                        c.unit = x.unit.clone();
-                        c.min = x.min;
-                        c.max = x.max;
-                        c.from_nominal = x.nominal.map(|n| round(m - n));
-                        if m >= x.min && m <= x.max {
-                            c.verdict = Verdict::Pass;
-                        } else {
-                            c.verdict = Verdict::Fail;
-                            c.off_by = if m < x.min { m - x.min } else { m - x.max };
-                        }
-                    }
-                }
-                c
+                Compared { reference: row.reference.clone(), net: row.net.clone(), outcome }
             })
             .collect();
         let unmatched = measured
+            .0
             .iter()
-            .filter(|(r, v)| {
-                v.is_some() && !self.rows.iter().any(|x| x.reference.eq_ignore_ascii_case(r))
-            })
+            .filter(|(r, _)| !self.rows.iter().any(|x| x.reference.eq_ignore_ascii_case(r)))
             .map(|(r, _)| r.clone())
             .collect();
         Comparison { rows, unmatched }

@@ -27,6 +27,8 @@ All notable changes to agentee are listed here. The format follows
 - `check` holds a layout that places a sheet of another design by itself to the electrical checks of
   a whole design, and `fab` refuses it when they find an error.
 - `agentee view` runs one job at a time and takes no edits while the placer or the layout engine works out a new layout.
+- `testplan --measured` says whether the board `passed`, `FAILED` or is `incomplete`. It refuses two
+  values for one test point and a plan older than the schematic.
 
 ### Fixed
 - `edit sch add REF SYMBOL` works without a value, and new parts no longer land on top of large
@@ -98,6 +100,7 @@ All notable changes to agentee are listed here. The format follows
   `layout` has written, now gets the via of its net class.
 - `testplan --measured` no longer passes a reading of `nan`, or one that is over its limit by less
   than the rounding. A value that is no finite number is an error.
+- `testplan --measured` no longer lets a blank row hide the reading before it, or reads `0,5` as 0.
 
 ## [0.6.0] - 2026-12-28
 
