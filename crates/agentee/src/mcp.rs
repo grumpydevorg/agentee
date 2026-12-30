@@ -821,10 +821,18 @@ fn call(root: &Path, name: &str, a: &Value) -> Result<Value, String> {
             };
             let nets = split("nets");
             let old = ops::OldCopper::new(flag(a, "reroute"), flag(a, "allow_worse"));
+            let grid = match a.get("grid") {
+                Some(v) if !v.is_null() => {
+                    serde_json::from_value::<agentee_core::units::Positive>(v.clone())
+                        .map_err(|e| format!("grid: {e}"))?
+                        .to_mm()
+                }
+                _ => 0.05,
+            };
             let opts = agentee_core::route::RouteOptions {
                 nets,
                 layers: split("layers"),
-                grid: a.get("grid").and_then(Value::as_f64).unwrap_or(0.05),
+                grid,
                 via: if a.get("via").is_some_and(Value::is_array) {
                     strings(a, "via")
                 } else {

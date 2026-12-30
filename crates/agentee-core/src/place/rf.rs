@@ -525,13 +525,7 @@ pub fn prune(
     input: &PlaceInput,
 ) -> Vec<Placement> {
     let body = input.board.rules.min_body_to_edge.to_mm();
-    let keepouts: Vec<Vec<P>> = input
-        .spec
-        .keepouts
-        .iter()
-        .map(|k| k.iter().map(|q| q.to_mm()).collect())
-        .filter(|k: &Vec<P>| k.len() >= 3)
-        .collect();
+    let keepouts: Vec<Vec<P>> = input.spec.keepouts.iter().map(crate::units::Area::to_mm).collect();
     let edge = geom::BoardEdge::new(input.outline, input.cutouts);
     let mut kept = Vec::new();
     for p in laid {

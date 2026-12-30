@@ -5,7 +5,7 @@ use crate::geom::{self, P, Transform};
 use crate::graphic::Bounds;
 use crate::rules::Spacing;
 use crate::schematic::{Schematic, UnionFind};
-use crate::units::{Length, Point};
+use crate::units::{Area, Length, Point, Positive};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 
@@ -433,9 +433,9 @@ pub struct StitchFile {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub via: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pitch: Option<Length>,
+    pub pitch: Option<Positive>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub outline: Option<Vec<Point>>,
+    pub outline: Option<Area>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub margin: Option<Length>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -1587,12 +1587,9 @@ impl LayoutFile {
             let (r, drill) = (spec.diameter.to_mm() / 2.0, spec.drill.to_mm());
             let mut candidates: Vec<P> = Vec::new();
             if st.fence.is_empty() {
-                let pitch = st.pitch.map(Length::to_mm).unwrap_or(2.5);
-                let area: Vec<P> = st
-                    .outline
-                    .as_ref()
-                    .map(|o| o.iter().map(|p| p.to_mm()).collect())
-                    .unwrap_or_else(|| outline.clone());
+                let pitch = st.pitch.map(Positive::to_mm).unwrap_or(2.5);
+                let area: Vec<P> =
+                    st.outline.as_ref().map(Area::to_mm).unwrap_or_else(|| outline.clone());
                 let mut b = Bounds::EMPTY;
                 area.iter().for_each(|q| b.add(*q));
                 let start = |k: usize| match st.outline {
@@ -1614,7 +1611,7 @@ impl LayoutFile {
                     y += pitch;
                 }
             } else {
-                let pitch = st.pitch.map(Length::to_mm).unwrap_or(1.0);
+                let pitch = st.pitch.map(Positive::to_mm).unwrap_or(1.0);
                 for t in
                     tracks.iter().filter(|t| st.fence.iter().any(|g| glob(g, &nets[t.net].name)))
                 {

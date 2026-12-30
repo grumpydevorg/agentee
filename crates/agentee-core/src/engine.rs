@@ -1,4 +1,4 @@
-use crate::units::Length;
+use crate::units::{Length, Positive};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -113,7 +113,7 @@ pub struct TangleFile {
 #[serde(deny_unknown_fields)]
 pub struct DetailFile {
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub grid: Option<Length>,
+    pub grid: Option<Positive>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rounds: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -141,7 +141,7 @@ pub struct PlanesFile {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub layers: BTreeMap<String, Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub step: Option<Length>,
+    pub step: Option<Positive>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reach: Option<Length>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -175,7 +175,7 @@ pub struct PlacePhaseFile {
 #[serde(deny_unknown_fields)]
 pub struct GlobalFile {
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub tile: Option<Length>,
+    pub tile: Option<Positive>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rounds: Option<u32>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]

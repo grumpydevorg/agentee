@@ -154,7 +154,7 @@ impl Loaded<'_> {
             .file
             .place
             .as_ref()
-            .map(|s| s.keepouts.iter().map(|k| k.iter().map(|q| q.to_mm()).collect()).collect())
+            .map(|s| s.keepouts.iter().map(|k| k.to_mm()).collect())
             .unwrap_or_default();
         Model {
             board: &self.inputs.board,

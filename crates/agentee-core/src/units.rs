@@ -133,6 +133,58 @@ impl<'de> Deserialize<'de> for Length {
     }
 }
 
+/// A length above zero, for a step that a loop takes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(transparent)]
+pub struct Positive(Length);
+
+impl Positive {
+    pub fn new(l: Length) -> Result<Self, String> {
+        if l.is_positive() { Ok(Positive(l)) } else { Err(format!("{l} must be above zero")) }
+    }
+
+    pub fn to_mm(self) -> f64 {
+        self.0.to_mm()
+    }
+}
+
+impl std::str::FromStr for Positive {
+    type Err = String;
+    fn from_str(s: &str) -> Result<Self, String> {
+        Positive::new(Length::parse(s)?)
+    }
+}
+
+impl<'de> Deserialize<'de> for Positive {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        Positive::new(Length::deserialize(d)?).map_err(de::Error::custom)
+    }
+}
+
+/// The corners of an area, at least three of them.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(transparent)]
+pub struct Area(Vec<Point>);
+
+impl Area {
+    pub fn new(corners: Vec<Point>) -> Result<Self, String> {
+        match corners.len() {
+            n @ 0..3 => Err(format!("an area needs at least three points, this has {n}")),
+            _ => Ok(Area(corners)),
+        }
+    }
+
+    pub fn to_mm(&self) -> Vec<[f64; 2]> {
+        self.0.iter().map(|p| p.to_mm()).collect()
+    }
+}
+
+impl<'de> Deserialize<'de> for Area {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        Area::new(Vec::deserialize(d)?).map_err(de::Error::custom)
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Point(pub Length, pub Length);
 

@@ -320,8 +320,8 @@ enum Cmd {
         #[arg(long, value_delimiter = ',')]
         layers: Vec<String>,
         /// Grid cell in mm
-        #[arg(long, default_value_t = 0.05)]
-        grid: f64,
+        #[arg(long, default_value = "0.05")]
+        grid: agentee_core::units::Positive,
         /// Vias from the board to use, comma separated or repeated, default the net class vias
         #[arg(long, value_delimiter = ',')]
         via: Vec<String>,
@@ -1319,7 +1319,7 @@ fn run(cli: Cli) -> Result<bool, String> {
             let opts = agentee_core::route::RouteOptions {
                 nets,
                 layers,
-                grid,
+                grid: grid.to_mm(),
                 via,
                 via_cost,
                 bend_cost,
