@@ -1266,7 +1266,7 @@ fn route_from_section(s: &doc::Section, model: &Model) -> detail::DetailPlan {
         let of_class = || {
             let class = &model.layout.nets.iter().find(|n| n.name == v.net)?.class;
             let class = model.board.netclasses.iter().find(|c| c.name == *class);
-            model.board.via_for(None, class, &[]).map(|s| s.name.clone())
+            model.board.via_for(None, class, &[]).ok().map(|s| s.name.clone())
         };
         let via = v.via.clone().filter(|n| !n.is_empty()).or_else(of_class).unwrap_or_default();
         let one = |at| RoutedVia { net: v.net.clone(), at, via: via.clone() };

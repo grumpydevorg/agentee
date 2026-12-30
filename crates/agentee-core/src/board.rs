@@ -1701,29 +1701,41 @@ impl Board {
         name: Option<&str>,
         class: Option<&Netclass>,
         reach: &[&str],
-    ) -> Option<&Via> {
-        let names: Vec<String> = name.map(|n| vec![n.to_string()]).unwrap_or_default();
+    ) -> Result<&Via, String> {
+        // `layout` has written an empty name for a via that names none.
+        let names: Vec<String> =
+            name.filter(|n| !n.is_empty()).map(str::to_string).into_iter().collect();
         self.via_among(&names, class, reach)
     }
 
+    pub fn via_named(&self, name: &str) -> Result<&Via, String> {
+        self.vias.iter().find(|v| v.name == name).ok_or_else(|| {
+            let have: Vec<&str> = self.vias.iter().map(|v| v.name.as_str()).collect();
+            format!("the board has no via `{name}`; it has {}", have.join(", "))
+        })
+    }
+
+    /// The via of `names` that reaches the layers `reach`, else the first of them. Without names it
+    /// is one of the class, else the first of the board. The error says what is missing.
     pub fn via_among(
         &self,
         names: &[String],
         class: Option<&Netclass>,
         reach: &[&str],
-    ) -> Option<&Via> {
+    ) -> Result<&Via, String> {
+        let first = self.vias.first().ok_or("the board defines no [[vias]]")?;
         let copper = self.stackup.copper_names();
-        let named = |n: &str| self.vias.iter().find(|v| v.name == n);
         let listed: Vec<&Via> = if names.is_empty() {
-            class.map(|c| c.via.iter().filter_map(|n| named(n)).collect()).unwrap_or_default()
+            let of_class = class.map(|c| c.via.as_slice()).unwrap_or_default();
+            of_class.iter().filter_map(|n| self.via_named(n).ok()).collect()
         } else {
-            names.iter().filter_map(|n| named(n)).collect()
+            names.iter().map(|n| self.via_named(n)).collect::<Result<_, _>>()?
         };
         let reaches = |v: &&Via| {
             let on = v.copper_layers(&copper);
             reach.iter().all(|r| on.iter().any(|x| x == r))
         };
-        listed.iter().copied().find(reaches).or(listed.first().copied()).or(self.vias.first())
+        Ok(listed.iter().copied().find(reaches).or(listed.first().copied()).unwrap_or(first))
     }
 
     pub const NECK_SHARE: f64 = 0.5;
@@ -2861,6 +2873,8 @@ severity = { "via-in-pad" = "error" }
         assert_eq!(b.via_for(None, fast, &["B.Cu"]).unwrap().name, "ub");
         assert_eq!(b.via_for(None, fast, &["F.Cu"]).unwrap().name, "std");
         assert_eq!(b.via_for(Some("std"), fast, &[]).unwrap().name, "std");
+        assert_eq!(b.via_for(Some(""), fast, &[]).unwrap().name, "ub");
+        assert!(b.via_for(Some("sdt"), fast, &[]).unwrap_err().contains("no via `sdt`"));
         let both = ["std".to_string(), "ub".to_string()];
         assert_eq!(b.via_among(&both, None, &["B.Cu", "In4.Cu"]).unwrap().name, "std");
         assert_eq!(b.via_among(&both[1..], None, &["F.Cu"]).unwrap().name, "ub");

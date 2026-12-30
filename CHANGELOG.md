@@ -93,6 +93,9 @@ All notable changes to agentee are listed here. The format follows
   file can be read again.
 - `pinswap` also swaps a pin that the schematic gives by its name. It stayed where it was, so two
   nets could end up on one pin. Text that only looks like a pin is left alone.
+- `check` reports a `via` name in `[[vias]]`, `[[fanouts]]` or `[[stitching]]` that the board does not
+  have. It took the first via of the board without a word. A `[[vias]]` entry with an empty name, as
+  `layout` has written, now gets the via of its net class.
 
 ## [0.6.0] - 2026-12-28
 

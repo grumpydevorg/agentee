@@ -1291,11 +1291,13 @@ impl LayoutFile {
                 d.error(&at, format!("net `{}` is not in the schematic", v.net));
                 continue;
             };
-            let Some(spec) =
-                board.via_for(v.via.as_deref(), class_of(board, &nets[net].class), &[])
-            else {
-                d.error(&at, "the board defines no [[vias]]");
-                continue;
+            let class = class_of(board, &nets[net].class);
+            let spec = match board.via_for(v.via.as_deref(), class, &[]) {
+                Ok(spec) => spec,
+                Err(why) => {
+                    d.error(&at, why);
+                    continue;
+                }
             };
             if v.count.is_some_and(|n| n > 1) && v.pitch.is_none() {
                 d.error(&at, "`count` needs a `pitch`");
@@ -1341,6 +1343,11 @@ impl LayoutFile {
                 }
             }
             let mut placed = 0;
+            let names = f.via.as_ref().map(crate::board::ViaNames::list).unwrap_or_default();
+            if let Some(why) = names.iter().find_map(|n| board.via_named(n).err()) {
+                d.error(&at, why);
+                continue;
+            }
             for part in matched {
                 let pads: Vec<(&PlacedPad, P)> = part
                     .pads
@@ -1395,13 +1402,13 @@ impl LayoutFile {
                         continue;
                     }
                     let reach: Vec<&str> = pad.copper.iter().map(String::as_str).collect();
-                    let names =
-                        f.via.as_ref().map(crate::board::ViaNames::list).unwrap_or_default();
-                    let Some(spec) =
-                        board.via_among(&names, class_of(board, &nets[net].class), &reach)
-                    else {
-                        d.error(&at, "the board defines no [[vias]]");
-                        break;
+                    let class = class_of(board, &nets[net].class);
+                    let spec = match board.via_among(&names, class, &reach) {
+                        Ok(spec) => spec,
+                        Err(why) => {
+                            d.error(&at, why);
+                            break;
+                        }
                     };
                     let v = Via { source: ViaSource::Fanout(i), ..Via::of(spec, net, *c, &copper) };
                     let inside = pad.outlines.iter().any(|o| {
@@ -1568,11 +1575,13 @@ impl LayoutFile {
                 d.error(&at, format!("net `{}` is not in the schematic", st.net));
                 continue;
             };
-            let Some(spec) =
-                board.via_for(st.via.as_deref(), class_of(board, &nets[net].class), &[])
-            else {
-                d.error(&at, "the board defines no [[vias]]");
-                continue;
+            let class = class_of(board, &nets[net].class);
+            let spec = match board.via_for(st.via.as_deref(), class, &[]) {
+                Ok(spec) => spec,
+                Err(why) => {
+                    d.error(&at, why);
+                    continue;
+                }
             };
             let layers = spec.copper_layers(&copper);
             let (r, drill) = (spec.diameter.to_mm() / 2.0, spec.drill.to_mm());
