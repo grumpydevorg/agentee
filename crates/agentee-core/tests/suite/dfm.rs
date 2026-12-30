@@ -2029,6 +2029,41 @@ size = [0.6, 0.6]
 "#;
 
 #[test]
+fn tie_wants_a_via_that_reaches_the_plane() {
+    let tie = |via: &str, pcb: &str| {
+        let mut p = load(&Fixture {
+            preset: "jlcpcb-4l-1.6mm-7628",
+            board: "\n[[vias]]\nname = \"micro\"\ndrill = \"0.1mm\"\ndiameter = \"0.3mm\"\ntype = \"microvia\"\nfrom = \"F.Cu\"\nto = \"In1.Cu\"\n",
+            footprints: &[("ONE", ONE_PAD)],
+            parts: &[("R1", "ONE", [5.0, 5.0])],
+            nets: &[("GND", &["R1.1"])],
+            pcb,
+        });
+        p.boards[0].item.netclasses[0].via = vec![via.into()];
+        let r = agentee_core::tie::tie(&p.layouts[0].item, &p.boards[0].item, &["GND".into()]);
+        let r = r.unwrap();
+        (r.tied, r.already, r.failed)
+    };
+    let zone = "\n[[zones]]\nnet = \"GND\"\nlayers = [\"In2.Cu\"]\n";
+    let (tied, already, failed) = tie("micro", zone);
+    assert_eq!((tied, already), (0, 0), "{failed:?}");
+    assert!(failed[0].contains("goes from F.Cu to its plane on In2.Cu"), "{failed:?}");
+    assert_eq!(tie("micro", &zone.replace("In2", "In1")), (1, 0, vec![]));
+
+    let beside = format!(
+        "{zone}\n[[zones]]\nnet = \"GND\"\nlayers = [\"F.Cu\"]\n\
+         [[vias]]\nnet = \"GND\"\nat = [5.0, 5.8]\nvia = \"micro\"\n"
+    );
+    assert_eq!(tie("std", &beside), (1, 0, vec![]), "the microvia stops at In1.Cu");
+
+    // With the pad on the back the microvia reaches the plane and misses the pad. The text goes on
+    // from the entry of the part.
+    let under = beside.replace("In2.Cu", "In1.Cu").replace("F.Cu", "B.Cu");
+    let under = format!("side = \"bottom\"\n{under}");
+    assert_eq!(tie("std", &under), (1, 0, vec![]), "the microvia starts at F.Cu");
+}
+
+#[test]
 fn tie_skips_a_pad_its_pour_joins_to_the_plane_far_away_and_ties_nothing_twice() {
     let board = |pcb: &str| {
         load(&Fixture {

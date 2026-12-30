@@ -1121,11 +1121,9 @@ impl Editor {
         let class = inputs.board.netclasses.iter().find(|c| c.name == l.nets[net].class);
         let copper = &l.copper;
         let start = copper.iter().position(|c| c == from)?;
-        (1..copper.len()).map(|k| &copper[(start + k) % copper.len()]).find_map(|to| {
-            let v = inputs.board.via_for(None, class, &[from, to]).ok()?;
-            let on = v.copper_layers(copper);
-            (on.iter().any(|x| x == from) && on.iter().any(|x| x == to)).then(|| to.clone())
-        })
+        (1..copper.len())
+            .map(|k| &copper[(start + k) % copper.len()])
+            .find_map(|to| inputs.board.via_reaching(class, &[from, to]).map(|_| to.clone()))
     }
 
     pub fn is_array(&self, source: ViaSource) -> bool {

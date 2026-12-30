@@ -35,6 +35,8 @@ All notable changes to agentee are listed here. The format follows
   stored plan from before counts as stale.
 
 ### Fixed
+- `tie` puts down no via that ends before the plane, and no longer takes such a via near the pad as a tie.
+  It counted both as tied.
 - A part drawn as several units is not fitted when any of them has `dnp` or `assembly = "no"`. `bom` left
   it out, while `fab`, the checks and the sims went by the first unit or by each for itself.
 - `import board` stops when the `.kicad_pro` beside the board cannot be read, and says so when there is

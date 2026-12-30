@@ -380,12 +380,8 @@ pub fn tie(layout: &Layout, board: &Board, nets: &[String]) -> Result<TieResult,
 
     let stitched =
         |v: &&crate::layout::Via| matches!(v.source, crate::layout::ViaSource::Stitch(_));
-    let mut placed: Vec<(usize, P)> = layout
-        .vias
-        .iter()
-        .filter(|v| !stitched(v) && planes.contains(&v.net))
-        .map(|v| (v.net, v.at))
-        .collect();
+    let mut placed: Vec<crate::layout::Via> =
+        layout.vias.iter().filter(|v| !stitched(v) && planes.contains(&v.net)).cloned().collect();
     let fixed: Vec<crate::layout::Via> =
         layout.vias.iter().filter(|v| !stitched(v)).cloned().collect();
     let world = crate::drc::Ctx::new(
@@ -495,21 +491,24 @@ pub fn tie(layout: &Layout, board: &Board, nets: &[String]) -> Result<TieResult,
                     filled_cells(z, b, |_| true).into_iter().any(|c| mine.contains(&label[c]))
                 })
             };
-            let near = placed
-                .iter()
-                .any(|(n, at)| *n == net && geom::dist(*at, pc) <= reach && pour_island(*at));
+            let near = placed.iter().any(|v| {
+                v.net == net
+                    && v.layers.contains(&layer)
+                    && v.layers.contains(target)
+                    && geom::dist(v.at, pc) <= reach
+                    && pour_island(v.at)
+            });
             if stubbed || near {
                 out.already += 1;
                 continue;
             }
             let class = board.netclasses.iter().find(|c| c.name == layout.nets[net].class);
-            let reach_layers = [layer.as_str(), target.as_str()];
-            let spec = match board.via_for(None, class, &reach_layers) {
-                Ok(spec) => spec,
-                Err(why) => {
-                    out.failed.push(format!("{}.{}: {why}", part.reference, pad.number));
-                    continue;
-                }
+            let Some(spec) = board.via_reaching(class, &[&layer, target]) else {
+                out.failed.push(format!(
+                    "{}.{} ({}): no via of its class goes from {layer} to its plane on {target}",
+                    part.reference, pad.number, layout.nets[net].name
+                ));
+                continue;
             };
             let (vr, dr) = (spec.diameter.to_mm() / 2.0, spec.drill.to_mm() / 2.0);
             let width = layout.nets[net].width.min(pb.size()[0].min(pb.size()[1]));
@@ -608,8 +607,9 @@ pub fn tie(layout: &Layout, board: &Board, nets: &[String]) -> Result<TieResult,
             });
             out.vias.push(RoutedVia { net: name, at: c, via: spec.name.clone() });
             kept.tracks.push(stub(c));
-            kept.vias.push(crate::layout::Via::of(spec, net, c, copper));
-            placed.push((net, c));
+            let via = crate::layout::Via::of(spec, net, c, copper);
+            kept.vias.push(via.clone());
+            placed.push(via);
             tied_islands.extend(pour_islands(layout, net, pad, &mut labels));
             out.tied += 1;
         }
