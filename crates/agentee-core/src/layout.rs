@@ -312,16 +312,14 @@ fn keepouts_of(
             );
             continue;
         }
-        let mut nets = Vec::new();
-        for n in &k.nets {
-            let hit: Vec<usize> = (0..net_names.len()).filter(|&i| glob(n, net_names[i])).collect();
-            if hit.is_empty() {
-                d.error(&at, format!("net `{n}` is not in the schematic"));
+        let nets = match nets_matching(&k.nets, net_names) {
+            Ok(nets) => nets,
+            // It still bars everything until the name is right.
+            Err(why) => {
+                d.error(&at, why);
+                Vec::new()
             }
-            nets.extend(hit);
-        }
-        nets.sort_unstable();
-        nets.dedup();
+        };
         let layers = if k.layers.is_empty() { copper.to_vec() } else { k.layers.clone() };
         out.push(Keepout { outline: k.points.iter().map(|p| p.to_mm()).collect(), layers, nets });
     }
@@ -830,6 +828,12 @@ pub struct SilkBox {
 }
 
 impl Layout {
+    /// See [`nets_matching`].
+    pub fn nets_matching(&self, patterns: &[String]) -> Result<Vec<usize>, String> {
+        let names: Vec<&str> = self.nets.iter().map(|n| n.name.as_str()).collect();
+        nets_matching(patterns, &names)
+    }
+
     pub fn board_texts(&self) -> Vec<SilkText> {
         let mut out = board_texts(&self.graphics);
         out.extend(self.title.clone());
@@ -1337,11 +1341,15 @@ impl LayoutFile {
                 d.error(&at, format!("no placed part matches `{}`", f.reference));
                 continue;
             }
-            for n in &f.always {
-                if !nets.iter().any(|m| glob(n, &m.name)) {
-                    d.error(&at, format!("no net matches `{n}`"));
+            let named =
+                nets_matching(&f.always, &net_names).and(nets_matching(&f.nets, &net_names));
+            let only = match named {
+                Ok(only) => only,
+                Err(why) => {
+                    d.error(&at, why);
+                    continue;
                 }
-            }
+            };
             let mut placed = 0;
             let names = f.via.as_ref().map(crate::board::ViaNames::list).unwrap_or_default();
             let asked = match board.vias_named(&names) {
@@ -1387,7 +1395,7 @@ impl LayoutFile {
                     }) {
                         continue;
                     }
-                    if !f.nets.is_empty() && !f.nets.iter().any(|g| glob(g, &nets[net].name)) {
+                    if !f.nets.is_empty() && !only.contains(&net) {
                         continue;
                     }
                     if vias.iter().any(|v: &Via| {
@@ -1618,9 +1626,14 @@ impl LayoutFile {
                 }
             } else {
                 let pitch = st.pitch.map(Positive::to_mm).unwrap_or(1.0);
-                for t in
-                    tracks.iter().filter(|t| st.fence.iter().any(|g| glob(g, &nets[t.net].name)))
-                {
+                let fenced = match nets_matching(&st.fence, &net_names) {
+                    Ok(fenced) => fenced,
+                    Err(why) => {
+                        d.error(&at, why);
+                        continue;
+                    }
+                };
+                for t in tracks.iter().filter(|t| fenced.contains(&t.net)) {
                     let gap = class_of(board, &nets[t.net].class)
                         .and_then(|c| c.coplanar_gap.map(Length::to_mm))
                         .unwrap_or(nets[t.net].clearance);
@@ -2249,8 +2262,13 @@ impl LayoutFile {
             &mut found,
         );
         let test = self.test.clone().unwrap_or_default().resolve(d);
+        for list in [&test.nets, &test.exclude] {
+            if let Err(why) = crate::testpoint::known(list, &net_names) {
+                d.error("test", why);
+            }
+        }
         let engine = self.engine.clone().unwrap_or_default();
-        engine.check(d);
+        engine.check(&net_names, d);
         if checking() {
             crate::drc::run(
                 &crate::drc::Ctx::new(
@@ -2486,14 +2504,16 @@ impl LayoutFile {
         found: &mut crate::drc::Findings,
     ) -> Vec<MatchGroup> {
         let mut out = Vec::new();
+        let names: Vec<&str> = nets.iter().map(|n| n.name.as_str()).collect();
         for (i, m) in self.match_groups.iter().enumerate() {
             let at = format!("match_groups[{i}] {}", m.name);
-            let members: Vec<usize> = nets
-                .iter()
-                .enumerate()
-                .filter(|(_, n)| m.nets.iter().any(|pat| glob(pat, &n.name)))
-                .map(|(k, _)| k)
-                .collect();
+            let members = match nets_matching(&m.nets, &names) {
+                Ok(members) => members,
+                Err(why) => {
+                    d.error(&at, why);
+                    continue;
+                }
+            };
             if members.len() < 2 {
                 d.error(&at, "matches fewer than two nets");
                 continue;
@@ -4910,6 +4930,28 @@ fn check_zones(
 pub(crate) fn unit(a: P, b: P) -> Option<P> {
     let l = geom::dist(a, b);
     (l > 1e-9).then(|| [(b[0] - a[0]) / l, (b[1] - a[1]) / l])
+}
+
+/// The nets that a list of names and globs means, by index. An entry that means none is an error:
+/// left out, the rest would look as if all of it was obeyed. Only a bare `*` may mean none.
+pub fn nets_matching<S: AsRef<str>>(patterns: &[S], names: &[&str]) -> Result<Vec<usize>, String> {
+    let mut hit = vec![false; names.len()];
+    let mut unknown: Vec<String> = Vec::new();
+    for pattern in patterns.iter().map(AsRef::as_ref) {
+        let mut any = pattern == "*";
+        for (k, name) in names.iter().enumerate() {
+            if glob(pattern, name) {
+                (hit[k], any) = (true, true);
+            }
+        }
+        if !any {
+            unknown.push(format!("`{pattern}`"));
+        }
+    }
+    if !unknown.is_empty() {
+        return Err(format!("no net matches {}", unknown.join(", ")));
+    }
+    Ok((0..names.len()).filter(|&k| hit[k]).collect())
 }
 
 pub fn glob(pat: &str, s: &str) -> bool {

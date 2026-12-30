@@ -207,7 +207,13 @@ impl EngineFile {
         out
     }
 
-    pub fn check(&self, d: &mut crate::diag::Diags) {
+    pub fn check(&self, nets: &[&str], d: &mut crate::diag::Diags) {
+        for (layer, rails) in self.planes.iter().flat_map(|p| &p.layers) {
+            for rail in rails.iter().filter(|r| !nets.contains(&r.as_str())) {
+                let at = format!("engine.planes.layers {layer}");
+                d.error(at, format!("net `{rail}` is not in the schematic"));
+            }
+        }
         for p in &self.phases {
             match stage_of(p) {
                 None => d.error(

@@ -378,6 +378,7 @@ impl Project {
         refuse_same_names(&mut p.schematics, "schematic");
         refuse_same_names(&mut p.layouts, "layout");
         p.leave_placed_via_types_to_layouts();
+        p.check_domains();
         p.check_footprints();
         let cascade = |f: &SimFile| {
             matches!(
@@ -573,6 +574,34 @@ impl Project {
                 .filter_map(|(i, v)| Some((format!("vias[{i}]"), b.item.via_drill_error(v)?)))
                 .collect();
             b.diags.retain(|d| !dropped.iter().any(|(at, m)| d.at == *at && d.message == *m));
+        }
+    }
+
+    /// A domain net that no layout of the board has. Left alone it would take the net out of the
+    /// domain, and its barrier with it, without a word. One layout may lack a net that another has.
+    fn check_domains(&mut self) {
+        for b in &mut self.boards {
+            let nets: Vec<&str> = self
+                .layouts
+                .iter()
+                .filter(|l| l.item.board == b.name)
+                .flat_map(|l| l.item.nets.iter().map(|n| n.name.as_str()))
+                .collect();
+            if nets.is_empty() {
+                continue;
+            }
+            let unknown: Vec<(String, String)> = b
+                .item
+                .domains
+                .iter()
+                .filter_map(|domain| {
+                    let why = crate::layout::nets_matching(&domain.nets, &nets).err()?;
+                    Some((format!("domain {}", domain.name), why))
+                })
+                .collect();
+            for (at, why) in unknown {
+                push(b, Severity::Error, &at, why);
+            }
         }
     }
 

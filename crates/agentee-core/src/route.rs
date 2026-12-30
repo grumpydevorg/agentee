@@ -3,10 +3,11 @@
 
 use crate::board::{self, Board};
 use crate::geom::P;
-use crate::layout::{Layout, LayoutNet, Track, glob};
+use crate::layout::{Layout, LayoutNet, Track};
 use serde::Serialize;
 use std::sync::Arc;
 
+#[derive(Clone, Debug)]
 pub struct RouteOptions {
     pub nets: Vec<String>,
     pub layers: Vec<String>,
@@ -33,15 +34,11 @@ impl Default for RouteOptions {
 
 /// The nets that `patterns` ask a router for. A glob leaves the plane nets to their pour; only
 /// its own name takes one.
-pub fn wanted_nets(layout: &Layout, patterns: &[String]) -> Vec<usize> {
+pub fn wanted_nets(layout: &Layout, patterns: &[String]) -> Result<Vec<usize>, String> {
     let planes = crate::tie::plane_nets(layout);
-    (0..layout.nets.len())
-        .filter(|&n| {
-            let name = &layout.nets[n].name;
-            patterns.iter().any(|g| g == name)
-                || (!planes.contains(&n) && patterns.iter().any(|g| glob(g, name)))
-        })
-        .collect()
+    let mut wanted = layout.nets_matching(patterns)?;
+    wanted.retain(|n| !planes.contains(n) || patterns.contains(&layout.nets[*n].name));
+    Ok(wanted)
 }
 
 #[derive(Clone, Debug, Serialize)]

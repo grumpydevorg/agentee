@@ -183,6 +183,15 @@ fn matches(pattern: &str, name: &str) -> bool {
     glob(&pattern.to_ascii_uppercase(), &name.to_ascii_uppercase())
 }
 
+/// Whether every entry of a `nets` or `exclude` list means a net. They are matched in any case.
+pub fn known(list: &[String], names: &[&str]) -> Result<(), String> {
+    let up = |s: &str| s.to_ascii_uppercase();
+    let list: Vec<String> = list.iter().map(|s| up(s)).collect();
+    let names: Vec<String> = names.iter().map(|s| up(s)).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    crate::layout::nets_matching(&list, &names).map(|_| ())
+}
+
 fn rail_token(tok: &str) -> bool {
     let t = tok.strip_prefix('+').unwrap_or(tok);
     let t =

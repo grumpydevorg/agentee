@@ -1,7 +1,7 @@
 use crate::board::Board;
 use crate::drc::CuShape;
 use crate::geom::{self, P};
-use crate::layout::{Layout, NECKDOWN, TrackSource, class_of, glob, under_gap};
+use crate::layout::{Layout, NECKDOWN, TrackSource, class_of, under_gap};
 use crate::rules::Spacing;
 use crate::units::Length;
 use serde::Serialize;
@@ -285,9 +285,10 @@ pub fn neck(layout: &Layout, board: &Board, opts: &NeckOptions) -> Result<NeckRe
     let mut kept = crate::rules::Plan::default();
     let min_w = board.rules.min_track_width.to_mm();
     let mut out = NeckResult::default();
+    let asked = layout.nets_matching(&opts.nets)?;
     for (ti, t) in layout.tracks.iter().enumerate() {
         let net = &layout.nets[t.net];
-        if t.points.len() < 2 || !opts.nets.iter().any(|g| glob(g, &net.name)) {
+        if t.points.len() < 2 || !asked.contains(&t.net) {
             continue;
         }
         let class = class_of(board, &net.class);

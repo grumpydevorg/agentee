@@ -526,7 +526,8 @@ pollution_degree = 2               # 1, 2 or 3, default 2
 `barrier primary secondary --clearance 4mm --creepage 6.4mm` write these; `undomain` and
 `unbarrier` remove them.
 
-A net sits in one domain at most. Inside a domain, and for nets in none, the class clearances
+A name or glob in `nets` that no layout of the board has a net for is an error. A net sits in one
+domain at most. Inside a domain, and for nets in none, the class clearances
 apply as before. Between two domains with a barrier, copper on one layer keeps the barrier's
 `clearance` (`isolation-clearance`), pads of one footprint and pours included. Everything that
 adds copper keeps the barrier from the other domain's copper: pours, `agentee route` and the

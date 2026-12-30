@@ -343,7 +343,7 @@ impl Base {
         let wanted = if opts.nets.is_empty() {
             (0..layout.nets.len()).collect()
         } else {
-            agentee_core::route::wanted_nets(layout, &opts.nets)
+            agentee_core::route::wanted_nets(layout, &opts.nets)?
         };
         if wanted.is_empty() {
             return Err("no net matches".into());

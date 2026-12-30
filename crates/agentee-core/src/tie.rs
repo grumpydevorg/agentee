@@ -2,7 +2,7 @@ use crate::board::Board;
 use crate::footprint::PadKind;
 use crate::geom::{self, P};
 use crate::graphic::Bounds;
-use crate::layout::{Layout, ZoneFill, glob};
+use crate::layout::{Layout, ZoneFill};
 use crate::route::{RoutedTrack, RoutedVia};
 use serde::Serialize;
 
@@ -367,10 +367,9 @@ fn side_of(pad: P, body: P) -> P {
 }
 
 pub fn tie(layout: &Layout, board: &Board, nets: &[String]) -> Result<TieResult, String> {
-    let planes: Vec<usize> = plane_nets(layout)
-        .into_iter()
-        .filter(|n| nets.is_empty() || nets.iter().any(|g| glob(g, &layout.nets[*n].name)))
-        .collect();
+    let asked = layout.nets_matching(nets)?;
+    let planes: Vec<usize> =
+        plane_nets(layout).into_iter().filter(|n| nets.is_empty() || asked.contains(n)).collect();
     if planes.is_empty() {
         return Err("no net with a zone to tie pads to; add a [[zones]] first".into());
     }

@@ -6,6 +6,7 @@ mod edit;
 mod layout_search;
 mod library_find;
 mod manifest;
+mod net_names;
 mod pinswap;
 mod reflow;
 mod show;

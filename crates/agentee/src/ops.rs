@@ -1120,6 +1120,21 @@ impl OldCopper {
     }
 }
 
+/// The nets that the tracks and vias of a layout file name, known to the schematic or not.
+fn copper_nets(text: &str) -> Result<Vec<String>, String> {
+    let doc = agentee_layout::tables::open(text).map_err(|e| format!("{e}"))?;
+    let mut out: Vec<String> = Vec::new();
+    for key in ["tracks", "vias"] {
+        for t in doc.get(key).and_then(|v| v.as_array_of_tables()).into_iter().flatten() {
+            let net = t.get("net").and_then(|v| v.as_str()).unwrap_or("");
+            if !out.iter().any(|n| n == net) {
+                out.push(net.to_string());
+            }
+        }
+    }
+    Ok(out)
+}
+
 fn without_copper(text: &str, gone: impl Fn(&str) -> bool) -> Result<String, String> {
     let mut doc = agentee_layout::tables::open(text).map_err(|e| format!("{e}"))?;
     for key in ["tracks", "vias"] {
@@ -1146,14 +1161,25 @@ pub fn route(
     let entry = &p.layouts[i];
     let layout = &entry.item;
     let board = p.boards.iter().find(|b| b.name == layout.board).ok_or("board is missing")?;
-    let wanted = agentee_core::route::wanted_nets(layout, &opts.nets);
+    let glob = agentee_core::layout::glob;
+    let mut asked = opts.clone();
+    if old != OldCopper::Keep {
+        // A net the schematic no longer has can be named to have its old copper taken out.
+        let text = std::fs::read_to_string(&entry.path)
+            .map_err(|e| format!("{}: {e}", entry.path.display()))?;
+        let old_nets = copper_nets(&text)?;
+        asked.nets.retain(|g| {
+            layout.nets.iter().any(|n| glob(g, &n.name)) || !old_nets.iter().any(|n| glob(g, n))
+        });
+    }
+    let wanted = agentee_core::route::wanted_nets(layout, &asked.nets)?;
     let names: Vec<&str> = wanted.iter().map(|&n| layout.nets[n].name.as_str()).collect();
     let left_to_planes: Vec<&str> = layout
         .nets
         .iter()
         .map(|n| n.name.as_str())
         .filter(|n| !names.contains(n))
-        .filter(|n| opts.nets.iter().any(|g| agentee_core::layout::glob(g, n)))
+        .filter(|n| asked.nets.iter().any(|g| glob(g, n)))
         .collect();
     if names.is_empty() && !left_to_planes.is_empty() {
         return Err(format!(
@@ -1166,7 +1192,7 @@ pub fn route(
     let mut worse = Vec::new();
     let result = match old {
         OldCopper::Keep => {
-            let result = agentee_layout::autoroute::route(layout, &board.item, opts)?;
+            let result = agentee_layout::autoroute::route(layout, &board.item, &asked)?;
             if write {
                 append_route(&entry.path, &header, &result)?;
             }
@@ -1175,7 +1201,7 @@ pub fn route(
         OldCopper::Replace | OldCopper::ReplaceAnyway => {
             let gone = |net: &str| match layout.nets.iter().position(|n| n.name == net) {
                 Some(n) => wanted.contains(&n),
-                None => opts.nets.iter().any(|g| agentee_core::layout::glob(g, net)),
+                None => opts.nets.iter().any(|g| glob(g, net)),
             };
             let path = &entry.path;
             let read =
@@ -1184,7 +1210,7 @@ pub fn route(
             let bare = without_copper(&before, gone)?;
             let inputs = p.layout_inputs(i)?;
             let open = inputs.resolve(&bare)?.item;
-            let result = agentee_layout::autoroute::route(&open, &board.item, opts)?;
+            let result = agentee_layout::autoroute::route(&open, &board.item, &asked)?;
             let after = bare + &route_text(&header, &result);
             let routed = inputs.resolve(&after)?.item;
             worse = layout
@@ -1665,6 +1691,8 @@ pub fn testpoints(root: &Path, name: &str, o: &TestpointOptions) -> Result<Value
         }
     }
     if !o.nets.is_empty() {
+        let names: Vec<&str> = layout.nets.iter().map(|n| n.name.as_str()).collect();
+        tp::known(&o.nets, &names)?;
         spec.nets = o.nets.clone();
     }
     let mut targets = Vec::new();

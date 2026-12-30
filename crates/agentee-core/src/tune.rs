@@ -2,7 +2,7 @@ use crate::board::Board;
 use crate::footprint::PadKind;
 use crate::geom::{self, P};
 use crate::interface::{Interface, Limit};
-use crate::layout::{Layout, LayoutNet, glob, serpentine};
+use crate::layout::{Layout, LayoutNet, serpentine};
 use crate::rules::Spacing;
 use serde::Serialize;
 
@@ -99,7 +99,8 @@ struct Demand {
 }
 
 pub fn tune(layout: &Layout, board: &Board, opts: &TuneOptions) -> Result<TuneResult, String> {
-    let wanted = |n: usize| opts.nets.iter().any(|g| glob(g, &layout.nets[n].name));
+    let asked = layout.nets_matching(&opts.nets)?;
+    let wanted = |n: usize| asked.contains(&n);
     let mut out = TuneResult::default();
     let mut demands: Vec<Demand> = Vec::new();
     let mut seen = std::collections::HashSet::new();
