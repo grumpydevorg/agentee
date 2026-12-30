@@ -149,6 +149,19 @@ pub fn parse<T: serde::de::DeserializeOwned>(src: &str) -> Result<T, (String, St
     })
 }
 
+/// Why a file of this kind with this text does not open.
+pub fn opens(kind: Kind, src: &str) -> Result<(), String> {
+    match kind {
+        Kind::Board => parse::<BoardFile>(src).map(drop),
+        Kind::Symbol => parse::<SymbolFile>(src).map(drop),
+        Kind::Footprint => parse::<FootprintFile>(src).map(drop),
+        Kind::Schematic => parse::<SchematicFile>(src).map(drop),
+        Kind::Layout => parse::<LayoutFile>(src).map(drop),
+        Kind::Sim => parse::<SimFile>(src).map(drop),
+    }
+    .map_err(|(_, why)| why)
+}
+
 /// `file` with its sheets joined into it. One that includes itself is left out where it comes round
 /// again; the caller reports it, on every schematic of the loop.
 fn flatten(

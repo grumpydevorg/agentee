@@ -3,7 +3,7 @@ pub mod pcb;
 pub mod sch;
 
 use agentee_core::Severity;
-use agentee_core::project::{Kind, Project};
+use agentee_core::project::{Kind, Project, opens};
 use agentee_layout::tables::{File, open, spread};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -604,6 +604,14 @@ impl Session {
             if now != *before {
                 return Err(format!(
                     "{} changed while it was edited; nothing is written, run the edit again",
+                    path.display()
+                ));
+            }
+            if let Some(kind) = Kind::of(path)
+                && let Err(why) = opens(kind, &after)
+            {
+                return Err(format!(
+                    "{} would no longer open: {why}; nothing is written",
                     path.display()
                 ));
             }

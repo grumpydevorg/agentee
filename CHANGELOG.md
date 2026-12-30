@@ -35,6 +35,8 @@ All notable changes to agentee are listed here. The format follows
   stored plan from before counts as stale.
 
 ### Fixed
+- `edit` writes nothing when a file would no longer open, as with `via GND 5,5 --count -1`.
+  It left the broken file, which it then refused to edit. `agentee view` saves no such file either.
 - A layout no longer opens with a stitching `pitch`, a routing `grid` or `tile` or a plane `step` that
   is not above zero, or with a `[place]` keepout or a stitching outline of fewer than three points.
   `check` or `layout` never ended with some of them, and left the others out without a word.

@@ -411,6 +411,14 @@ impl Editor {
             self.saved = Saved::Conflict { theirs };
             return Err(SaveError::Conflict);
         }
+        agentee_core::project::opens(agentee_core::project::Kind::Layout, &text).map_err(
+            |why| {
+                SaveError::Io(format!(
+                    "{} would no longer open: {why}; nothing is written",
+                    self.path.display()
+                ))
+            },
+        )?;
         agentee_core::vfs::write(&self.path, &text).map_err(io)?;
         self.disk = Disk { text, opened: None };
         self.saved = Saved::Clean;
