@@ -527,8 +527,7 @@ pub fn new_item(kind: Kind, sim: SimTemplate, name: &str, dir: &Path) -> Result<
         Kind::Board => crate::templates::board(name),
         Kind::Symbol => crate::templates::symbol(name),
         Kind::Footprint => crate::templates::footprint(name),
-        Kind::Schematic => format!("name = \"{name}\"\n"),
-        Kind::Layout => format!("name = \"{name}\"\n"),
+        Kind::Schematic | Kind::Layout => format!("name = {}\n", agentee_layout::quoted(name)),
         Kind::Sim => match sim {
             SimTemplate::Fdtd => crate::templates::fdtd_sim(name),
             SimTemplate::Logic => crate::templates::logic_sim(name),
@@ -1263,28 +1262,7 @@ fn route_text(header: &str, result: &agentee_core::route::Drawn) -> String {
     if result.tracks.is_empty() && result.vias.is_empty() {
         return String::new();
     }
-    let f = |v: f64| {
-        let s = format!("{:.4}", v);
-        let s = s.trim_end_matches('0');
-        if s.ends_with('.') { format!("{s}0") } else { s.to_string() }
-    };
-    let pt = |q: [f64; 2]| format!("[{}, {}]", f(q[0]), f(q[1]));
-    let mut text = format!("\n# {header}\n");
-    for t in &result.tracks {
-        let pts: Vec<String> = t.points.iter().map(|q| pt(*q)).collect();
-        let width = t.width.map(|w| format!("width = {}\n", f(w))).unwrap_or_default();
-        text += &format!(
-            "\n[[tracks]]\nnet = \"{}\"\nlayer = \"{}\"\n{width}points = [{}]\n",
-            t.net,
-            t.layer,
-            pts.join(", ")
-        );
-    }
-    for v in &result.vias {
-        text +=
-            &format!("\n[[vias]]\nnet = \"{}\"\nat = {}\nvia = \"{}\"\n", v.net, pt(v.at), v.via);
-    }
-    text
+    format!("\n# {header}\n{}", agentee_layout::routed_toml(result))
 }
 
 pub fn tune(
@@ -1765,7 +1743,12 @@ pub fn testpoints(root: &Path, name: &str, o: &TestpointOptions) -> Result<Value
     let mut text = format!("\n# agentee testpoints {}", o.nets.join(" ")).trim_end().to_string();
     text.push('\n');
     for (r, _, at, ..) in &placed {
-        text += &format!("\n[[footprints]]\nref = \"{r}\"\nat = [{}, {}]\n", f(at[0]), f(at[1]));
+        text += &format!(
+            "\n[[footprints]]\nref = {}\nat = [{}, {}]\n",
+            agentee_layout::quoted(r),
+            f(at[0]),
+            f(at[1])
+        );
         if spec.bottom() {
             text += "side = \"bottom\"\n";
         }
@@ -1773,7 +1756,8 @@ pub fn testpoints(root: &Path, name: &str, o: &TestpointOptions) -> Result<Value
     for (_, net, at, _, stub, via) in &placed {
         let Some(v) = stub else { continue };
         text += &format!(
-            "\n[[tracks]]\nnet = \"{net}\"\nlayer = \"{}\"\npoints = [[{}, {}], [{}, {}]]\n",
+            "\n[[tracks]]\nnet = {}\nlayer = \"{}\"\npoints = [[{}, {}], [{}, {}]]\n",
+            agentee_layout::quoted(net),
             spec.copper(),
             f(at[0]),
             f(at[1]),
@@ -1781,7 +1765,12 @@ pub fn testpoints(root: &Path, name: &str, o: &TestpointOptions) -> Result<Value
             f(v[1])
         );
         if *via {
-            text += &format!("\n[[vias]]\nnet = \"{net}\"\nat = [{}, {}]\n", f(v[0]), f(v[1]));
+            text += &format!(
+                "\n[[vias]]\nnet = {}\nat = [{}, {}]\n",
+                agentee_layout::quoted(net),
+                f(v[0]),
+                f(v[1])
+            );
         }
     }
     let path = entry.path.clone();

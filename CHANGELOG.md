@@ -89,6 +89,8 @@ All notable changes to agentee are listed here. The format follows
 - `layout` says so when routing anew deletes the old route of a net that the schematic no longer has.
 - `agentee view`: taking a via out of the middle of a row no longer makes the next edit hit another
   via.
+- `route`, `layout`, `tie`, `testpoints` and `new` write a name with a `"` or a `\` in it so that the
+  file can be read again.
 
 ## [0.6.0] - 2026-12-28
 

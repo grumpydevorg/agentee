@@ -1,6 +1,7 @@
 pub fn board(name: &str) -> String {
+    let name = agentee_layout::quoted(name);
     format!(
-        r#"name = "{name}"
+        r#"name = {name}
 description = ""
 fab = "jlcpcb"
 
@@ -52,14 +53,16 @@ via = "std"
 }
 
 pub fn fdtd_sim(name: &str) -> String {
+    let name = agentee_layout::quoted(name);
     format!(
-        "name = \"{name}\"\n\n[frequency]\nstart = \"100MHz\"\nstop = \"4GHz\"\n\n[[ports]]\nname = \"IN\"\npad = \"J1.1\"\n"
+        "name = {name}\n\n[frequency]\nstart = \"100MHz\"\nstop = \"4GHz\"\n\n[[ports]]\nname = \"IN\"\npad = \"J1.1\"\n"
     )
 }
 
 pub fn logic_sim(name: &str) -> String {
+    let name = agentee_layout::quoted(name);
     format!(
-        r#"name = "{name}"
+        r#"name = {name}
 kind = "logic"
 description = ""
 # schematic = "top"             # default: the only top-level schematic
@@ -93,8 +96,9 @@ sequence = [1, 0, 1, 0]
 }
 
 pub fn circuit_sim(name: &str) -> String {
+    let name = agentee_layout::quoted(name);
     format!(
-        r#"name = "{name}"
+        r#"name = {name}
 kind = "circuit"
 description = ""
 # schematic = "top"             # default: the only top-level schematic
@@ -148,8 +152,9 @@ min = -1
 }
 
 pub fn symbol(name: &str) -> String {
+    let name = agentee_layout::quoted(name);
     format!(
-        r#"name = "{name}"
+        r#"name = {name}
 reference = "U"
 description = ""
 
@@ -170,8 +175,9 @@ bottom = [
 }
 
 pub fn footprint(name: &str) -> String {
+    let name = agentee_layout::quoted(name);
     format!(
-        r#"name = "{name}"
+        r#"name = {name}
 description = ""
 tags = []
 
