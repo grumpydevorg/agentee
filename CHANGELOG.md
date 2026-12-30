@@ -13,6 +13,10 @@ All notable changes to agentee are listed here. The format follows
 
 ### Fixed
 
+- A layout no longer opens with a stitching `pitch`, a routing `grid` or `tile` or a plane `step` that
+  is not above zero, or with a `[place]` keepout or a stitching outline of fewer than three points.
+  `check` or `layout` never ended with some of them, and left the others out without a word.
+  `route --grid` refuses such a grid too, and `agentee view` no longer turns one down to zero.
 - `edit sch add REF SYMBOL` works without a value, and new parts no longer land on top of large
   symbols. A batch error names its line.
 - `edit pcb` takes the only board and schematic as `check` does, and `board` and `schematic` can

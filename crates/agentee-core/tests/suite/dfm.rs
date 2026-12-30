@@ -2065,6 +2065,32 @@ fn a_label_prints_its_own_text_and_hole_labels_start_hidden() {
 }
 
 #[test]
+fn a_layout_with_a_step_of_zero_or_an_area_of_two_points_does_not_open() {
+    use agentee_core::layout::LayoutFile;
+    let open = |s: &str| toml::from_str::<LayoutFile>(&format!("name = \"t\"\n{s}"));
+    let step = "must be above zero";
+    let area = "at least three points";
+    for (bad, why) in [
+        ("[[stitching]]\nnet = \"A\"\npitch = 0", step),
+        ("[[stitching]]\nnet = \"A\"\npitch = \"-1mm\"", step),
+        ("[[stitching]]\nnet = \"A\"\noutline = [[1, 1], [5, 5]]", area),
+        ("[place]\nkeepouts = [[[1, 1], [5, 1], [5, 5]], [[1, 1], [5, 5]]]", area),
+        ("[engine.detail]\ngrid = 0", step),
+        ("[engine.global]\ntile = 0", step),
+        ("[engine.planes]\nstep = \"0mm\"", step),
+    ] {
+        let said = open(bad).map(|_| "it opens".to_string()).unwrap_or_else(|e| e.to_string());
+        assert!(said.contains(why), "{bad}: {said}");
+    }
+    let good = "[[stitching]]\nnet = \"A\"\npitch = \"0.1mm\"\noutline = [[1, 1], [5, 1], [5, 5]]\n\
+                [place]\nkeepouts = [[[1, 1], [5, 1], [5, 5]]]\n[engine.detail]\ngrid = 0.05";
+    let f = open(good).unwrap();
+    let again: LayoutFile = toml::from_str(&toml::to_string(&f).unwrap()).unwrap();
+    assert_eq!(again.stitching[0].pitch, f.stitching[0].pitch);
+    assert_eq!(again.place.unwrap().keepouts, f.place.unwrap().keepouts);
+}
+
+#[test]
 fn a_stitching_strip_narrower_than_the_pitch_gets_a_column() {
     let stitch = "\n[[zones]]\nnet = \"A\"\nlayers = [\"F.Cu\", \"B.Cu\"]\n\n[[stitching]]\nnet = \"A\"\npitch = \"2.5mm\"\noutline = [[20.2, 5.0], [20.6, 5.0], [20.6, 16.0], [20.2, 16.0]]\n";
     let p = load(&Fixture { pcb: stitch, ..Default::default() });

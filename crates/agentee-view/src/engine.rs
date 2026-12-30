@@ -72,6 +72,8 @@ impl Default for ResetForm {
 #[derive(Clone, Copy)]
 enum Knob {
     Mm(f64),
+    /// A length that cannot be zero.
+    Step(f64),
     Int(i64),
     Flag(bool),
 }
@@ -81,10 +83,10 @@ const KNOBS: &[(&str, &str, Knob, &str)] = &[
     ("", "place_rounds", Knob::Int(3), "placement passes driven by hot tiles"),
     ("place", "seed", Knob::Int(1), "seed of the placer, try others for other layouts"),
     ("access", "via_in_pad", Knob::Flag(false), "allow filled vias in BGA and SMD pads"),
-    ("global", "tile", Knob::Mm(1.0), "tile of the global route"),
+    ("global", "tile", Knob::Step(1.0), "tile of the global route"),
     ("global", "rounds", Knob::Int(30), "negotiation rounds of the global route"),
     ("global", "via_cost", Knob::Mm(1.0), "track length a layer change costs in the global route"),
-    ("detail", "grid", Knob::Mm(0.05), "routing grid"),
+    ("detail", "grid", Knob::Step(0.05), "routing grid"),
     ("detail", "rounds", Knob::Int(30), "negotiation rounds of the detail route"),
     ("detail", "via_cost", Knob::Mm(3.0), "track length a via costs"),
     ("detail", "bend_cost", Knob::Mm(0.1), "track length a 45 degree bend costs"),
@@ -490,12 +492,13 @@ fn knobs(ui: &mut Ui, ctx: &egui::Context, project: &Project, i: usize, ed: &mut
         let set = item.is_some();
         row_help(ui, key, help, |ui| {
             let picked = match *kind {
-                Knob::Mm(d) => {
+                Knob::Mm(d) | Knob::Step(d) => {
+                    let least = if matches!(kind, Knob::Step(_)) { 0.001 } else { 0.0 };
                     let mut v = number(item).unwrap_or(d);
                     let r = ui.add(
                         egui::DragValue::new(&mut v)
                             .speed(0.01)
-                            .range(0.0..=100.0)
+                            .range(least..=100.0)
                             .max_decimals(3)
                             .suffix(" mm")
                             .update_while_editing(false),

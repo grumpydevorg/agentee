@@ -6,7 +6,7 @@ use crate::geom::{self, P, Transform};
 use crate::graphic::{Anchor, Bounds, Graphic, Shape};
 use crate::layout::{Artwork, BoardSide, PlacementFile, SilkText, glob};
 use crate::schematic::{PinRef, Schematic};
-use crate::units::{Length, Point};
+use crate::units::{Area, Length, Point};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 
@@ -72,7 +72,7 @@ pub struct PlaceFile {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub edges: BTreeMap<String, Edge>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub keepouts: Vec<Vec<Point>>,
+    pub keepouts: Vec<Area>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -2578,13 +2578,7 @@ fn place_with<'a>(
         cutouts: input.cutouts.iter().filter(|c| c.len() >= 3).cloned().collect(),
         centre: ob.center(),
         bounds: ob,
-        keepouts: input
-            .spec
-            .keepouts
-            .iter()
-            .map(|k| k.iter().map(|p| p.to_mm()).collect())
-            .filter(|k: &Vec<P>| k.len() >= 3)
-            .collect(),
+        keepouts: input.spec.keepouts.iter().map(Area::to_mm).collect(),
         body_edge: board.rules.min_body_to_edge.to_mm(),
         part_edge: board.rules.min_part_to_edge.to_mm(),
         copper_edge: board.rules.min_copper_to_edge.to_mm(),
