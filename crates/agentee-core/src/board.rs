@@ -1696,28 +1696,18 @@ fn n_of<'a>(v: &'a [Netclass], name: &str) -> &'a Netclass {
 }
 
 impl Board {
-    pub fn via_for(
-        &self,
-        name: Option<&str>,
-        class: Option<&Netclass>,
-        reach: &[&str],
-    ) -> Result<&Via, String> {
+    /// The via called `name`, else the first of the class, else the first of the board.
+    pub fn via_for(&self, name: Option<&str>, class: Option<&Netclass>) -> Result<&Via, String> {
         // `layout` has written an empty name for a via that names none.
-        let names: Vec<String> =
-            name.filter(|n| !n.is_empty()).map(str::to_string).into_iter().collect();
-        self.via_among(&names, class, reach)
+        if let Some(n) = name.filter(|n| !n.is_empty()) {
+            return self.via_named(n);
+        }
+        self.vias_of(class).first().copied().ok_or_else(|| "the board defines no [[vias]]".into())
     }
 
-    pub fn via_named(&self, name: &str) -> Result<&Via, String> {
-        self.vias.iter().find(|v| v.name == name).ok_or_else(|| {
-            let have: Vec<&str> = self.vias.iter().map(|v| v.name.as_str()).collect();
-            format!("the board has no via `{name}`; it has {}", have.join(", "))
-        })
-    }
-
-    /// The via of `names` that reaches the layers `reach`, else the first of them. Without names it
-    /// is one of the class, else the first of the board. The error says what is missing.
-    pub fn via_among(
+    /// The first via that joins all the layers `reach`, among `names` or, without names, among those
+    /// of the class.
+    pub fn via_reaching(
         &self,
         names: &[String],
         class: Option<&Netclass>,
@@ -1728,13 +1718,27 @@ impl Board {
         } else {
             names.iter().map(|n| self.via_named(n)).collect::<Result<_, _>>()?
         };
-        let first = listed.first().copied().ok_or("the board defines no [[vias]]")?;
-        Ok(self.first_reaching(&listed, reach).unwrap_or(first))
+        let copper = self.stackup.copper_names();
+        let reaches = |v: &&Via| {
+            let on = v.copper_layers(&copper);
+            reach.iter().all(|r| on.iter().any(|x| x == r))
+        };
+        listed.iter().copied().find(reaches).ok_or_else(|| {
+            let tried: Vec<String> = listed.iter().map(|v| format!("`{}`", v.name)).collect();
+            let does = if reach.len() > 1 { "join" } else { "reach" };
+            match tried.as_slice() {
+                [] => "the board defines no [[vias]]".into(),
+                [one] => format!("{one} does not {does} {}", reach.join(", ")),
+                _ => format!("none of {} {does} {}", tried.join(", "), reach.join(", ")),
+            }
+        })
     }
 
-    /// The via of the class that joins all the layers `reach`, None when it has no such via.
-    pub fn via_reaching(&self, class: Option<&Netclass>, reach: &[&str]) -> Option<&Via> {
-        self.first_reaching(&self.vias_of(class), reach)
+    pub fn via_named(&self, name: &str) -> Result<&Via, String> {
+        self.vias.iter().find(|v| v.name == name).ok_or_else(|| {
+            let have: Vec<&str> = self.vias.iter().map(|v| v.name.as_str()).collect();
+            format!("the board has no via `{name}`; it has {}", have.join(", "))
+        })
     }
 
     /// The vias a class lists, else the first of the board.
@@ -1742,14 +1746,6 @@ impl Board {
         let of_class = class.map(|c| c.via.as_slice()).unwrap_or_default();
         let listed: Vec<&Via> = of_class.iter().filter_map(|n| self.via_named(n).ok()).collect();
         if listed.is_empty() { self.vias.first().into_iter().collect() } else { listed }
-    }
-
-    fn first_reaching<'a>(&self, vias: &[&'a Via], reach: &[&str]) -> Option<&'a Via> {
-        let copper = self.stackup.copper_names();
-        vias.iter().copied().find(|v| {
-            let on = v.copper_layers(&copper);
-            reach.iter().all(|r| on.iter().any(|x| x == r))
-        })
     }
 
     pub const NECK_SHARE: f64 = 0.5;
@@ -2877,23 +2873,24 @@ severity = { "via-in-pad" = "error" }
     }
 
     #[test]
-    fn class_vias_are_a_list_and_via_for_picks_one_that_reaches() {
+    fn class_vias_are_a_list_and_via_reaching_picks_one_that_reaches() {
         let (b, d) = hdi(
             "[[vias]]\nname = \"std\"\ndrill = \"0.2mm\"\ndiameter = \"0.45mm\"\n[[vias]]\nname = \"ub\"\ndrill = \"0.1mm\"\ndiameter = \"0.25mm\"\ntype = \"microvia\"\nfrom = \"In4.Cu\"\nto = \"B.Cu\"\n[[netclasses]]\nname = \"Fast\"\ntrack_width = \"0.1mm\"\nvia = [\"ub\", \"std\"]\n",
         );
         assert!(errors(&d).is_empty(), "{:?}", d.list);
         let fast = b.netclasses.iter().find(|c| c.name == "Fast");
         assert_eq!(fast.unwrap().via, ["ub", "std"]);
-        assert_eq!(b.via_for(None, fast, &["B.Cu"]).unwrap().name, "ub");
-        assert_eq!(b.via_for(None, fast, &["F.Cu"]).unwrap().name, "std");
-        assert_eq!(b.via_for(Some("std"), fast, &[]).unwrap().name, "std");
-        assert_eq!(b.via_for(Some(""), fast, &[]).unwrap().name, "ub");
-        assert!(b.via_for(Some("sdt"), fast, &[]).unwrap_err().contains("no via `sdt`"));
+        assert_eq!(b.via_for(Some("std"), fast).unwrap().name, "std");
+        assert_eq!(b.via_for(Some(""), fast).unwrap().name, "ub");
+        assert!(b.via_for(Some("sdt"), fast).unwrap_err().contains("no via `sdt`"));
+        assert_eq!(b.via_reaching(&[], fast, &["B.Cu"]).unwrap().name, "ub");
+        assert_eq!(b.via_reaching(&[], fast, &["F.Cu"]).unwrap().name, "std");
         let both = ["std".to_string(), "ub".to_string()];
-        assert_eq!(b.via_among(&both, None, &["B.Cu", "In4.Cu"]).unwrap().name, "std");
-        assert_eq!(b.via_among(&both[1..], None, &["F.Cu"]).unwrap().name, "ub");
+        assert_eq!(b.via_reaching(&both, None, &["B.Cu", "In4.Cu"]).unwrap().name, "std");
+        let why = b.via_reaching(&both[1..], None, &["F.Cu"]).unwrap_err();
+        assert!(why.contains("`ub` does not reach F.Cu"), "{why}");
         let ub_first = ["ub".to_string(), "std".to_string()];
-        assert_eq!(b.via_among(&ub_first, None, &["F.Cu"]).unwrap().name, "std");
+        assert_eq!(b.via_reaching(&ub_first, None, &["F.Cu"]).unwrap().name, "std");
     }
 
     #[test]

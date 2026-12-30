@@ -503,12 +503,15 @@ pub fn tie(layout: &Layout, board: &Board, nets: &[String]) -> Result<TieResult,
                 continue;
             }
             let class = board.netclasses.iter().find(|c| c.name == layout.nets[net].class);
-            let Some(spec) = board.via_reaching(class, &[&layer, target]) else {
-                out.failed.push(format!(
-                    "{}.{} ({}): no via of its class goes from {layer} to its plane on {target}",
-                    part.reference, pad.number, layout.nets[net].name
-                ));
-                continue;
+            let spec = match board.via_reaching(&[], class, &[&layer, target]) {
+                Ok(spec) => spec,
+                Err(why) => {
+                    out.failed.push(format!(
+                        "{}.{} ({}): no way to its plane, {why}",
+                        part.reference, pad.number, layout.nets[net].name
+                    ));
+                    continue;
+                }
             };
             let (vr, dr) = (spec.diameter.to_mm() / 2.0, spec.drill.to_mm() / 2.0);
             let width = layout.nets[net].width.min(pb.size()[0].min(pb.size()[1]));

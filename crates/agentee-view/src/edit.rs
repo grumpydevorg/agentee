@@ -1077,7 +1077,7 @@ impl Editor {
                 .map(|(_, layers)| {
                     let r: Vec<&str> = layers.iter().map(String::as_str).collect();
                     let c = inputs.board.netclasses.iter().find(|c| c.name == class);
-                    inputs.board.via_for(None, c, &r).ok().map(|v| v.name.clone())
+                    inputs.board.via_reaching(&[], c, &r).ok().map(|v| v.name.clone())
                 })
                 .collect(),
             Err(_) => vec![None; reach.len()],
@@ -1123,7 +1123,8 @@ impl Editor {
         let start = copper.iter().position(|c| c == from)?;
         (1..copper.len())
             .map(|k| &copper[(start + k) % copper.len()])
-            .find_map(|to| inputs.board.via_reaching(class, &[from, to]).map(|_| to.clone()))
+            .find(|to| inputs.board.via_reaching(&[], class, &[from, to]).is_ok())
+            .cloned()
     }
 
     pub fn is_array(&self, source: ViaSource) -> bool {
@@ -1321,7 +1322,7 @@ fn push_via_with(
     source: ViaSource,
 ) {
     let class = inputs.board.netclasses.iter().find(|c| c.name == l.nets[net].class);
-    if let Ok(spec) = inputs.board.via_for(via, class, &[]) {
+    if let Ok(spec) = inputs.board.via_for(via, class) {
         l.vias.push(Via { source, ..Via::of(spec, net, at, &l.copper) });
     }
 }

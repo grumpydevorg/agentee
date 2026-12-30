@@ -1836,10 +1836,14 @@ fn a_fanout_takes_the_first_listed_via_that_reaches_the_pad() {
             ..Default::default()
         });
         let names: Vec<String> = p.layouts[0].item.vias.iter().map(|v| v.name.clone()).collect();
-        names
+        let errors = p.layouts[0].diags.iter().filter(|d| d.severity == Severity::Error);
+        let errors = errors.map(|d| d.to_string()).filter(|e| e.contains("fanouts[0]"));
+        (names, errors.collect::<Vec<_>>())
     };
-    assert_eq!(fanout("[\"bu\", \"uv\"]"), ["uv", "uv"]);
-    assert_eq!(fanout("\"bu\""), ["bu", "bu"]);
+    assert_eq!(fanout("[\"bu\", \"uv\"]"), (vec!["uv".into(), "uv".into()], vec![]));
+    let (vias, errors) = fanout("\"bu\"");
+    assert!(vias.is_empty(), "a buried via in a pad it does not touch: {vias:?}");
+    assert!(errors.len() == 1 && errors[0].contains("`bu` does not reach F.Cu"), "{errors:?}");
 }
 
 #[test]
@@ -2047,7 +2051,7 @@ fn tie_wants_a_via_that_reaches_the_plane() {
     let zone = "\n[[zones]]\nnet = \"GND\"\nlayers = [\"In2.Cu\"]\n";
     let (tied, already, failed) = tie("micro", zone);
     assert_eq!((tied, already), (0, 0), "{failed:?}");
-    assert!(failed[0].contains("goes from F.Cu to its plane on In2.Cu"), "{failed:?}");
+    assert!(failed[0].contains("`micro` does not join F.Cu, In2.Cu"), "{failed:?}");
     assert_eq!(tie("micro", &zone.replace("In2", "In1")), (1, 0, vec![]));
 
     let beside = format!(

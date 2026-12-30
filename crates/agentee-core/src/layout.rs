@@ -1292,7 +1292,7 @@ impl LayoutFile {
                 continue;
             };
             let class = class_of(board, &nets[net].class);
-            let spec = match board.via_for(v.via.as_deref(), class, &[]) {
+            let spec = match board.via_for(v.via.as_deref(), class) {
                 Ok(spec) => spec,
                 Err(why) => {
                     d.error(&at, why);
@@ -1348,6 +1348,7 @@ impl LayoutFile {
                 d.error(&at, why);
                 continue;
             }
+            let mut unsaid = true;
             for part in matched {
                 let pads: Vec<(&PlacedPad, P)> = part
                     .pads
@@ -1403,11 +1404,13 @@ impl LayoutFile {
                     }
                     let reach: Vec<&str> = pad.copper.iter().map(String::as_str).collect();
                     let class = class_of(board, &nets[net].class);
-                    let spec = match board.via_among(&names, class, &reach) {
+                    let spec = match board.via_reaching(&names, class, &reach) {
                         Ok(spec) => spec,
                         Err(why) => {
-                            d.error(&at, why);
-                            break;
+                            if std::mem::take(&mut unsaid) {
+                                d.error(&at, why);
+                            }
+                            continue;
                         }
                     };
                     let v = Via { source: ViaSource::Fanout(i), ..Via::of(spec, net, *c, &copper) };
@@ -1576,7 +1579,7 @@ impl LayoutFile {
                 continue;
             };
             let class = class_of(board, &nets[net].class);
-            let spec = match board.via_for(st.via.as_deref(), class, &[]) {
+            let spec = match board.via_for(st.via.as_deref(), class) {
                 Ok(spec) => spec,
                 Err(why) => {
                     d.error(&at, why);
