@@ -91,6 +91,8 @@ All notable changes to agentee are listed here. The format follows
   via.
 - `route`, `layout`, `tie`, `testpoints` and `new` write a name with a `"` or a `\` in it so that the
   file can be read again.
+- `pinswap` also swaps a pin that the schematic gives by its name. It stayed where it was, so two
+  nets could end up on one pin. Text that only looks like a pin is left alone.
 
 ## [0.6.0] - 2026-12-28
 

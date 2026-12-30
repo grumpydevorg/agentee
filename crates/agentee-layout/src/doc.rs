@@ -74,7 +74,11 @@ impl Section {
             t += &crate::track_toml(&tr.net, &tr.layer, tr.width.map(|w| w.to_mm()), &pts);
         }
         for v in &self.vias {
-            t += &format!("\n[[vias]]\nnet = {}\nat = {}\n", crate::quoted(&v.net), pt(v.at.to_mm()));
+            t += &format!(
+                "\n[[vias]]\nnet = {}\nat = {}\n",
+                crate::quoted(&v.net),
+                pt(v.at.to_mm())
+            );
             if let Some(via) = &v.via {
                 t += &format!("via = {}\n", crate::quoted(via));
             }

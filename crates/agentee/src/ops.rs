@@ -2329,14 +2329,18 @@ pub fn pinswap(
     if write && !r.swaps.is_empty() {
         let mut edited = Vec::new();
         for path in p.design_files(&layout.schematic) {
-            let Ok(src) = std::fs::read_to_string(&path) else { continue };
-            let out = agentee_layout::pinswap::rewrite(&src, part, &r.swaps);
-            if out != src {
-                std::fs::write(&path, &out).map_err(|e| format!("{}: {e}", path.display()))?;
-                edited.push(path.display().to_string());
+            let at = |e: String| format!("{}: {e}", path.display());
+            let src = std::fs::read_to_string(&path).map_err(|e| at(e.to_string()))?;
+            let out = agentee_layout::pinswap::rewrite(&src, sch, part, &r.swaps).map_err(at)?;
+            if let Some(out) = out {
+                edited.push((path, out));
             }
         }
-        v["written"] = json!(edited);
+        for (path, out) in &edited {
+            std::fs::write(path, out).map_err(|e| format!("{}: {e}", path.display()))?;
+        }
+        let written: Vec<_> = edited.iter().map(|(path, _)| path.display().to_string()).collect();
+        v["written"] = json!(written);
     }
     Ok(v)
 }

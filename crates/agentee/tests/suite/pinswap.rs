@@ -17,9 +17,10 @@ fn schematic(name: &str) -> String {
     t
 }
 
-#[test]
-fn a_pin_swap_rewires_only_its_own_design() {
-    let d = std::env::temp_dir().join(format!("agentee-pinswap-{}", std::process::id()));
+/// The schematic after `pinswap --write` swapped the two pins of U1. A second design in the project
+/// with a U1 of its own has to stay as it is.
+fn swapped(case: &str, mine: &str) -> String {
+    let d = std::env::temp_dir().join(format!("agentee-pinswap-{case}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     for f in ["symbols", "footprints"] {
         std::fs::create_dir_all(d.join(f)).unwrap();
@@ -49,7 +50,7 @@ fn a_pin_swap_rewires_only_its_own_design() {
          preset = \"jlcpcb-2l-1.6mm\"\n[[netclasses]]\nname = \"Default\"\ntrack_width = \"0.2mm\"\n\
          clearance = \"0.15mm\"\n",
     );
-    write("mine.sch.toml", &schematic("mine"));
+    write("mine.sch.toml", mine);
     write("other.sch.toml", &schematic("other"));
     write(
         "l.pcb.toml",
@@ -65,7 +66,53 @@ fn a_pin_swap_rewires_only_its_own_design() {
         .unwrap();
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     let read = |name: &str| std::fs::read_to_string(d.join(name)).unwrap();
-    assert!(read("mine.sch.toml").contains("[\"U1.2\", \"R1.1\"]"), "{}", read("mine.sch.toml"));
+    let text = read("mine.sch.toml");
     assert_eq!(read("other.sch.toml"), schematic("other"));
     let _ = std::fs::remove_dir_all(&d);
+    text
+}
+
+#[test]
+fn a_pin_swap_rewires_only_its_own_design() {
+    let text = swapped("own", &schematic("mine"));
+    assert!(text.contains("[\"U1.2\", \"R1.1\"]"), "{text}");
+}
+
+#[test]
+fn a_pin_swap_follows_a_pin_given_by_its_name() {
+    let text = swapped("name", &schematic("mine").replace("\"U1.1\"", "\"U1.IO_L1P_T0_14\""));
+    assert!(text.contains("[\"U1.2\", \"R1.1\"]"), "{text}");
+    assert!(text.contains("[\"U1.1\", \"R2.1\"]"), "{text}");
+}
+
+#[test]
+fn a_pin_swap_follows_a_pin_in_single_quotes() {
+    let text = swapped("quotes", &schematic("mine").replace("\"U1.1\"", "'U1.1'"));
+    assert!(text.contains("\"U1.2\", \"R1.1\""), "{text}");
+    assert!(text.contains("[\"U1.1\", \"R2.1\"]"), "{text}");
+}
+
+#[test]
+fn a_pin_swap_leaves_text_that_only_looks_like_a_pin() {
+    let mine = schematic("mine").replacen("value = \"1k\"", "value = \"U1.1\"", 1);
+    let text = swapped("value", &mine);
+    assert!(text.contains("[\"U1.2\", \"R1.1\"]"), "{text}");
+    assert!(text.contains("value = \"U1.1\""), "{text}");
+}
+
+#[test]
+fn a_pin_swap_follows_nets_in_an_inline_list() {
+    let full = schematic("mine");
+    let parts: String = full
+        .split("\n\n")
+        .filter(|t| t.starts_with("[[parts]]"))
+        .map(|t| format!("\n{t}\n"))
+        .collect();
+    let mine = format!(
+        "name = \"mine\"\nboard = \"b\"\nnets = [\n  {{ name = \"A\", pins = [\"U1.1\", \"R1.1\"] }},\n  \
+         {{ name = \"B\", pins = [\"U1.2\", \"R2.1\"] }},\n]\n{parts}"
+    );
+    let text = swapped("inline", &mine);
+    assert!(text.contains("[\"U1.2\", \"R1.1\"]"), "{text}");
+    assert!(text.contains("[\"U1.1\", \"R2.1\"]"), "{text}");
 }
