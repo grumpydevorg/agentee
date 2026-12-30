@@ -487,6 +487,29 @@ fn measure_compare_skips_a_firmware_row() {
 }
 
 #[test]
+fn a_limit_the_plan_prints_holds_without_thresholds_and_without_a_known_supply() {
+    let c = rich("cmp-max", "");
+    let mcu = MCU
+        .replace(
+            "name = \"PA1\"\ntype = \"input\"",
+            "name = \"PA1\"\ntype = \"input\"\nlevels = { supply = \"PA0\", vih = \"70%\", max = \"3.6V\" }",
+        )
+        .replace(
+            "name = \"SDA\"\ntype = \"bidirectional\"",
+            "name = \"SDA\"\ntype = \"bidirectional\"\nlevels = { max = \"3.6V\" }",
+        );
+    std::fs::write(c.dir.join("symbols/MCU.sym.toml"), mcu).unwrap();
+    let p = plan(&c);
+    for r in ["TP6", "TP12"] {
+        let Expect::Logic(l) = &row(&p, r).expect else { panic!("{:?}", row(&p, r)) };
+        assert_eq!((l.vih, l.max), (None, Some(3.6)), "{r}: {l:?}");
+        assert!(l.text().contains("never above 3.6 V"), "{r}: {}", l.text());
+        assert_eq!(verdict(&p, r, 3.3), Verdict::Pass, "{r}");
+        assert_eq!(verdict(&p, r, 12.0), Verdict::Fail, "{r}");
+    }
+}
+
+#[test]
 fn a_logic_row_without_thresholds_is_not_compared() {
     let p = plan(&rich("cmp-pull", ""));
     assert_eq!(verdict(&p, "TP6", 1.0), Verdict::NoExpectation);
@@ -614,7 +637,12 @@ fn check_reports_a_missing_then_a_stale_plan() {
     let missing: Vec<String> =
         rules(&c).into_iter().filter(|r| r.starts_with("testplan")).collect();
     assert_eq!(missing, ["testplan-missing"]);
-    let p = plan(&c);
+    let mut p = plan(&c);
+    let hash = p.hash.clone();
+    p.hash = hash.trim_start_matches("2-").into();
+    std::fs::write(c.dir.join("t.testplan.toml"), p.to_toml().unwrap()).unwrap();
+    assert!(rules(&c).contains(&"testplan-stale".into()), "a plan with the limits of 0.6.0");
+    p.hash = hash;
     std::fs::write(c.dir.join("t.testplan.toml"), p.to_toml().unwrap()).unwrap();
     assert!(!rules(&c).iter().any(|r| r.starts_with("testplan")));
     let sch = std::fs::read_to_string(c.dir.join("t.sch.toml")).unwrap();
@@ -653,7 +681,9 @@ fn a_board_passes_only_when_every_limit_was_measured() {
         .iter()
         .filter_map(|r| match r.expect.limits()? {
             Limits::Range { min, max, .. } => Some((r.reference.as_str(), (min + max) / 2.0)),
-            Limits::Levels { vih, .. } => Some((r.reference.as_str(), vih)),
+            Limits::Levels { band, max, .. } => {
+                Some((r.reference.as_str(), band.map(|(_, vih)| vih).or(max).unwrap()))
+            }
         })
         .collect();
     assert!(all.len() > 2 && all.len() < plan.rows.len(), "{all:?}");

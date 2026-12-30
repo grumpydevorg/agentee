@@ -2782,7 +2782,7 @@ pub fn testplan_measured(
     let plan = tp::Plan::parse(&src).map_err(|e| format!("{}: {e}", path.display()))?;
     if plan.is_stale(&entry.item) {
         return Err(format!(
-            "{}: the schematic changed since the test plan was generated; run `agentee testplan {name}` first",
+            "{}: the schematic changed since the test plan was generated, or an older agentee wrote it; run `agentee testplan {name}` first",
             path.display()
         ));
     }
