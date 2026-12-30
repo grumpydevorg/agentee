@@ -35,9 +35,12 @@ All notable changes to agentee are listed here. The format follows
   stored plan from before counts as stale.
 
 ### Fixed
-- A net name in a list that means no net of the board is an error: in `[[domains]]`, `fence`, `[[fanouts]]`,
-  `[[match_groups]]`, `[[interfaces]]`, `[test]` and `[engine.planes.layers]`, and in `--nets` of `route`, `tune`, `neck`,
-  `tie` and `testpoints`. It was left out without a word. In a domain that could take a net out of its isolation barrier.
+- A wrong net name in a list was left out without a word. In `[[domains]]` that could take a net out of its isolation
+  barrier. Now it is an error in `[[domains]]`, `fence`, `[[fanouts]]`, `[[match_groups]]`, `[[interfaces]]`, `[test]` and
+  `[engine.planes.layers]`, and `route`, `tune`, `neck`, `tie` and `testpoints` refuse it in `--nets`. A glob that matches
+  no net is an error in `[[domains]]` and a warning in the other files. So `check` can find errors in a board it passed before.
+- A track being drawn, or a route still running, in `agentee view` could end up on another net when the schematic changed
+  meanwhile. It is dropped, with a note.
 - `tie` puts down no via that ends before the plane, and no longer takes such a via near the pad as a tie.
   It counted both as tied.
 - A `[[fanouts]]` entry whose vias do not reach a pad is an error. It put the first one in the pad all the

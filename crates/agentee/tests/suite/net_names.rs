@@ -1,10 +1,10 @@
-//! A net name that means no net is an error wherever one is written: in a file or on the command
+//! A net name that no net has is an error wherever one is written: in a file or on the command
 //! line. Every case also runs with the right name, so that it is the name that makes the error.
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-fn lna(tag: &str) -> PathBuf {
-    let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/lna");
+fn copy(example: &str, tag: &str) -> PathBuf {
+    let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples").join(example);
     let d = std::env::temp_dir().join(format!("agentee-nets-{}-{tag}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     for sub in ["", "symbols", "footprints"] {
@@ -31,27 +31,38 @@ fn add(d: &Path, file: &str, text: &str) {
 }
 
 #[test]
-fn a_wrong_net_in_a_list_of_a_file_is_an_error() {
+fn a_wrong_net_in_a_list_of_a_file_is_an_error_and_an_idle_glob_a_warning() {
     let lists = [
-        ("fence", "[[stitching]]\nnet = \"GND\"\nfence = [\"RF_IN\", \"NET\"]\n"),
-        ("fanout", "[[fanouts]]\nref = \"*\"\nnets = [\"GND\", \"NET\"]\n"),
+        ("stitching[0]", "[[stitching]]\nnet = \"GND\"\nfence = [\"RF_IN\", \"NET\"]\n"),
+        ("fanouts[0]", "[[fanouts]]\nref = \"*\"\nnets = [\"GND\", \"NET\"]\n"),
+        ("fanouts[0]", "[[fanouts]]\nref = \"*\"\nalways = [\"NET\"]\n"),
         (
-            "match",
+            "match_groups[0]",
             "[[match_groups]]\nname = \"m\"\ntolerance = \"99mm\"\nnets = [\"RF_*\", \"NET\"]\n",
         ),
-        ("interface", "[[interfaces]]\nname = \"i\"\nnets = [\"RF_IN\", \"NET\"]\n"),
-        ("probed", "[test]\nnets = [\"GND\", \"NET\"]\n"),
-        ("unprobed", "[test]\nexclude = [\"NET\"]\n"),
-        ("planes", "[engine.planes.layers]\n\"B.Cu\" = [\"GND\", \"NET\"]\n"),
-        ("keepout", "[[keepouts]]\npoints = [[1, 1], [2, 1], [2, 2]]\nnets = [\"GND\", \"NET\"]\n"),
+        ("interface i", "[[interfaces]]\nname = \"i\"\nnets = [\"RF_IN\", \"NET\"]\n"),
+        ("test.nets", "[test]\nnets = [\"GND\", \"NET\"]\n"),
+        ("test.exclude", "[test]\nexclude = [\"NET\"]\n"),
+        (
+            "keepouts[0]",
+            "[[keepouts]]\npoints = [[1, 1], [2, 1], [2, 2]]\nnets = [\"GND\", \"NET\"]\n",
+        ),
+        ("engine.planes.layers", "[engine.planes.layers]\n\"B.Cu\" = [\"GND\", \"NET\"]\n"),
     ];
-    for (tag, list) in lists {
-        for (net, known) in [("VCC", true), ("VCCC", false)] {
-            let d = lna(tag);
+    for (at, list) in lists {
+        for (net, level) in [("VCC", None), ("VCCC", Some("error")), ("LED_X*", Some("warning"))] {
+            if at.starts_with("engine") && net.contains('*') {
+                continue; // it takes names only
+            }
+            let d = copy("lna", "lists");
             add(&d, "lna.pcb.toml", &list.replace("NET", net));
             let (out, _) = run(&d, &["check", "."]);
-            let named = out.lines().any(|l| l.contains("error") && l.contains("`VCCC`"));
-            assert_eq!(named, !known, "{tag} {net}: {out}");
+            let about = |level: &str| {
+                out.lines().any(|l| l.starts_with(level) && l.contains(at) && l.contains(" net "))
+            };
+            assert_eq!(about("error"), level == Some("error"), "{at} {net}: {out}");
+            let named = out.lines().find(|l| l.contains(&format!("`{net}`")));
+            assert_eq!(named.map(|l| l.split(':').next().unwrap()), level, "{at} {net}: {out}");
         }
     }
 }
@@ -61,28 +72,49 @@ fn a_wrong_net_in_a_list_of_a_file_is_an_error() {
 #[test]
 fn a_wrong_net_in_an_isolation_domain_is_an_error() {
     let domains = "[[domains]]\nname = \"a\"\nnets = [\"NET\"]\n\n[[domains]]\nname = \"b\"\nclasses = [\"Power\", \"Signal\", \"RF\", \"Ground\"]\n\n[[barriers]]\nbetween = [\"a\", \"b\"]\nclearance = \"2mm\"\n";
-    for (net, known) in [("VCC", true), ("VCCC", false)] {
-        let d = lna("domains");
+    for (net, known) in [("VCC", true), ("VCCC", false), ("VCCC*", false)] {
+        let d = copy("lna", "domains");
         add(&d, "lna.board.toml", &domains.replace("NET", net));
         let (out, ok) = run(&d, &["check", "."]);
         assert!(!ok, "{net}: {out}");
-        assert_eq!(out.contains("domain a: no net matches `VCCC`"), !known, "{out}");
+        assert_eq!(out.contains(&format!("domain a: no net matches `{net}`")), !known, "{out}");
         assert_eq!(out.contains("[isolation-clearance]"), known, "{out}");
+    }
+}
+
+/// The nets that are named right may still cross it, or the engine would take their tracks out.
+#[test]
+fn a_wrong_net_in_a_keepout_does_not_bar_the_right_ones() {
+    let d = copy("lna", "keepout");
+    let all = "[[0, 0], [100, 0], [100, 100], [0, 100]]";
+    for (nets, crossing) in [("[\"GND\", \"RF_*\", \"NOPE\"]", false), ("[\"NOPE\"]", true)] {
+        let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/lna/lna.pcb.toml");
+        std::fs::copy(from, d.join("lna.pcb.toml")).unwrap();
+        add(&d, "lna.pcb.toml", &format!("[[keepouts]]\npoints = {all}\nnets = {nets}\n"));
+        let (out, _) = run(&d, &["check", "."]);
+        assert!(out.contains("no net is named `NOPE`"), "{out}");
+        let barred = |net: &str| out.lines().any(|l| l.contains("[keepout]") && l.contains(net));
+        assert_eq!((barred("GND"), barred("RF_OUT")), (crossing, crossing), "{nets}: {out}");
+        assert!(barred("VCC"), "{nets}: {out}");
     }
 }
 
 #[test]
 fn a_command_refuses_a_net_the_board_does_not_have() {
-    let d = lna("commands");
+    let d = copy("lna", "commands");
     let before = std::fs::read_to_string(d.join("lna.pcb.toml")).unwrap();
     for command in ["route", "tune", "neck", "tie", "testpoints"] {
         let (out, ok) = run(&d, &[command, "lna", "--nets", "GND,GNDD"]);
-        assert!(!ok && out.contains("no net matches `GNDD`"), "{command}: {out}");
-        let (out, _) = run(&d, &[command, "lna", "--nets", "GND", "--dry-run"]);
-        assert!(!out.contains("no net matches"), "{command}: {out}");
+        assert!(!ok && out.contains("no net is named `GNDD`"), "{command}: {out}");
+        let (out, ok) = run(&d, &[command, "lna", "--nets", "NO*"]);
+        assert!(!ok && out.contains("no net matches `NO*`"), "{command}: {out}");
+        for nets in ["GND", "GND,NO*"] {
+            let (out, _) = run(&d, &[command, "lna", "--nets", nets, "--dry-run"]);
+            assert!(!out.contains("no net "), "{command} {nets}: {out}");
+        }
     }
     let (out, ok) = run(&d, &["route", "lna", "--nets", "LED_A,LEDD", "--reroute"]);
-    assert!(!ok && out.contains("no net matches `LEDD`"), "{out}");
+    assert!(!ok && out.contains("no net is named `LEDD`"), "{out}");
     let after = std::fs::read_to_string(d.join("lna.pcb.toml")).unwrap();
     assert!(after == before, "the file changed");
 }
@@ -90,11 +122,25 @@ fn a_command_refuses_a_net_the_board_does_not_have() {
 /// Its tracks are still in the file, and naming the net is how they are taken out.
 #[test]
 fn a_reroute_may_name_a_net_that_only_has_old_copper() {
-    let d = lna("renamed");
+    let d = copy("lna", "renamed");
     let old = "[[tracks]]\nnet = \"RENAMED\"\nlayer = \"F.Cu\"\npoints = [[1, 1], [2, 1]]\n";
     add(&d, "lna.pcb.toml", old);
     let (out, ok) = run(&d, &["route", "lna", "--nets", "LED_A,RENAMED", "--reroute"]);
     assert!(ok, "{out}");
     let after = std::fs::read_to_string(d.join("lna.pcb.toml")).unwrap();
     assert!(!after.contains("RENAMED\"") && after.contains("net = \"LED_A\""), "{after}");
+}
+
+/// The engine holds nets by index; what it prints is for people and scripts.
+#[test]
+fn the_layout_report_names_the_nets_of_the_route() {
+    let d = copy("preamp", "report");
+    let out = Command::new(env!("CARGO_BIN_EXE_agentee"))
+        .args(["layout", "preamp", "--from", "finish", "--json", "--dry-run"])
+        .current_dir(&d)
+        .output()
+        .unwrap();
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let tracks = report["detail"]["tracks"].as_array().unwrap();
+    assert!(tracks.iter().any(|t| t["net"] == "VBAT"), "{tracks:?}");
 }

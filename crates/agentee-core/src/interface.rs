@@ -2,7 +2,7 @@ use crate::board::Board;
 use crate::diag::Diags;
 use crate::drc::Findings;
 use crate::geom::{self, P};
-use crate::layout::{LayoutNet, Pair, Placed, Track, Via, ZoneFill};
+use crate::layout::{LayoutNet, Pair, Placed, Track, Via, ZoneFill, glob};
 use crate::units::{Length, Ohms, Percent, Picos};
 use serde::{Deserialize, Serialize};
 
@@ -252,17 +252,14 @@ pub fn check(
         let at = format!("interface {}", f.name);
         let spec = f.spec(d, &at);
         let names: Vec<&str> = cx.nets.iter().map(|n| n.name.as_str()).collect();
-        let members = match crate::layout::nets_matching(&f.nets, &names) {
-            Ok(members) if !members.is_empty() => members,
-            Ok(_) => {
-                d.error(&at, "lists no nets");
-                continue;
-            }
-            Err(why) => {
-                d.error(&at, why);
-                continue;
-            }
-        };
+        let members = crate::layout::listed_nets(&f.nets, &names, glob).or_report(&at, d);
+        for name in f.reference.iter().filter(|r| !names.contains(&r.as_str())) {
+            d.error(&at, format!("reference: no net is named `{name}`"));
+        }
+        if members.is_empty() {
+            d.error(&at, "has no net to check");
+            continue;
+        }
         let mut sides: Vec<Vec<usize>> = Vec::new();
         let mut pairs = Vec::new();
         if spec.differential {

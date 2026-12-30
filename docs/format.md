@@ -526,7 +526,7 @@ pollution_degree = 2               # 1, 2 or 3, default 2
 `barrier primary secondary --clearance 4mm --creepage 6.4mm` write these; `undomain` and
 `unbarrier` remove them.
 
-A name or glob in `nets` that no layout of the board has a net for is an error. A net sits in one
+A name or glob in `nets` that means no net on any layout of the board is an error. A net sits in one
 domain at most. Inside a domain, and for nets in none, the class clearances
 apply as before. Between two domains with a barrier, copper on one layer keeps the barrier's
 `clearance` (`isolation-clearance`), pads of one footprint and pours included. Everything that
@@ -1283,6 +1283,9 @@ line, `title = { text = "LNA v1.0", at = [26, 14.5], layer = "F.SilkS", rotation
 or TOML reads it as part of that table. When no spot is clear, check reports a `board-title`
 error with the least crowded spot as a line to paste, and fab refuses. `agentee edit pcb NAME
 title "LNA v1.0" [--at X,Y] [--layer B.SilkS] [--size 2mm]` writes it, `title --clear` removes it.
+
+In every list of nets of a layout (`fence`, `nets`, `always`, `exclude`) a name that no net has is an
+error, and a glob that matches none is a warning. The rest of the list still counts.
 
 Test access: by default the nets that need a probe are power nets (a class with `current`, or a
 name like `3V3`, `1V8`, `+5V`, `VCC*`, `VDD*`, `VBUS*`, `VBAT*`, `VIN*`, `VSYS*`), ground (`GND`,

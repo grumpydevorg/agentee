@@ -577,8 +577,9 @@ impl Project {
         }
     }
 
-    /// A domain net that no layout of the board has. Left alone it would take the net out of the
-    /// domain, and its barrier with it, without a word. One layout may lack a net that another has.
+    /// An entry of a domain that means no net on any layout of the board. Left alone it would take
+    /// the net out of the domain, and its barrier with it, without a word. So a glob is held to it
+    /// too, unlike elsewhere. One layout may lack a net that another has.
     fn check_domains(&mut self) {
         for b in &mut self.boards {
             let nets: Vec<&str> = self
@@ -595,8 +596,10 @@ impl Project {
                 .domains
                 .iter()
                 .filter_map(|domain| {
-                    let why = crate::layout::nets_matching(&domain.nets, &nets).err()?;
-                    Some((format!("domain {}", domain.name), why))
+                    let glob = crate::layout::glob;
+                    let idle = crate::layout::listed_nets(&domain.nets, &nets, glob).idle();
+                    let why = format!("no net matches {}", idle.join(", "));
+                    (!idle.is_empty()).then(|| (format!("domain {}", domain.name), why))
                 })
                 .collect();
             for (at, why) in unknown {

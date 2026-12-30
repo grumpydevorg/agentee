@@ -53,6 +53,15 @@ impl Work {
         Ok(())
     }
 
+    /// Lets go of a running route, if there is one.
+    pub(crate) fn stop_route(&mut self) -> bool {
+        let routing = self.routing();
+        if routing {
+            self.0 = Kind::Idle;
+        }
+        routing
+    }
+
     pub(crate) fn route(
         &mut self,
         spawn: impl FnOnce() -> Task<Result<RouteResult, String>>,

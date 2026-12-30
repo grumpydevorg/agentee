@@ -2103,7 +2103,7 @@ fn tie_skips_a_pad_its_pour_joins_to_the_plane_far_away_and_ties_nothing_twice()
         let w = t.width.map(|w| format!("width = {w}\n")).unwrap_or_default();
         pcb += &format!(
             "\n[[tracks]]\nnet = \"{}\"\nlayer = \"{}\"\n{w}points = [{}]\n",
-            t.net,
+            l.nets[t.net].name,
             t.layer,
             pts.join(", ")
         );
@@ -2111,7 +2111,7 @@ fn tie_skips_a_pad_its_pour_joins_to_the_plane_far_away_and_ties_nothing_twice()
     for v in &r.vias {
         pcb += &format!(
             "\n[[vias]]\nnet = \"{}\"\nat = [{}, {}]\nvia = \"{}\"\n",
-            v.net, v.at[0], v.at[1], v.via.name
+            l.nets[v.net].name, v.at[0], v.at[1], v.via.name
         );
     }
     let p = board(&pcb);

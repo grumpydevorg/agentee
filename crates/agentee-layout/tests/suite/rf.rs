@@ -110,13 +110,13 @@ fn ground_pads_get_a_via_and_the_router_leaves_the_plane_alone() {
         assert!(dist(tr.points[1], v.at) < 1e-6);
         with += &format!(
             "\n[[tracks]]\nnet = \"{}\"\nlayer = \"{}\"\npoints = [[{}, {}], [{}, {}]]\n\n[[vias]]\nnet = \"{}\"\nat = [{}, {}]\nvia = \"{}\"\n",
-            tr.net,
+            l.nets[tr.net].name,
             tr.layer,
             tr.points[0][0],
             tr.points[0][1],
             v.at[0],
             v.at[1],
-            v.net,
+            l.nets[v.net].name,
             v.at[0],
             v.at[1],
             v.via.name

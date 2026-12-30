@@ -589,6 +589,51 @@ fn routing_one_connection_closes_it() {
     assert!(h.ed().layout(&h.project, 0).ratsnest.is_empty());
 }
 
+/// A new net at the front moves the index of every other one.
+fn add_a_net_in_front(dir: &Path) {
+    let path = dir.join("lna.sch.toml");
+    let text = std::fs::read_to_string(&path).unwrap();
+    let new = "[[nets]]\nname = \"NEW\"\npins = []\n\n[[nets]]";
+    std::fs::write(&path, text.replacen("[[nets]]", new, 1)).unwrap();
+}
+
+#[test]
+fn a_route_does_not_land_on_another_net_when_the_schematic_changes() {
+    let dir = lna();
+    let mut h = Harness::new(&dir);
+    let l = &h.project.layouts[0].item;
+    let t = l.tracks.iter().find(|t| l.nets[t.net].name == "LED_A").unwrap();
+    let t = t.source.entry().unwrap();
+    let ctx = h.ctx.clone();
+    let project = Project::load(&dir).unwrap();
+    h.ed_mut().delete_track(&ctx, &project, 0, t);
+    h.settle();
+    h.ed_mut().save().unwrap();
+    let before = h.ed().text();
+    let (a, b, n) = h.ed().layout(&h.project, 0).ratsnest[0];
+    h.ed_mut().route_connection(&ctx, &project, 0, n, Some((a, b)));
+    add_a_net_in_front(&dir);
+    h.reload();
+    h.settle();
+    assert_eq!(h.ed().layout(&h.project, 0).nets[0].name, "NEW");
+    assert!(h.ed().text() == before, "{}", h.ed().text());
+    assert!(h.ed().note.as_deref().unwrap().contains("other nets"), "{:?}", h.ed().note);
+}
+
+#[test]
+fn a_draft_does_not_change_net_when_the_schematic_changes() {
+    let dir = lna();
+    let mut h = Harness::new(&dir);
+    let start = h.project.layouts[0].item.tracks[0].points[0];
+    h.key(Key::X, Modifiers::NONE);
+    h.click(start);
+    assert!(h.ed().draft.is_some(), "the route starts on copper");
+    add_a_net_in_front(&dir);
+    h.reload();
+    h.frame(vec![]);
+    assert!(h.ed().draft.is_none() && h.ed().note.is_some(), "{:?}", h.ed().note);
+}
+
 #[test]
 fn a_selected_track_over_a_pad_drags_before_the_pad() {
     let dir = lna();

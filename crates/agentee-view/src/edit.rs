@@ -121,6 +121,8 @@ impl Disk {
 
 pub struct Editor {
     pub path: PathBuf,
+    /// The nets that the indices in a draft, a selection and a running route mean.
+    nets: Vec<String>,
     /// What `doc` was edited from.
     disk: Disk,
     saved: Saved,
@@ -154,6 +156,7 @@ impl Editor {
         let disk = Disk::of(disk, &doc);
         Ok(Editor {
             path,
+            nets: names(&project.layouts[i].item),
             disk,
             saved: Saved::Clean,
             doc,
@@ -314,7 +317,25 @@ impl Editor {
         self.job = Some((self.seq, Task::spawn(ctx, move || inputs.resolve(&text))));
     }
 
+    /// Drops what goes by the index of a net when the schematic has other nets than before: the
+    /// index may mean another net now.
+    fn follow_nets(&mut self, project: &Project, i: usize) {
+        let l = self.layout(project, i);
+        if l.nets.iter().map(|n| &n.name).eq(&self.nets) {
+            return;
+        }
+        self.nets = names(l);
+        if matches!(self.sel, Some(Sel::Ratsnest(..))) {
+            self.sel = None;
+        }
+        let drawn = self.draft.take().is_some();
+        if self.work.stop_route() || drawn {
+            self.note = Some("the schematic has other nets now, start this track again".into());
+        }
+    }
+
     pub fn poll(&mut self, ctx: &egui::Context, project: &Project, i: usize) {
+        self.follow_nets(project, i);
         crate::engine::poll(self, ctx, project, i);
         if self.drag.is_some() {
             return;
@@ -329,6 +350,7 @@ impl Editor {
             Step::Done(Ok(e)) => {
                 self.shown = Some(e);
                 self.error = None;
+                self.follow_nets(project, i);
                 self.keep_selection();
             }
             Step::Done(Err(e)) => self.error = Some(e),
@@ -669,8 +691,7 @@ impl Editor {
             self.note.get_or_insert_with(|| "the router found nothing to add".into());
             return;
         }
-        let nets: Vec<String> =
-            self.layout(project, i).nets.iter().map(|n| n.name.clone()).collect();
+        let nets = names(self.layout(project, i));
         let note = self.note.clone();
         let (first_track, first_via) = (self.len_of("tracks"), self.len_of("vias"));
         self.commit(
@@ -1259,6 +1280,10 @@ fn set_engine(doc: &mut File, section: &str, key: &str, value: Option<Value>) {
 
 pub fn near(a: P, b: P) -> bool {
     geom::dist(a, b) < 1e-6
+}
+
+fn names(l: &Layout) -> Vec<String> {
+    l.nets.iter().map(|n| n.name.clone()).collect()
 }
 
 fn locked_of(doc: &File, reference: &str) -> bool {

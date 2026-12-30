@@ -1696,8 +1696,7 @@ pub fn testpoints(root: &Path, name: &str, o: &TestpointOptions) -> Result<Value
         }
     }
     if !o.nets.is_empty() {
-        let names: Vec<&str> = layout.nets.iter().map(|n| n.name.as_str()).collect();
-        tp::known(&o.nets, &names)?;
+        agentee_core::layout::listed_nets(&o.nets, &layout.net_names(), tp::matches).or_refuse()?;
         spec.nets = o.nets.clone();
     }
     let mut targets = Vec::new();

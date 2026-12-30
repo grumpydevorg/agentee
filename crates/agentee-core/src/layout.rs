@@ -312,14 +312,7 @@ fn keepouts_of(
             );
             continue;
         }
-        let nets = match nets_matching(&k.nets, net_names) {
-            Ok(nets) => nets,
-            // It still bars everything until the name is right.
-            Err(why) => {
-                d.error(&at, why);
-                Vec::new()
-            }
-        };
+        let nets = listed_nets(&k.nets, net_names, glob).or_report(&at, d);
         let layers = if k.layers.is_empty() { copper.to_vec() } else { k.layers.clone() };
         out.push(Keepout { outline: k.points.iter().map(|p| p.to_mm()).collect(), layers, nets });
     }
@@ -828,10 +821,13 @@ pub struct SilkBox {
 }
 
 impl Layout {
-    /// See [`nets_matching`].
-    pub fn nets_matching(&self, patterns: &[String]) -> Result<Vec<usize>, String> {
-        let names: Vec<&str> = self.nets.iter().map(|n| n.name.as_str()).collect();
-        nets_matching(patterns, &names)
+    /// The nets a command is asked for. One that the board does not have is an error.
+    pub fn nets_matching(&self, list: &[String]) -> Result<Vec<usize>, String> {
+        listed_nets(list, &self.net_names(), glob).or_refuse()
+    }
+
+    pub fn net_names(&self) -> Vec<&str> {
+        self.nets.iter().map(|n| n.name.as_str()).collect()
     }
 
     pub fn board_texts(&self) -> Vec<SilkText> {
@@ -1341,15 +1337,8 @@ impl LayoutFile {
                 d.error(&at, format!("no placed part matches `{}`", f.reference));
                 continue;
             }
-            let named =
-                nets_matching(&f.always, &net_names).and(nets_matching(&f.nets, &net_names));
-            let only = match named {
-                Ok(only) => only,
-                Err(why) => {
-                    d.error(&at, why);
-                    continue;
-                }
-            };
+            listed_nets(&f.always, &net_names, glob).or_report(&at, d);
+            let only = listed_nets(&f.nets, &net_names, glob).or_report(&at, d);
             let mut placed = 0;
             let names = f.via.as_ref().map(crate::board::ViaNames::list).unwrap_or_default();
             let asked = match board.vias_named(&names) {
@@ -1626,13 +1615,7 @@ impl LayoutFile {
                 }
             } else {
                 let pitch = st.pitch.map(Positive::to_mm).unwrap_or(1.0);
-                let fenced = match nets_matching(&st.fence, &net_names) {
-                    Ok(fenced) => fenced,
-                    Err(why) => {
-                        d.error(&at, why);
-                        continue;
-                    }
-                };
+                let fenced = listed_nets(&st.fence, &net_names, glob).or_report(&at, d);
                 for t in tracks.iter().filter(|t| fenced.contains(&t.net)) {
                     let gap = class_of(board, &nets[t.net].class)
                         .and_then(|c| c.coplanar_gap.map(Length::to_mm))
@@ -2262,10 +2245,8 @@ impl LayoutFile {
             &mut found,
         );
         let test = self.test.clone().unwrap_or_default().resolve(d);
-        for list in [&test.nets, &test.exclude] {
-            if let Err(why) = crate::testpoint::known(list, &net_names) {
-                d.error("test", why);
-            }
+        for (at, list) in [("test.nets", &test.nets), ("test.exclude", &test.exclude)] {
+            listed_nets(list, &net_names, crate::testpoint::matches).or_report(at, d);
         }
         let engine = self.engine.clone().unwrap_or_default();
         engine.check(&net_names, d);
@@ -2507,13 +2488,7 @@ impl LayoutFile {
         let names: Vec<&str> = nets.iter().map(|n| n.name.as_str()).collect();
         for (i, m) in self.match_groups.iter().enumerate() {
             let at = format!("match_groups[{i}] {}", m.name);
-            let members = match nets_matching(&m.nets, &names) {
-                Ok(members) => members,
-                Err(why) => {
-                    d.error(&at, why);
-                    continue;
-                }
-            };
+            let members = listed_nets(&m.nets, &names, glob).or_report(&at, d);
             if members.len() < 2 {
                 d.error(&at, "matches fewer than two nets");
                 continue;
@@ -4932,26 +4907,66 @@ pub(crate) fn unit(a: P, b: P) -> Option<P> {
     (l > 1e-9).then(|| [(b[0] - a[0]) / l, (b[1] - a[1]) / l])
 }
 
-/// The nets that a list of names and globs means, by index. An entry that means none is an error:
-/// left out, the rest would look as if all of it was obeyed. Only a bare `*` may mean none.
-pub fn nets_matching<S: AsRef<str>>(patterns: &[S], names: &[&str]) -> Result<Vec<usize>, String> {
+/// What a list of net names and globs means.
+#[must_use]
+pub struct ListedNets {
+    /// The nets it means, by index.
+    nets: Vec<usize>,
+    /// Its names that no net has.
+    unknown: Vec<String>,
+    /// Its globs that match no net. That may be meant: `LED_*` on a board without LEDs.
+    unused: Vec<String>,
+}
+
+/// Works out which of `names` the entries of `list` mean, `fits` being how one matches a name.
+pub fn listed_nets(list: &[String], names: &[&str], fits: fn(&str, &str) -> bool) -> ListedNets {
     let mut hit = vec![false; names.len()];
-    let mut unknown: Vec<String> = Vec::new();
-    for pattern in patterns.iter().map(AsRef::as_ref) {
-        let mut any = pattern == "*";
+    let mut out = ListedNets { nets: Vec::new(), unknown: Vec::new(), unused: Vec::new() };
+    for entry in list {
+        let mut any = entry == "*";
         for (k, name) in names.iter().enumerate() {
-            if glob(pattern, name) {
+            if fits(entry, name) {
                 (hit[k], any) = (true, true);
             }
         }
         if !any {
-            unknown.push(format!("`{pattern}`"));
+            let glob = entry.contains(['*', '?']);
+            if glob { &mut out.unused } else { &mut out.unknown }.push(format!("`{entry}`"));
         }
     }
-    if !unknown.is_empty() {
-        return Err(format!("no net matches {}", unknown.join(", ")));
+    out.nets = (0..names.len()).filter(|&k| hit[k]).collect();
+    out
+}
+
+impl ListedNets {
+    /// For a list in a file: a name no net has is an error and a glob without a net a warning.
+    /// The rest of the list counts either way.
+    pub fn or_report(self, at: &str, d: &mut Diags) -> Vec<usize> {
+        if !self.unknown.is_empty() {
+            d.error(at, format!("no net is named {}", self.unknown.join(", ")));
+        }
+        if !self.unused.is_empty() {
+            d.warn(at, format!("no net matches {}", self.unused.join(", ")));
+        }
+        self.nets
     }
-    Ok((0..names.len()).filter(|&k| hit[k]).collect())
+
+    /// For a list given to a command, which does nothing when a name is wrong or all of the list
+    /// means no net.
+    pub fn or_refuse(self) -> Result<Vec<usize>, String> {
+        if !self.unknown.is_empty() {
+            return Err(format!("no net is named {}", self.unknown.join(", ")));
+        }
+        if self.nets.is_empty() && !self.unused.is_empty() {
+            return Err(format!("no net matches {}", self.unused.join(", ")));
+        }
+        Ok(self.nets)
+    }
+
+    /// The entries that mean no net, names and globs.
+    pub fn idle(self) -> Vec<String> {
+        [self.unknown, self.unused].concat()
+    }
 }
 
 pub fn glob(pat: &str, s: &str) -> bool {
