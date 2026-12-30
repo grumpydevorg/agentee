@@ -336,6 +336,9 @@ impl SchematicFile {
 
     pub fn resolve_netlist(&self, lib: &Library, d: &mut Diags) -> Schematic {
         let mut parts = Vec::new();
+        // One part can be drawn as several units, and is fitted or not as a whole.
+        let unfitted: std::collections::HashSet<&str> =
+            self.parts.iter().filter(|p| p.dnp).map(|p| p.reference.as_str()).collect();
         for (i, p) in self.parts.iter().enumerate() {
             let at = format!("parts[{i}] {}", p.reference);
             let Some(sym) = lib.symbols.get(short(&p.symbol)) else {
@@ -363,7 +366,7 @@ impl SchematicFile {
                 rotation: rotation.rem_euclid(360.0),
                 mirror: p.mirror,
                 unit,
-                dnp: p.dnp,
+                dnp: unfitted.contains(p.reference.as_str()),
                 fields: p.fields.clone(),
                 symbol: (*sym).clone(),
                 symbol_name: sym.name.clone(),
@@ -450,7 +453,21 @@ impl SchematicFile {
     }
 }
 
+/// A footprint that stands for a hole or a mark, with nothing to buy or place.
+pub fn is_mechanical(footprint: &str) -> bool {
+    footprint.starts_with("MountingHole") || footprint.starts_with("Fiducial")
+}
+
 impl Schematic {
+    /// Whether the assembler buys and places this part. One that is only on the layout counts.
+    pub fn is_assembled(&self, reference: &str) -> bool {
+        self.parts.iter().filter(|p| p.reference == reference).all(|p| {
+            !p.dnp
+                && p.fields.get("assembly").is_none_or(|v| v != "no")
+                && !p.footprint.as_deref().is_some_and(is_mechanical)
+        })
+    }
+
     pub fn add_class_rails(&mut self, board: &crate::board::Board) {
         for n in &self.nets {
             if self.rails.contains_key(&n.name) {

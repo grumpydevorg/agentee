@@ -46,20 +46,13 @@ pub fn bom(sch: &Schematic) -> Vec<BomLine> {
     let mut seen = std::collections::HashSet::new();
     let mut lines: Vec<BomLine> = Vec::new();
     for p in &sch.parts {
-        if !seen.insert(p.reference.as_str()) {
+        if !seen.insert(p.reference.as_str()) || !sch.is_assembled(&p.reference) {
             continue;
         }
         let units: Vec<_> = sch.parts.iter().filter(|u| u.reference == p.reference).collect();
         let field =
             |k: &str| units.iter().find_map(|u| u.fields.get(k).cloned()).filter(|v| !v.is_empty());
         let footprint = units.iter().find_map(|u| u.footprint.clone()).unwrap_or_default();
-        let skip = units.iter().any(|u| u.dnp)
-            || field("assembly").as_deref() == Some("no")
-            || footprint.starts_with("MountingHole")
-            || footprint.starts_with("Fiducial");
-        if skip {
-            continue;
-        }
         let (manufacturer, mpn) =
             match (field("mfr").or_else(|| field("manufacturer")), field("mpn")) {
                 (None, Some(m)) => match split_maker(&m) {

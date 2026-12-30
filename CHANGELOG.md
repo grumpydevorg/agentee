@@ -35,6 +35,8 @@ All notable changes to agentee are listed here. The format follows
   stored plan from before counts as stale.
 
 ### Fixed
+- A part drawn as several units is not fitted when any of them has `dnp` or `assembly = "no"`. `bom` left
+  it out, while `fab`, the checks and the sims went by the first unit or by each for itself.
 - `import board` stops when the `.kicad_pro` beside the board cannot be read, and says so when there is
   none. It imported the board without its net classes and design rules.
 - `import board` keeps vias apart that differ only in the size of their backdrill.
