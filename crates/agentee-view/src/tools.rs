@@ -641,13 +641,7 @@ pub fn hint(ui: &Ui, rect: Rect, ed: &Editor) {
         (Tool::Via, _) => "click copper to place a via of its net",
     };
     let p = ui.painter_at(rect);
-    p.text(
-        rect.left_bottom() + Vec2::new(8.0, -24.0),
-        Align2::LEFT_BOTTOM,
-        text,
-        egui::FontId::proportional(11.5),
-        LEGEND.gamma_multiply(0.8),
-    );
+    crate::narrow::canvas_hint(&p, rect, 24.0, text.into(), 11.5, LEGEND.gamma_multiply(0.8));
     let mut at = rect.left_top() + Vec2::new(10.0, 8.0);
     for (line, col) in [(ed.note.clone(), WARN), (ed.error.clone(), FAULT)] {
         if let Some(line) = line {

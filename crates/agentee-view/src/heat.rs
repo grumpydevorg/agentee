@@ -270,7 +270,7 @@ pub fn props(ui: &mut Ui, s: &agentee_core::sim::Sim, r: &MapResult, rail: Color
 pub fn readings(ui: &mut Ui, list: &[agentee_core::sim::Reading]) {
     Line::new().legend("readings").show(ui);
     let cols = [("what", 150.0), ("value", 90.0), ("detail", 150.0)];
-    Table::new(&cols, list.len()).show(ui, |i, p, row, at| {
+    crate::narrow::table(ui, &cols, list.len(), |i, p, row, at| {
         let x = &list[i];
         cell(p, row, at(0), cols[0].1, &x.label, VALUE);
         cell(p, row, at(1), cols[1].1, &fmt(x.value as f32, &x.unit), TRACE);

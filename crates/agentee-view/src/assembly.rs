@@ -259,14 +259,19 @@ pub fn page(ui: &mut Ui, project: &Project, i: usize, guide: &mut Guide) {
         .exact_size(RAIL_H)
         .frame(frame(16, 8))
         .show(ui, |ui| rail(ui, guide));
-    egui::Panel::left("assembly-step")
-        .resizable(false)
-        .exact_size(STEP_W)
-        .frame(frame(22, 18))
-        .show(ui, |ui| instruction(ui, guide));
+    let step = if crate::narrow::narrow(ui.ctx()) {
+        egui::Panel::bottom("assembly-step-below").exact_size(ui.available_height() * 0.55)
+    } else {
+        egui::Panel::left("assembly-step").exact_size(STEP_W)
+    };
+    step.resizable(false).frame(frame(22, 18)).show(ui, |ui| {
+        egui::ScrollArea::vertical()
+            .auto_shrink([false, false])
+            .show(ui, |ui| instruction(ui, guide))
+    });
     egui::CentralPanel::no_frame().show(ui, |ui| {
         ui.add_space(4.0);
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.add_space(10.0);
             ui.label(legend("drag to pan, scroll to zoom, F or double click fits the board"));
         });

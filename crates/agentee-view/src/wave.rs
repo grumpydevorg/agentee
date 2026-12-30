@@ -644,7 +644,7 @@ pub fn props(ui: &mut Ui, s: &Sim, rail: Color32) {
     if let Some(r) = &s.logic_result {
         Line::new().legend("readings").show(ui);
         let cols = [("what", 150.0), ("value", 90.0), ("detail", 150.0)];
-        Table::new(&cols, r.readings.len()).show(ui, |i, p, row, at| {
+        crate::narrow::table(ui, &cols, r.readings.len(), |i, p, row, at| {
             let x = &r.readings[i];
             cell(p, row, at(0), cols[0].1, &x.label, VALUE);
             cell(p, row, at(1), cols[1].1, &format!("{}", x.value), TRACE);

@@ -45,20 +45,16 @@ fn tab_strip(
     const TAB_H: f32 = 24.0;
     const GAP: f32 = 22.0;
     const SEAM: f32 = 40.0;
+    const PANELS_W: f32 = 260.0;
+    const ROW: f32 = TAB_H + 2.0;
     let width = ui.available_width();
-    let (strip, _) = ui.allocate_exact_size(Vec2::new(width, TAB_H + 2.0), Sense::hover());
-    let p = ui.painter().clone();
-    let mut x = strip.left();
-    let mut mark = None;
+    let origin = ui.cursor().min;
+    let right_edge = origin.x + width;
+    let mut at = Vec2::ZERO;
+    let mut placed = Vec::new();
+    let mut seams = Vec::new();
     for (g, group) in groups.iter().enumerate() {
-        if g > 0 {
-            let seam = x + SEAM / 2.0 - GAP;
-            p.line_segment(
-                [Pos2::new(seam, strip.top() + 5.0), Pos2::new(seam, strip.bottom() - 7.0)],
-                Stroke::new(1.0, ETCH),
-            );
-            x += SEAM - GAP;
-        }
+        let mut seam = g > 0;
         for (tab, label, count) in group {
             let on = *current == *tab;
             let mut job = egui::text::LayoutJob::default();
@@ -84,50 +80,81 @@ fn tab_strip(
             }
             let galley = ui.fonts_mut(|f| f.layout_job(job));
             let w = galley.size().x;
-            let hit =
-                Rect::from_min_size(Pos2::new(x - 6.0, strip.top()), Vec2::new(w + 12.0, TAB_H));
-            let r = ui.interact(hit, ui.id().with(("tab", *label)), Sense::click());
-            if r.hovered() && !on {
-                p.rect_filled(hit, 3.0, BAND);
-                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            let gap = if std::mem::take(&mut seam) { SEAM - GAP } else { 0.0 };
+            if at.x > 0.0 && origin.x + at.x + gap + w > right_edge {
+                at = Vec2::new(0.0, at.y + ROW);
+            } else if gap > 0.0 {
+                seams.push(at + Vec2::new(SEAM / 2.0 - GAP, 0.0));
+                at.x += gap;
             }
-            if r.clicked() {
-                *current = *tab;
-            }
-            p.galley(Pos2::new(x, strip.top() + (TAB_H - galley.size().y) / 2.0), galley, VALUE);
-            if on {
-                mark = Some((x, w));
-            }
-            x += w + GAP;
+            placed.push((*tab, *label, galley, at));
+            at.x += w + GAP;
         }
+    }
+    let inline = width - at.x >= PANELS_W;
+    let (strip, _) = ui.allocate_exact_size(Vec2::new(width, at.y + ROW), Sense::hover());
+    let p = ui.painter().clone();
+    for seam in seams {
+        let top = strip.min + seam;
+        p.line_segment(
+            [top + Vec2::new(0.0, 5.0), top + Vec2::new(0.0, TAB_H - 5.0)],
+            Stroke::new(1.0, ETCH),
+        );
     }
     p.rect_filled(
         Rect::from_min_size(Pos2::new(strip.left(), strip.bottom() - 1.0), Vec2::new(width, 1.0)),
         0.0,
         ETCH,
     );
-    if let Some((x, w)) = mark {
-        p.rect_filled(
-            Rect::from_min_size(Pos2::new(x, strip.bottom() - 2.0), Vec2::new(w, 2.0)),
-            0.0,
-            READOUT,
-        );
-    }
-    let mut right = ui.new_child(
-        egui::UiBuilder::new()
-            .max_rect(Rect::from_min_max(
-                Pos2::new(x, strip.top()),
-                Pos2::new(strip.right(), strip.bottom() - 2.0),
-            ))
-            .layout(egui::Layout::right_to_left(egui::Align::Center)),
-    );
-    for (k, (name, what)) in PANELS.iter().enumerate().rev() {
-        let verb = if panels[k] { "hide" } else { "show" };
-        if toggle(&mut right, name, panels[k]).on_hover_text(format!("{verb} {what}")).clicked() {
-            panels[k] = !panels[k];
+    for (tab, label, galley, at) in placed {
+        let on = *current == tab;
+        let min = strip.min + at;
+        let w = galley.size().x;
+        let hit = Rect::from_min_size(min - Vec2::new(6.0, 0.0), Vec2::new(w + 12.0, TAB_H));
+        let r = ui.interact(hit, ui.scope_id().with(("tab", label)), Sense::click());
+        if r.hovered() && !on {
+            p.rect_filled(hit, 3.0, BAND);
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+        if r.clicked() {
+            *current = tab;
+        }
+        p.galley(min + Vec2::new(0.0, (TAB_H - galley.size().y) / 2.0), galley, VALUE);
+        if on {
+            p.rect_filled(
+                Rect::from_min_size(min + Vec2::new(0.0, TAB_H), Vec2::new(w, 2.0)),
+                0.0,
+                READOUT,
+            );
         }
     }
-    right.label(legend("panels"));
+    let mut toggles = |ui: &mut Ui, order: [usize; 3]| {
+        for k in order {
+            let (name, what) = PANELS[k];
+            let verb = if panels[k] { "hide" } else { "show" };
+            if toggle(ui, name, panels[k]).on_hover_text(format!("{verb} {what}")).clicked() {
+                panels[k] = !panels[k];
+            }
+        }
+    };
+    if inline {
+        let mut right = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(Rect::from_min_max(
+                    Pos2::new(strip.left() + at.x, strip.bottom() - ROW),
+                    Pos2::new(strip.right(), strip.bottom() - 2.0),
+                ))
+                .layout(egui::Layout::right_to_left(egui::Align::Center)),
+        );
+        toggles(&mut right, [2, 1, 0]);
+        right.label(legend("panels"));
+    } else {
+        ui.add_space(4.0);
+        ui.horizontal_wrapped(|ui| {
+            ui.label(legend("panels"));
+            toggles(ui, [0, 1, 2]);
+        });
+    }
 }
 
 enum Leave {
@@ -159,6 +186,7 @@ pub struct App {
     selected: Option<(Kind, String)>,
     assembly: Option<String>,
     show_list: bool,
+    list_over: bool,
     library: crate::library::Shelf,
     plan: crate::testplan::State,
     last: std::collections::HashMap<Kind, String>,
@@ -203,6 +231,7 @@ impl App {
             selected: None,
             assembly: None,
             show_list: true,
+            list_over: false,
             library: Default::default(),
             plan: Default::default(),
             last: Default::default(),
@@ -492,8 +521,14 @@ impl App {
     }
 
     fn header(&mut self, ui: &mut Ui) {
-        ui.horizontal(|ui| {
-            Line::new().legend("agentee").value(self.path.display().to_string()).show(ui);
+        let narrow = crate::narrow::narrow(ui.ctx());
+        if narrow {
+            Line::new().legend("agentee").value(self.path.display().to_string()).elided(ui);
+        }
+        ui.horizontal_wrapped(|ui| {
+            if !narrow {
+                Line::new().legend("agentee").value(self.path.display().to_string()).show(ui);
+            }
             if toggle(ui, "open", self.browser.is_some())
                 .on_hover_text("open another project folder or file, ctrl+O")
                 .clicked()
@@ -520,7 +555,7 @@ impl App {
                     self.back_to_working_copy();
                 }
             }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let mut lamps = |ui: &mut Ui| {
                 if let Some(v) = &self.revision {
                     lamp(ui, &format!("rev {}", v.label), false, true).on_hover_text(
                         "a checkout of an earlier commit read from git into memory. Nothing is written to disk",
@@ -545,7 +580,13 @@ impl App {
                 {
                     self.st.show_checks = !self.st.show_checks;
                 }
-            });
+            };
+            if narrow {
+                ui.end_row();
+                lamps(ui);
+            } else {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), lamps);
+            }
         });
         ui.add_space(6.0);
         let p = &self.project;
@@ -564,9 +605,10 @@ impl App {
             vec![(Tab::Library, "library", None)],
         ];
         let mut tab = self.tab;
-        let mut panels = [self.show_list, self.st.show_details, self.st.show_checks];
+        let list = if narrow { &mut self.list_over } else { &mut self.show_list };
+        let mut panels = [*list, self.st.show_details, self.st.show_checks];
         tab_strip(ui, &mut tab, &groups, &mut panels);
-        [self.show_list, self.st.show_details, self.st.show_checks] = panels;
+        [*list, self.st.show_details, self.st.show_checks] = panels;
         if tab != self.tab {
             self.switch(tab);
         }
@@ -593,7 +635,7 @@ impl App {
         }
     }
 
-    fn assembly_list(&mut self, ui: &mut Ui) {
+    fn assembly_list(&mut self, ui: &mut Ui) -> bool {
         ui.label(legend("boards to build"));
         ui.add_space(6.0);
         let current = self.assembly_layout();
@@ -633,9 +675,11 @@ impl App {
                 clicked = Some(e.name.clone());
             }
         }
+        let picked = clicked.is_some();
         if let Some(n) = clicked {
             self.assembly = Some(n);
         }
+        picked
     }
 
     fn assembly_layout(&self) -> Option<usize> {
@@ -643,7 +687,17 @@ impl App {
         self.assembly.as_ref().and_then(by_name).or((!self.project.layouts.is_empty()).then_some(0))
     }
 
-    fn list(&mut self, ui: &mut Ui) {
+    fn list_page(&mut self, ui: &mut Ui) {
+        let picked = egui::Frame::NONE
+            .inner_margin(egui::Margin::symmetric(10, 8))
+            .show(ui, |ui| self.list(ui))
+            .inner;
+        if picked {
+            self.list_over = false;
+        }
+    }
+
+    fn list(&mut self, ui: &mut Ui) -> bool {
         let tab = match self.tab {
             Tab::Item(k) => k,
             Tab::Assembly => return self.assembly_list(ui),
@@ -754,9 +808,11 @@ impl App {
                 }
             },
         );
+        let picked = clicked.is_some();
         if let Some(r) = clicked {
             self.select(r);
         }
+        picked
     }
 
     fn error_toast(&mut self, ctx: &egui::Context) {
@@ -780,7 +836,7 @@ impl App {
         egui::Modal::new(egui::Id::unique("unsaved-edits"))
             .backdrop_color(egui::Color32::from_black_alpha(150))
             .show(ctx, |ui| {
-                ui.set_width(440.0);
+                ui.set_width(crate::narrow::modal_width(ui.ctx(), 440.0));
                 modal_title(ui, "unsaved layout edits");
                 note(
                     ui,
@@ -873,7 +929,8 @@ impl eframe::App for App {
                 bottom: 2,
             }))
             .show(ui, |ui| self.header(ui));
-        if self.show_list {
+        let narrow = crate::narrow::narrow(&ctx);
+        if self.show_list && !narrow {
             egui::Panel::left("items")
                 .resizable(true)
                 .default_size(240.0)
@@ -897,6 +954,9 @@ impl eframe::App for App {
             let r = ui.max_rect();
             ui.painter().rect_filled(r, 0.0, CHASSIS);
             ui.painter().line_segment([r.left_top(), r.left_bottom()], Stroke::new(1.0, ETCH));
+            if narrow && self.list_over {
+                return self.list_page(ui);
+            }
             match self.tab {
                 Tab::Assembly => return self.assembly_page(ui),
                 Tab::Library => {
@@ -945,6 +1005,211 @@ impl eframe::App for App {
                 }
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn texts(shape: &egui::Shape, clip: Rect, out: &mut Vec<(String, Rect, Rect)>) {
+        match shape {
+            egui::Shape::Text(t) => {
+                let rect = t.galley.rect.translate(t.pos.to_vec2());
+                out.push((t.galley.text().to_string(), rect, clip));
+            }
+            egui::Shape::Vec(v) => v.iter().for_each(|s| texts(s, clip, out)),
+            _ => {}
+        }
+    }
+
+    fn run(
+        ctx: &egui::Context,
+        app: &mut App,
+        frame: &mut eframe::Frame,
+        width: f32,
+        events: Vec<egui::Event>,
+    ) -> Vec<(String, Rect, Rect)> {
+        let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(width, 844.0));
+        let input = egui::RawInput { screen_rect: Some(screen), events, ..Default::default() };
+        let mut out = ctx.run_ui(input, |ui| eframe::App::ui(app, ui, frame));
+        out.textures_delta.clear();
+        let mut seen = Vec::new();
+        out.shapes.iter().for_each(|s| texts(&s.shape, s.clip_rect, &mut seen));
+        seen
+    }
+
+    fn open(dir: &std::path::Path, select: &str) -> (egui::Context, App, eframe::Frame) {
+        let ctx = egui::Context::default();
+        let cc = eframe::CreationContext::_new_kittest(ctx.clone());
+        let mut app = App::new(&cc, dir.to_path_buf(), Some(select.to_string()), false, false);
+        let mut frame = eframe::Frame::_new_kittest();
+        for _ in 0..200 {
+            run(&ctx, &mut app, &mut frame, 390.0, Vec::new());
+            if app.loading.is_none() && !app.project.all_refs().is_empty() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        (ctx, app, frame)
+    }
+
+    fn layout(
+        dir: &std::path::Path,
+        width: f32,
+        select: &str,
+        list: bool,
+    ) -> Vec<(String, Rect, Rect)> {
+        let (ctx, mut app, mut frame) = open(dir, select);
+        app.list_over = list;
+        let mut seen = Vec::new();
+        for _ in 0..3 {
+            seen = run(&ctx, &mut app, &mut frame, width, Vec::new());
+        }
+        seen
+    }
+
+    const PAGES: [&str; 9] = [
+        "pcb:preamp",
+        "sch:preamp",
+        "board:preamp",
+        "sim:preamp-ac",
+        "symbol:1N4148TR",
+        "footprint:D_DO-35_SOD27_P7.62mm_Horizontal",
+        "assembly",
+        "test plan",
+        "library",
+    ];
+
+    fn dialog(width: f32, mut show: impl FnMut(&egui::Context)) -> Vec<(String, Rect, Rect)> {
+        let ctx = egui::Context::default();
+        egui_bench::install(&ctx);
+        let mut seen = Vec::new();
+        for _ in 0..4 {
+            let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(width, 844.0));
+            let input = egui::RawInput { screen_rect: Some(screen), ..Default::default() };
+            let mut out = ctx.run_ui(input, |ui| show(ui.ctx()));
+            out.textures_delta.clear();
+            seen.clear();
+            out.shapes.iter().for_each(|s| texts(&s.shape, s.clip_rect, &mut seen));
+        }
+        seen
+    }
+
+    #[test]
+    fn every_dialog_fits_a_phone_width() {
+        use crate::partdialog::{AddPart, FixMatch, add_part, fix_match};
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/preamp");
+        let project = Project::load(&dir).unwrap();
+        let mut bad = Vec::new();
+        for width in [390.0, 412.0] {
+            let mut add = AddPart::default();
+            let mut fix = FixMatch::new("R_10k", Some("MFR-25FBF52-10K"), Some("Yageo"), "");
+            let mut layout = crate::newlayout::Form::new(&project);
+            let dialogs = [
+                (
+                    "add part",
+                    dialog(width, |c| drop(add_part(c, &dir, &["resistor".to_string()], &mut add))),
+                ),
+                ("fix match", dialog(width, |c| drop(fix_match(c, &dir, &mut fix)))),
+                (
+                    "new layout",
+                    dialog(width, |c| drop(crate::newlayout::show(c, &project, &dir, &mut layout))),
+                ),
+            ];
+            for (name, seen) in dialogs {
+                assert!(seen.len() > 3, "{name} drew nothing");
+                for (t, r, c) in seen {
+                    let shown = r.intersect(c).is_positive();
+                    if shown && (r.left() < 0.0 || r.right() > width || r.right() > c.right() + 1.0)
+                    {
+                        bad.push(format!("{width} {name}: cut {t:?} {r:?} in {c:?}"));
+                    }
+                }
+            }
+        }
+        assert!(bad.is_empty(), "{}", bad.join("\n"));
+    }
+
+    #[test]
+    fn tapping_list_then_an_item_shows_it_on_a_phone() {
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/preamp");
+        let (ctx, mut app, mut frame) = open(&dir, "sch:preamp");
+        let tap = |app: &mut App, frame: &mut eframe::Frame, text: &str| {
+            let seen = run(&ctx, app, frame, 390.0, Vec::new());
+            let at = seen.iter().rfind(|(t, ..)| t == text).expect(text).1.center();
+            for pressed in [true, false] {
+                let button = egui::Event::PointerButton {
+                    pos: at,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: Default::default(),
+                };
+                run(&ctx, app, frame, 390.0, vec![egui::Event::PointerMoved(at), button]);
+            }
+        };
+        for _ in 0..2 {
+            tap(&mut app, &mut frame, "LIST");
+            assert!(app.list_over);
+            tap(&mut app, &mut frame, "preamp");
+            assert!(!app.list_over);
+        }
+        assert!(app.show_list);
+    }
+
+    #[test]
+    fn every_example_item_fits_a_phone_width() {
+        let examples = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples");
+        let mut bad = Vec::new();
+        for example in ["lna", "sdr", "logic", "hdi"] {
+            let dir = examples.join(example);
+            let project = Project::load(&dir).unwrap();
+            for r in project.all_refs() {
+                if !matches!(r, ItemRef::Sim(_) | ItemRef::Board(_)) {
+                    continue;
+                }
+                let kind = if matches!(r, ItemRef::Sim(_)) { "sim" } else { "board" };
+                let select = format!("{kind}:{}", project.name_of(r));
+                check(&mut bad, &dir, 390.0, &select, false);
+            }
+        }
+        assert!(bad.is_empty(), "{}", bad.join("\n"));
+    }
+
+    #[test]
+    fn every_page_fits_a_phone_width() {
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/preamp");
+        let mut bad = Vec::new();
+        for width in [390.0, 412.0] {
+            for (select, list) in PAGES.iter().flat_map(|p| [(*p, false), (*p, true)]) {
+                check(&mut bad, &dir, width, select, list);
+            }
+        }
+        assert!(bad.is_empty(), "{}", bad.join("\n"));
+    }
+
+    fn check(bad: &mut Vec<String>, dir: &std::path::Path, width: f32, select: &str, list: bool) {
+        let seen = layout(dir, width, select, list);
+        assert!(seen.len() > 10, "{select} drew nothing");
+        let shown: Vec<(&str, Rect)> = seen
+            .iter()
+            .filter(|(_, r, c)| r.intersect(*c).is_positive())
+            .map(|(t, r, c)| {
+                let past_right = r.right() > c.right() + 1.0 && c.right() > width - 16.0;
+                let past_left = r.left() < c.left() - 1.0 && c.left() < 16.0;
+                if past_right || past_left || c.right() > width + 1.0 {
+                    bad.push(format!("{width} {select} {list}: cut {t:?} {r:?} in {c:?}"));
+                }
+                (t.as_str(), r.intersect(*c).shrink(1.0))
+            })
+            .collect();
+        for (k, (a, ra)) in shown.iter().enumerate() {
+            for (b, rb) in &shown[k + 1..] {
+                if a != b && ra.intersects(*rb) {
+                    bad.push(format!("{width} {select} {list}: {a:?} over {b:?}"));
+                }
+            }
+        }
     }
 }
 

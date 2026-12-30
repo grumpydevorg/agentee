@@ -132,6 +132,7 @@ impl PageState {
 }
 
 pub const SIDE_W: f32 = 400.0;
+const STACKUP_W: f32 = 540.0;
 
 pub fn page(ui: &mut Ui, project: &Project, item: ItemRef, st: &mut PageState) {
     st.select(item);
@@ -166,26 +167,23 @@ pub fn page(ui: &mut Ui, project: &Project, item: ItemRef, st: &mut PageState) {
         let panel = if all.is_empty() {
             panel.resizable(false).exact_size(30.0)
         } else {
-            panel.resizable(st.interactive).default_size(150.0)
+            let tall = if crate::narrow::narrow(ui.ctx()) { 90.0 } else { 150.0 };
+            panel.resizable(st.interactive).default_size(tall)
         };
         panel.show(ui, |ui| diagnostics(ui, &all, st.interactive));
     }
     if st.show_details || !st.interactive {
-        egui::Panel::right("properties")
-            .resizable(st.interactive)
-            .default_size(SIDE_W)
-            .min_size(340.0)
-            .frame(egui::Frame::NONE.fill(CHASSIS).inner_margin(egui::Margin::symmetric(10, 8)))
-            .show(ui, |ui| {
-                scroll(ui, st.interactive, "props", |ui| match item {
-                    ItemRef::Symbol(i) => symbol_props(ui, project, &project.symbols[i].item, st),
-                    ItemRef::Footprint(i) => footprint_props(ui, &project.footprints[i].item, st),
-                    ItemRef::Board(i) => board_props(ui, &project.boards[i].item),
-                    ItemRef::Schematic(i) => schematic_props(ui, &project.schematics[i].item),
-                    ItemRef::Layout(i) => layout_props(ui, project, i, st),
-                    ItemRef::Sim(i) => sim_props(ui, project, &project.sims[i].item, st),
-                });
+        let interactive = st.interactive;
+        crate::narrow::side_panel(ui, "properties", SIDE_W, 340.0, interactive, |ui| {
+            scroll(ui, interactive, "props", |ui| match item {
+                ItemRef::Symbol(i) => symbol_props(ui, project, &project.symbols[i].item, st),
+                ItemRef::Footprint(i) => footprint_props(ui, &project.footprints[i].item, st),
+                ItemRef::Board(i) => board_props(ui, &project.boards[i].item),
+                ItemRef::Schematic(i) => schematic_props(ui, &project.schematics[i].item),
+                ItemRef::Layout(i) => layout_props(ui, project, i, st),
+                ItemRef::Sim(i) => sim_props(ui, project, &project.sims[i].item, st),
             });
+        });
     }
     egui::CentralPanel::no_frame().show(ui, |ui| match item {
         ItemRef::Symbol(i) => symbol_canvas(ui, &project.symbols[i].item, st),
@@ -204,7 +202,7 @@ pub fn page(ui: &mut Ui, project: &Project, item: ItemRef, st: &mut PageState) {
 }
 
 fn scroll(ui: &mut Ui, interactive: bool, id: &str, body: impl FnOnce(&mut Ui)) {
-    if interactive && id == "board" {
+    if interactive && id == "board" && !crate::narrow::narrow(ui.ctx()) {
         egui::ScrollArea::both().id_salt(id).auto_shrink([false, false]).show(ui, |ui| {
             ui.set_min_width(760.0);
             body(ui)
@@ -450,7 +448,7 @@ fn symbol_props(ui: &mut Ui, project: &Project, s: &Symbol, st: &mut PageState) 
     let mut pins: Vec<_> = s.pins.iter().filter(|p| p.in_unit(st.unit)).collect();
     pins.sort_by(|a, b| natural_cmp(&a.number, &b.number));
     let cols = [("#", 40.0), ("name", 104.0), ("type", 96.0), ("side", 50.0), ("at", 84.0)];
-    Table::new(&cols, pins.len()).show(ui, |i, p, r, at| {
+    crate::narrow::table(ui, &cols, pins.len(), |i, p, r, at| {
         let pin = pins[i];
         let dim = if pin.hidden { 0.5 } else { 1.0 };
         cell(p, r, at(0), cols[0].1, &pin.number, READOUT.gamma_multiply(dim));
@@ -519,7 +517,7 @@ fn footprint_props(ui: &mut Ui, fp: &Footprint, st: &mut PageState) {
     let mut pads: Vec<_> = fp.pads.iter().collect();
     pads.sort_by(|a, b| natural_cmp(&a.number, &b.number));
     let cols = [("#", 34.0), ("kind", 104.0), ("at", 100.0), ("size", 80.0), ("drill", 50.0)];
-    Table::new(&cols, pads.len()).show(ui, |i, p, r, at| {
+    crate::narrow::table(ui, &cols, pads.len(), |i, p, r, at| {
         let pad = pads[i];
         cell(
             p,
@@ -659,7 +657,7 @@ fn board_sheet(ui: &mut Ui, b: &Board, _st: &mut PageState) {
             ("span", 140.0),
             ("fill", 150.0),
         ];
-        Table::new(&cols, b.vias.len()).show(ui, |i, p, r, at| {
+        crate::narrow::table(ui, &cols, b.vias.len(), |i, p, r, at| {
             let v = &b.vias[i];
             let ok = v.kind == agentee_core::board::ViaKind::Microvia
                 || v.annular_ring() >= b.rules.min_annular_ring;
@@ -677,6 +675,10 @@ fn board_sheet(ui: &mut Ui, b: &Board, _st: &mut PageState) {
 }
 
 fn stackup(ui: &mut Ui, b: &Board) {
+    crate::narrow::wide(ui, STACKUP_W, |ui| stackup_drawing(ui, b));
+}
+
+fn stackup_drawing(ui: &mut Ui, b: &Board) {
     let layers: Vec<_> = b.stackup.layers.iter().filter(|l| l.kind != LayerKind::Paste).collect();
     let diel: f64 =
         layers.iter().filter(|l| l.kind.is_dielectric()).map(|l| l.thickness.to_mm()).sum();
@@ -818,7 +820,7 @@ fn netclasses(ui: &mut Ui, b: &Board) {
         ("I max", 60.0),
         ("I need", 60.0),
     ];
-    Table::new(&cols, analysis.len()).show(ui, |i, p, r, at| {
+    crate::narrow::table(ui, &cols, analysis.len(), |i, p, r, at| {
         let a = &analysis[i];
         let n = b.netclasses.iter().find(|n| n.name == a.netclass).unwrap();
         let first = i == 0 || analysis[i - 1].netclass != a.netclass;
@@ -939,7 +941,7 @@ fn schematic_props(ui: &mut Ui, s: &Schematic) {
     let mut parts: Vec<_> = s.parts.iter().collect();
     parts.sort_by(|a, b| natural_cmp(&a.reference, &b.reference));
     let cols = [("ref", 44.0), ("value", 110.0), ("footprint", 226.0)];
-    Table::new(&cols, parts.len()).show(ui, |i, p, r, at| {
+    crate::narrow::table(ui, &cols, parts.len(), |i, p, r, at| {
         let part = parts[i];
         cell(p, r, at(0), cols[0].1, &part.reference, READOUT);
         cell(p, r, at(1), cols[1].1, &part.value, VALUE);
@@ -948,7 +950,7 @@ fn schematic_props(ui: &mut Ui, s: &Schematic) {
     ui.add_space(8.0);
     Line::new().legend("nets").show(ui);
     let cols = [("net", 96.0), ("class", 60.0), ("pins", 224.0)];
-    Table::new(&cols, s.nets.len()).show(ui, |i, p, r, at| {
+    crate::narrow::table(ui, &cols, s.nets.len(), |i, p, r, at| {
         let n = &s.nets[i];
         let pins: Vec<String> = n.pins.iter().map(|x| s.pin_label(*x)).collect();
         cell(p, r, at(0), cols[0].1, &n.name, VALUE);
@@ -1154,7 +1156,7 @@ fn layout_props(ui: &mut Ui, project: &Project, i: usize, st: &mut PageState) {
     ui.add_space(6.0);
     let cols =
         [("net", 110.0), ("class", 64.0), ("width", 60.0), ("length", 66.0), ("state", 70.0)];
-    Table::new(&cols, l.nets.len()).show(ui, |i, p, r, at| {
+    crate::narrow::table(ui, &cols, l.nets.len(), |i, p, r, at| {
         let n = &l.nets[i];
         cell(p, r, at(0), cols[0].1, &n.name, VALUE);
         cell(p, r, at(1), cols[1].1, &n.class, LEGEND);
@@ -1283,23 +1285,26 @@ fn sim_canvas(ui: &mut Ui, project: &Project, index: usize, st: &mut PageState) 
             crate::plot::db_plot(ui, r, &st.hidden_curves, db, st.interactive);
         });
         ui.add_space(8.0);
+        let narrow = crate::narrow::narrow(ui.ctx());
+        let share = if narrow { 1.0 } else { 0.5 };
         let side =
-            (ui.available_height() - SECTION).min(ui.available_width() * 0.5).max(MIN_SMITH);
+            (ui.available_height() - SECTION).min(ui.available_width() * share).max(MIN_SMITH);
         section(
             ui,
             "reflection",
             "S11, S22 ... from the start (dot) to the stop (ring) frequency",
             |ui| {
-                ui.horizontal_top(|ui| {
+                let charts = |ui: &mut Ui| {
                     crate::plot::smith(ui, r, &st.hidden_curves, side);
                     if !r.curves.is_empty() {
                         ui.add_space(8.0);
                         let n = r.curves.len();
                         let width = ui.available_width();
                         let gap = ui.spacing().item_spacing;
+                        let height = if narrow { MIN_SMITH * n as f32 } else { side };
                         let fit = |cols: usize| {
                             let rows = n.div_ceil(cols) as f32;
-                            (side - gap.y * (rows - 1.0)) / rows
+                            (height - gap.y * (rows - 1.0)) / rows
                         };
                         let max_cols = ((width / 260.0).floor() as usize).clamp(1, n);
                         let cols = (1..=max_cols).find(|c| fit(*c) >= 110.0).unwrap_or(max_cols);
@@ -1324,7 +1329,12 @@ fn sim_canvas(ui: &mut Ui, project: &Project, index: usize, st: &mut PageState) 
                             }
                         });
                     }
-                });
+                };
+                if narrow {
+                    ui.vertical(charts);
+                } else {
+                    ui.horizontal_top(charts);
+                }
             },
         );
     });
@@ -1423,7 +1433,7 @@ fn sim_props(ui: &mut Ui, project: &Project, s: &agentee_core::sim::Sim, st: &mu
     if cascade {
         Line::new().legend("devices").show(ui);
         let cols = [("ref", 50.0), ("file", 150.0), ("ports", 160.0)];
-        Table::new(&cols, s.devices.len()).show(ui, |i, p, r, at| {
+        crate::narrow::table(ui, &cols, s.devices.len(), |i, p, r, at| {
             let d = &s.devices[i];
             cell(p, r, at(0), cols[0].1, &d.reference, READOUT);
             cell(p, r, at(1), cols[1].1, &d.file, VALUE);
@@ -1584,7 +1594,7 @@ fn sim_curves_and_readings(ui: &mut Ui, s: &agentee_core::sim::Sim, st: &mut Pag
 fn sim_tables(ui: &mut Ui, layout: Option<&Layout>, s: &agentee_core::sim::Sim) {
     Line::new().legend("ports").show(ui);
     let cols = [("#", 26.0), ("name", 90.0), ("pad", 70.0), ("layers", 124.0), ("z", 50.0)];
-    Table::new(&cols, s.ports.len()).show(ui, |i, p, r, at| {
+    crate::narrow::table(ui, &cols, s.ports.len(), |i, p, r, at| {
         let port = &s.ports[i];
         let pad = layout
             .map(|l| {
@@ -1603,7 +1613,7 @@ fn sim_tables(ui: &mut Ui, layout: Option<&Layout>, s: &agentee_core::sim::Sim) 
     ui.add_space(8.0);
     Line::new().legend("lumped models").show(ui);
     let cols = [("ref", 50.0), ("model", 110.0), ("layer", 80.0)];
-    Table::new(&cols, s.elements.len()).show(ui, |i, p, r, at| {
+    crate::narrow::table(ui, &cols, s.elements.len(), |i, p, r, at| {
         let e = &s.elements[i];
         let text = match e.model {
             agentee_core::sim::Model::Capacitor(c) if c >= 1e-6 => {

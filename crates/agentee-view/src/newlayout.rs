@@ -95,7 +95,7 @@ pub fn show(ctx: &egui::Context, project: &Project, root: &Path, f: &mut Form) -
     egui::Modal::new(egui::Id::unique("new-layout"))
         .backdrop_color(egui::Color32::from_black_alpha(150))
         .show(ctx, |ui: &mut Ui| {
-            ui.set_width(380.0);
+            ui.set_width(crate::narrow::modal_width(ui.ctx(), 380.0));
             modal_title(ui, "new layout");
             let busy = f.job.is_some();
             ui.add_enabled_ui(!busy, |ui| {

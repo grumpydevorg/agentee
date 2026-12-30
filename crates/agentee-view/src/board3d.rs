@@ -789,13 +789,8 @@ pub fn show(ui: &mut Ui, scene: &Arc<Scene>, state: &mut State, interactive: boo
             .push("drag to orbit, shift-drag to pan, scroll to zoom, double-click to reset".into());
     }
     if !notes.is_empty() {
-        p.text(
-            rect.left_bottom() + Vec2::new(8.0, -8.0),
-            egui::Align2::LEFT_BOTTOM,
-            notes.join("   "),
-            egui::FontId::proportional(11.0),
-            egui_bench::theme::LEGEND,
-        );
+        let notes = notes.join("   ");
+        crate::narrow::canvas_hint(&p, rect, 8.0, notes, 11.0, egui_bench::theme::LEGEND);
     }
 }
 

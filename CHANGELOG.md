@@ -10,6 +10,8 @@ All notable changes to agentee are listed here. The format follows
 
 - Zone fills cached in `~/.cache/agentee/fills` by a different build of the fill code are no longer
   reused. `AGENTEE_FILL_CACHE` moves the cache.
+- `view` works at phone width: the header and toolbars wrap, the details column sits below the
+  drawing, LIST opens the item list as a full page and dialogs fit the window.
 
 ## [0.6.1] - 2026-12-30
 

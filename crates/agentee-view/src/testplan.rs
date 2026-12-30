@@ -78,11 +78,11 @@ fn tint(row: &Row) -> egui::Color32 {
     }
 }
 
-pub fn list(ui: &mut Ui, st: &mut State, project: &Project) {
+pub fn list(ui: &mut Ui, st: &mut State, project: &Project) -> bool {
     st.load(project);
     let Some(plan) = &st.plan else {
         ui.add(egui::Label::new(legend("This project has no schematic to plan tests for.")).wrap());
-        return;
+        return false;
     };
     ui.label(legend("pads in bring-up order"));
     ui.add_space(6.0);
@@ -90,7 +90,7 @@ pub fn list(ui: &mut Ui, st: &mut State, project: &Project) {
     let rows = bring_up_order(plan);
     if rows.is_empty() {
         ui.add(egui::Label::new(legend("The schematic has no test points.")).wrap());
-        return;
+        return false;
     }
     let mut clicked = None;
     egui::ScrollArea::vertical().auto_shrink([false, false]).show_rows(
@@ -134,9 +134,11 @@ pub fn list(ui: &mut Ui, st: &mut State, project: &Project) {
             }
         },
     );
-    if clicked.is_some() {
+    let picked = clicked.is_some();
+    if picked {
         st.selected = clicked;
     }
+    picked
 }
 
 pub fn page(ui: &mut Ui, st: &mut State, project: &Project, details: bool) {
@@ -144,16 +146,11 @@ pub fn page(ui: &mut Ui, st: &mut State, project: &Project, details: bool) {
     let Some(plan) = &st.plan else { return };
     let current = st.current().cloned();
     if details && let Some(row) = &current {
-        egui::Panel::right("test-plan-details")
-            .resizable(true)
-            .default_size(380.0)
-            .min_size(320.0)
-            .frame(egui::Frame::NONE.fill(CHASSIS).inner_margin(egui::Margin::symmetric(12, 10)))
-            .show(ui, |ui| {
-                egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-                    side(ui, row);
-                });
+        crate::narrow::side_panel(ui, "test-plan-details", 380.0, 320.0, true, |ui| {
+            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                side(ui, row);
             });
+        });
     }
     let mut clicked = None;
     egui::CentralPanel::no_frame().show(ui, |ui| {
@@ -173,7 +170,7 @@ pub fn page(ui: &mut Ui, st: &mut State, project: &Project, details: bool) {
                 ];
                 egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                     let top = ui.cursor().top();
-                    Table::new(&cols, rows.len()).show(ui, |i, p, r, at| {
+                    crate::narrow::table(ui, &cols, rows.len(), |i, p, r, at| {
                         let row = rows[i];
                         cell(p, r, at(0), cols[0].1, &row.order.to_string(), READOUT);
                         cell(p, r, at(1), cols[1].1, &row.reference, VALUE);

@@ -283,7 +283,7 @@ pub fn fix_match(ctx: &egui::Context, root: &Path, f: &mut FixMatch) -> Closed {
     egui::Modal::new(egui::Id::unique("fix-match"))
         .backdrop_color(egui::Color32::from_black_alpha(150))
         .show(ctx, |ui| {
-            ui.set_width(720.0);
+            ui.set_width(crate::narrow::modal_width(ui.ctx(), 720.0));
             modal_title(ui, &format!("Fix the part behind {}", f.name));
             Line::new().legend("now").value(&f.current).show(ui);
             ui.add_space(10.0);
@@ -733,7 +733,9 @@ pub fn add_part(ctx: &egui::Context, root: &Path, roles: &[String], f: &mut AddP
     egui::Modal::new(egui::Id::unique("add-part"))
         .backdrop_color(egui::Color32::from_black_alpha(150))
         .show(ctx, |ui| {
-        ui.set_width((ctx.content_rect().width() - 120.0).clamp(900.0, 1500.0));
+        let narrow = crate::narrow::narrow(ctx);
+        let wide = (ctx.content_rect().width() - 120.0).clamp(900.0, 1500.0);
+        ui.set_width(if narrow { crate::narrow::modal_width(ctx, wide) } else { wide });
         modal_title(ui, "Add a part to the library");
         if f.added.is_some() {
             if let Some((t, ok)) = &f.said {
@@ -751,10 +753,12 @@ pub fn add_part(ctx: &egui::Context, root: &Path, roles: &[String], f: &mut AddP
         }
         let total = ui.available_width();
         let height = (ctx.content_rect().height() - 220.0).clamp(520.0, 860.0);
-        let left_w = (total * 0.58).max(520.0);
-        ui.horizontal_top(|ui| {
+        let left_w = if narrow { total } else { (total * 0.58).max(520.0) };
+        let (left_h, right_h) =
+            if narrow { (height * 0.5, height * 0.3) } else { (height, height) };
+        let panes = |ui: &mut egui::Ui| {
             ui.allocate_ui_with_layout(
-                Vec2::new(left_w, height),
+                Vec2::new(left_w, left_h),
                 egui::Layout::top_down(egui::Align::Min),
                 |ui| {
                     egui::ScrollArea::vertical().id_salt("add-part-form").auto_shrink([false, false]).show(ui, |ui| {
@@ -849,11 +853,16 @@ pub fn add_part(ctx: &egui::Context, root: &Path, roles: &[String], f: &mut AddP
             );
             ui.add_space(10.0);
             ui.allocate_ui_with_layout(
-                Vec2::new(ui.available_width(), height),
+                Vec2::new(ui.available_width(), right_h),
                 egui::Layout::top_down(egui::Align::Min),
                 |ui| preview_pane(ui, f),
             );
-        });
+        };
+        if narrow {
+            ui.vertical(panes);
+        } else {
+            ui.horizontal_top(panes);
+        }
         if let Some((t, ok)) = &f.said {
             ui.add_space(6.0);
             note(ui, t.clone(), if *ok { OK } else { FAULT });

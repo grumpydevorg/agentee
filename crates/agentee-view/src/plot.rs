@@ -126,7 +126,7 @@ fn x_ticks(width: f32) -> f64 {
     (width / 90.0).floor().clamp(2.0, 8.0) as f64
 }
 
-fn x_label(p: &egui::Painter, rect: Rect, at: Pos2, text: String) {
+pub(crate) fn x_label(p: &egui::Painter, rect: Rect, at: Pos2, text: String) {
     let g = p.layout_no_wrap(text, theme::figure(10.5), LEGEND);
     let w = g.size().x;
     let x = (at.x - w / 2.0).min(rect.right() - w - 2.0).max(rect.left() + 2.0);
@@ -140,6 +140,12 @@ fn freq_text(f: f64) -> String {
         format!("{} MHz", agentee_core::units::trim(f / 1e6, 1))
     }
 }
+
+pub(crate) fn y_ticks(height: f32, most: f64) -> f64 {
+    ((height / TICK_GAP).floor() as f64).clamp(1.0, most)
+}
+
+const TICK_GAP: f32 = 18.0;
 
 pub fn db_plot(
     ui: &mut Ui,
@@ -177,7 +183,7 @@ pub fn db_plot(
     let x = |f: f64| area.left() + ((f - f0) / (f1 - f0)) as f32 * area.width();
     let y = |d: f64| area.bottom() - ((d.clamp(lo, hi) - lo) / (hi - lo)) as f32 * area.height();
     let grid = Stroke::new(1.0, ETCH);
-    let ystep = nice((hi - lo) / 6.0);
+    let ystep = nice((hi - lo) / y_ticks(area.height(), 6.0));
     let mut d = (lo / ystep).ceil() * ystep;
     while d <= hi {
         p.line_segment([Pos2::new(area.left(), y(d)), Pos2::new(area.right(), y(d))], grid);
@@ -274,7 +280,7 @@ pub fn curve_plot(
     let (f0, f1) = (r.freqs[0], *r.freqs.last().unwrap());
     let lo = known.iter().map(|v| v.1).fold(f64::MAX, f64::min);
     let hi = known.iter().map(|v| v.1).fold(f64::MIN, f64::max);
-    let ticks = (area.height() / 20.0).floor().clamp(1.0, 4.0) as f64;
+    let ticks = y_ticks(area.height(), 4.0);
     let step = nice(((hi - lo).max(1e-3)) / ticks);
     let (lo, hi) =
         ((lo / step).floor() * step, (hi / step).ceil() * step + if hi == lo { step } else { 0.0 });
@@ -443,7 +449,7 @@ pub fn xy_plot(
         lo = lo.max(0.0);
         hi = hi.min(lo + sp);
     }
-    let step = nice(((hi - lo).max(1.0)) / 6.0);
+    let step = nice(((hi - lo).max(1.0)) / y_ticks(area.height(), 6.0));
     let (lo, hi) = ((lo / step).floor() * step, (hi / step).ceil() * step);
     let x = |v: f64| area.left() + ((v - x0) / (x1 - x0)) as f32 * area.width();
     let y = |v: f64| area.bottom() - ((v.clamp(lo, hi) - lo) / (hi - lo)) as f32 * area.height();

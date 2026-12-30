@@ -136,7 +136,7 @@ pub(crate) fn open_externally(target: &str) -> Result<(), String> {
         .map_err(|e| format!("{opener} {target}: {e}"))
 }
 
-pub fn list(ui: &mut Ui, shelf: &mut Shelf, project: &Project) {
+pub fn list(ui: &mut Ui, shelf: &mut Shelf, project: &Project) -> bool {
     shelf.load(project);
     let add = Key::new("add a part").outline(READOUT).min_width(ui.available_width());
     if ui.add(add).clicked() {
@@ -147,7 +147,7 @@ pub fn list(ui: &mut Ui, shelf: &mut Shelf, project: &Project) {
         field(ui, &mut shelf.filter, "filter");
     });
     ui.add_space(6.0);
-    let Some(lib) = &shelf.lib else { return };
+    let Some(lib) = &shelf.lib else { return false };
     let stocked = lib.entries.iter().filter(|e| e.self_stock().is_some()).count();
     segments(
         ui,
@@ -182,7 +182,7 @@ pub fn list(ui: &mut Ui, shelf: &mut Shelf, project: &Project) {
             "No library part matches the filter."
         };
         ui.add(egui::Label::new(legend(text)).wrap());
-        return;
+        return false;
     }
     let mut clicked = None;
     egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
@@ -250,9 +250,11 @@ pub fn list(ui: &mut Ui, shelf: &mut Shelf, project: &Project) {
             }
         }
     });
+    let picked = clicked.is_some();
     if let Some(n) = clicked.or(first) {
         shelf.pick(n);
     }
+    picked
 }
 
 fn dialogs(ui: &Ui, shelf: &mut Shelf) {
@@ -321,16 +323,11 @@ pub fn page(ui: &mut Ui, shelf: &mut Shelf, project: &Project, details: bool) {
         shelf.detail = Some(detail(&e));
     }
     if details {
-        egui::Panel::right("library-details")
-            .resizable(true)
-            .default_size(380.0)
-            .min_size(320.0)
-            .frame(egui::Frame::NONE.fill(CHASSIS).inner_margin(egui::Margin::symmetric(12, 10)))
-            .show(ui, |ui| {
-                egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-                    side(ui, shelf, &e);
-                });
+        crate::narrow::side_panel(ui, "library-details", 380.0, 320.0, true, |ui| {
+            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                side(ui, shelf, &e);
             });
+        });
     }
     egui::CentralPanel::no_frame().show(ui, |ui| {
         egui::Frame::NONE
@@ -343,7 +340,7 @@ pub fn page(ui: &mut Ui, shelf: &mut Shelf, project: &Project, details: bool) {
 
 fn heading_block(ui: &mut Ui, shelf: &mut Shelf, e: &Entry) {
     let p = &e.part;
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.label(RichText::new(&e.name).font(figure(26.0)).color(VALUE));
         ui.add_space(10.0);
         if p.preferred {
@@ -372,7 +369,7 @@ fn heading_block(ui: &mut Ui, shelf: &mut Shelf, e: &Entry) {
     }
     ui.add_space(10.0);
     let d = shelf.detail.as_ref();
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         let mut options = Vec::new();
         if d.is_some_and(|d| d.footprint.is_some()) {
             options.push((Show::Footprint, "footprint", None));

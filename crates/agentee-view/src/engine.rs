@@ -134,7 +134,7 @@ pub fn reset_dialog(ui: &mut Ui, project: &Project, i: usize, ed: &mut Editor) {
     egui::Modal::new(egui::Id::unique(("reset-layout", i)))
         .backdrop_color(egui::Color32::from_black_alpha(150))
         .show(&ctx, |ui| {
-            ui.set_width(380.0);
+            ui.set_width(crate::narrow::modal_width(ui.ctx(), 380.0));
             modal_title(ui, "reset layout");
             let w = &mut form.what;
             ui.checkbox(&mut w.routing, "routing: tracks, vias and the engine's plans");
@@ -387,7 +387,7 @@ fn phase_table(ui: &mut Ui, phases: &[PhaseReport]) {
         return;
     }
     let cols = [("phase", 90.0), ("time", 60.0), ("score", 80.0), ("failed", 60.0)];
-    Table::new(&cols, phases.len()).show(ui, |k, p, r, at| {
+    crate::narrow::table(ui, &cols, phases.len(), |k, p, r, at| {
         let ph = &phases[k];
         let col = if ph.changed { VALUE } else { LEGEND };
         cell(p, r, at(0), cols[0].1, &ph.phase, col);
@@ -428,7 +428,7 @@ fn score_table(ui: &mut Ui, score: &Score) {
         return;
     }
     let cols = [("term", 100.0), ("raw", 70.0), ("weight", 60.0), ("score", 80.0)];
-    Table::new(&cols, terms.len().min(8)).show(ui, |k, p, r, at| {
+    crate::narrow::table(ui, &cols, terms.len().min(8), |k, p, r, at| {
         let (name, t) = terms[k];
         cell(p, r, at(0), cols[0].1, name, VALUE);
         cell(p, r, at(1), cols[1].1, &trim(t.raw, 2), TRACE);

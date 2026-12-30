@@ -133,7 +133,7 @@ pub fn canvas(ui: &mut Ui, r: &CircuitResult) {
                         .chain(r.currents.iter().map(|(n, i)| (format!("i({n})"), fmt_si(*i, "A"))))
                         .collect();
                 let cols = [("what", 180.0), ("value", 120.0)];
-                Table::new(&cols, rows.len()).show(ui, |i, p, row, at| {
+                crate::narrow::table(ui, &cols, rows.len(), |i, p, row, at| {
                     cell(p, row, at(0), cols[0].1, &rows[i].0, VALUE);
                     cell(p, row, at(1), cols[1].1, &rows[i].1, TRACE);
                 });
@@ -215,7 +215,7 @@ fn plot(
         lo -= 1.0;
         hi += 1.0;
     }
-    let step = nice((hi - lo) / 5.0);
+    let step = nice((hi - lo) / crate::plot::y_ticks(area.height(), 5.0));
     let (lo, hi) = ((lo / step).floor() * step, (hi / step).ceil() * step);
     let x = |v: f64| area.left() + ((tx(v) - x0) / (x1 - x0).max(1e-30)) as f32 * area.width();
     let y = |v: f64| area.bottom() - ((v - lo) / (hi - lo)) as f32 * area.height();
@@ -247,15 +247,10 @@ fn plot(
         }
         out
     };
+    let labels = Rect::from_min_max(Pos2::new(area.left() - 6.0, rect.top()), rect.max);
     for t in ticks {
         p.line_segment([Pos2::new(x(t), area.top()), Pos2::new(x(t), area.bottom())], grid);
-        p.text(
-            Pos2::new(x(t), area.bottom() + 4.0),
-            Align2::CENTER_TOP,
-            fmt_si(t, xunit),
-            theme::figure(10.5),
-            LEGEND,
-        );
+        crate::plot::x_label(&p, labels, Pos2::new(x(t), area.bottom() + 4.0), fmt_si(t, xunit));
     }
     p.text(
         rect.left_top() + Vec2::new(6.0, 4.0),

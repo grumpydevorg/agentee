@@ -10,6 +10,7 @@ pub mod focus;
 pub mod headless;
 pub mod heat;
 pub mod library;
+pub mod narrow;
 pub mod newlayout;
 pub mod pages;
 pub mod paint;
