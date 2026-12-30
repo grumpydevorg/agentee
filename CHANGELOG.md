@@ -31,8 +31,8 @@ All notable changes to agentee are listed here. The format follows
   values for one test point and a plan older than the schematic. It exits 0 only when the board
   passed, so also 1 when it is incomplete.
 - `testplan` gives the limit of a current sense point in the volts across the shunt, not in amps.
-  In `--csv`, `min` and `max` of a logic level are what the pins stand, not the forbidden band. Write
-  a stored plan again to get both.
+  In `--csv`, `min` and `max` of a logic level are what the pins stand, not the forbidden band. A
+  stored plan from before counts as stale.
 
 ### Fixed
 - `testplan --measured` no longer passes a logic level above the `max` or below the `min` of a pin on

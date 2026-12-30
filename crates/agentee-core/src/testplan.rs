@@ -224,6 +224,33 @@ impl Logic {
         Some((self.vil?, self.vih?))
     }
 
+    pub fn limits(&self) -> Option<Limits> {
+        let (band, min, max) = (self.thresholds(), self.min, self.max);
+        (band.is_some() || min.is_some() || max.is_some()).then_some(Limits::Levels {
+            band,
+            min,
+            max,
+        })
+    }
+
+    fn levels_text(&self) -> Vec<String> {
+        let mut parts = Vec::new();
+        if let Some((vil, vih)) = self.thresholds() {
+            parts.push(format!("high >= {vih} V, low <= {vil} V"));
+        } else if let Some(v) = self.vih {
+            parts.push(format!("high >= {v} V"));
+        } else if let Some(v) = self.vil {
+            parts.push(format!("low <= {v} V"));
+        }
+        if let Some(v) = self.min {
+            parts.push(format!("never below {v} V"));
+        }
+        if let Some(v) = self.max {
+            parts.push(format!("never above {v} V"));
+        }
+        parts
+    }
+
     pub fn text(&self) -> String {
         let mut parts = Vec::new();
         if self.idle.is_none() && self.states.is_empty() {
@@ -253,19 +280,7 @@ impl Logic {
                 if more > 0 { format!(" and {more} more") } else { String::new() }
             ));
         }
-        if let Some((vil, vih)) = self.thresholds() {
-            parts.push(format!("high >= {vih} V, low <= {vil} V"));
-        } else if let Some(v) = self.vih {
-            parts.push(format!("high >= {v} V"));
-        } else if let Some(v) = self.vil {
-            parts.push(format!("low <= {v} V"));
-        }
-        if let Some(v) = self.min {
-            parts.push(format!("never below {v} V"));
-        }
-        if let Some(v) = self.max {
-            parts.push(format!("never above {v} V"));
-        }
+        parts.extend(self.levels_text());
         parts.join("; ")
     }
 }
@@ -352,8 +367,10 @@ pub fn count(sch: &Schematic) -> usize {
     (0..sch.parts.len()).filter(|i| is_test_point(sch, *i)).count()
 }
 
+/// The number in front goes up when the same schematic gives a plan with other limits, so that a
+/// stored plan from before counts as stale.
 pub fn hash_of(sch: &Schematic) -> String {
-    format!("{:016x}", netlist_hash(sch))
+    format!("2-{:016x}", netlist_hash(sch))
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -1164,15 +1181,17 @@ impl<'a> Builder<'a> {
             .iter()
             .filter_map(|r| {
                 let levels = self.sch.parts[r.part].symbol.pins[r.pin].levels.as_ref()?;
-                Some((levels, self.supply_volts(r.part, &levels.supply)?))
+                Some((levels, self.supply_volts(r.part, &levels.supply)))
             })
             .collect();
-        let highest = |of: fn(&Levels) -> Option<Threshold>| {
-            levels.iter().filter_map(|(l, v)| Some(of(l)?.at(*v))).reduce(f64::max).map(round)
+        let volts = |of: fn(&Levels) -> Option<Threshold>| {
+            levels.iter().filter_map(move |(l, supply)| {
+                let t = of(l)?;
+                if t.of_supply == 0.0 { Some(t.volts) } else { Some(t.at((*supply)?)) }
+            })
         };
-        let lowest = |of: fn(&Levels) -> Option<Threshold>| {
-            levels.iter().filter_map(|(l, v)| Some(of(l)?.at(*v))).reduce(f64::min).map(round)
-        };
+        let highest = |of| volts(of).reduce(f64::max).map(round);
+        let lowest = |of| volts(of).reduce(f64::min).map(round);
         Logic {
             states: Vec::new(),
             idle: None,
@@ -1283,11 +1302,11 @@ impl<'a> Builder<'a> {
             if pins.is_empty() {
                 return false;
             }
-            if receivers.thresholds().is_some() {
+            if receivers.limits().is_some() {
                 row.order = 90;
                 row.measure = "logic level".into();
                 row.expect = Expect::Logic(Logic {
-                    basis: "level is set by firmware; thresholds from the receiving pins' levels"
+                    basis: "level is set by firmware; limits from the receiving pins' levels"
                         .into(),
                     ..receivers
                 });
@@ -1296,7 +1315,7 @@ impl<'a> Builder<'a> {
                 row.source.push(Source {
                     kind: "datasheet".into(),
                     confidence: "high".into(),
-                    detail: "receiver V_IH and V_IL from the pin levels in the symbol".into(),
+                    detail: "from the pin levels in the symbol".into(),
                 });
                 return true;
             }
@@ -1334,17 +1353,13 @@ impl<'a> Builder<'a> {
             basis.push(format!("{} simulated level(s)", states.len()));
             row.conditions.push("stimulus as in the logic simulation".into());
         }
-        let Logic { vih, vil, .. } = receivers;
-        if vih.is_some() || vil.is_some() {
-            basis.push("thresholds from the receiving pins' levels".into());
+        let levels = receivers.levels_text();
+        if !levels.is_empty() {
+            basis.push("limits from the receiving pins' levels".into());
             sources.push(Source {
                 kind: "datasheet".into(),
                 confidence: "high".into(),
-                detail: format!(
-                    "receiver V_IH {} V, V_IL {} V from the pin levels in the symbol",
-                    vih.map_or("-".into(), |v| v.to_string()),
-                    vil.map_or("-".into(), |v| v.to_string())
-                ),
+                detail: format!("{} from the pin levels in the symbol", levels.join(", ")),
             });
         }
         row.order = 90;
@@ -1777,16 +1792,27 @@ pub enum Verdict {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Limits {
-    Range { unit: String, min: f64, max: f64 },
-    Levels { vil: f64, vih: f64, min: Option<f64>, max: Option<f64> },
+    Range {
+        unit: String,
+        min: f64,
+        max: f64,
+    },
+    /// `band` is the forbidden one, from V_IL to V_IH.
+    Levels {
+        band: Option<(f64, f64)>,
+        min: Option<f64>,
+        max: Option<f64>,
+    },
 }
 
 impl Limits {
     pub fn allow(&self, v: f64) -> bool {
         match *self {
             Limits::Range { min, max, .. } => v >= min && v <= max,
-            Limits::Levels { vil, vih, min, max } => {
-                min.is_none_or(|m| v >= m) && max.is_none_or(|m| v <= m) && (v <= vil || v >= vih)
+            Limits::Levels { band, min, max } => {
+                min.is_none_or(|m| v >= m)
+                    && max.is_none_or(|m| v <= m)
+                    && band.is_none_or(|(vil, vih)| v <= vil || v >= vih)
             }
         }
     }
@@ -1798,8 +1824,9 @@ impl Limits {
             Limits::Range { max, .. } => v - max,
             Limits::Levels { min: Some(m), .. } if v < m => v - m,
             Limits::Levels { max: Some(m), .. } if v > m => v - m,
-            Limits::Levels { vil, vih, .. } if vih - v <= v - vil => v - vih,
-            Limits::Levels { vil, .. } => v - vil,
+            Limits::Levels { band: Some((vil, vih)), .. } if vih - v <= v - vil => v - vih,
+            Limits::Levels { band: Some((vil, _)), .. } => v - vil,
+            Limits::Levels { band: None, .. } => 0.0,
         }
     }
 
@@ -1814,7 +1841,7 @@ impl Limits {
                 distance(off),
                 if off > 0.0 { "above" } else { "below" },
             ),
-            Limits::Levels { vil, vih, .. } if self.allow(v) => format!(
+            Limits::Levels { band: Some((vil, vih)), .. } if self.allow(v) => format!(
                 "{v} V reads {} (low <= {vil} V, high >= {vih} V)",
                 if v >= *vih { "high" } else { "low" },
             ),
@@ -1824,7 +1851,8 @@ impl Limits {
             Limits::Levels { max: Some(m), .. } if v > *m => {
                 format!("{v} V is {} V above the {m} V the pins stand", distance(off))
             }
-            Limits::Levels { vil, vih, .. } => format!(
+            Limits::Levels { band: None, .. } => format!("{v} V is within what the pins stand"),
+            Limits::Levels { band: Some((vil, vih)), .. } => format!(
                 "{v} V is in the forbidden band between {vil} V and {vih} V, {} V from the nearest threshold",
                 distance(off)
             ),
@@ -1836,9 +1864,7 @@ impl Expect {
     pub fn limits(&self) -> Option<Limits> {
         match self {
             Expect::Unknown(_) => None,
-            Expect::Logic(l) => {
-                l.thresholds().map(|(vil, vih)| Limits::Levels { vil, vih, min: l.min, max: l.max })
-            }
+            Expect::Logic(l) => l.limits(),
             Expect::Reading(x) => {
                 Some(Limits::Range { unit: x.unit.clone(), min: x.min, max: x.max })
             }

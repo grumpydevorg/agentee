@@ -664,7 +664,7 @@ impl Project {
                     Ok(_) => (
                         "testplan-stale",
                         format!(
-                            "the schematic changed since the test plan was generated; `agentee testplan {}` rewrites it",
+                            "the schematic changed since the test plan was generated, or an older agentee wrote it; `agentee testplan {}` rewrites it",
                             e.name
                         ),
                     ),

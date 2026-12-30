@@ -913,7 +913,8 @@ a regulator rail reads its nominal with the worst corners of the accuracy and th
 resistors (`tolerance` field, 1% when missing and flagged `assumed`), a divider tap is solved from
 the rails it ties to, a net with a low value shunt and a netclass `current` gets the range of the
 volts across the shunt, and a net with no model gets `expect = "unknown"` with a reason, never a
-guess. The plan stores a hash of the netlist so a changed value makes it stale.
+guess. The plan stores a hash of the netlist so a changed value makes it stale, as does an agentee
+that works out other limits.
 
 `agentee testplan NAME [--md|--csv]` (MCP `testplan`, `format` md or csv) builds the plan for the
 schematic NAME and writes `NAME.testplan.toml` beside it. `--md` prints a printable procedure
