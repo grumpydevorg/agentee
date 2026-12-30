@@ -1284,8 +1284,9 @@ or TOML reads it as part of that table. When no spot is clear, check reports a `
 error with the least crowded spot as a line to paste, and fab refuses. `agentee edit pcb NAME
 title "LNA v1.0" [--at X,Y] [--layer B.SilkS] [--size 2mm]` writes it, `title --clear` removes it.
 
-In every list of nets of a layout (`fence`, `nets`, `always`, `exclude`) a name that no net has is an
-error, and a glob that matches none is a warning. The rest of the list still counts.
+In every list of nets of a layout a name that no net has is an error, and the rest of the list still
+counts. A glob that matches no net is an error in `[[keepouts]]` and in `always` of `[[fanouts]]`, and a
+warning elsewhere.
 
 Test access: by default the nets that need a probe are power nets (a class with `current`, or a
 name like `3V3`, `1V8`, `+5V`, `VCC*`, `VDD*`, `VBUS*`, `VBAT*`, `VIN*`, `VSYS*`), ground (`GND`,

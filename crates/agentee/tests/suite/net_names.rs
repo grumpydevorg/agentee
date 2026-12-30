@@ -31,7 +31,7 @@ fn add(d: &Path, file: &str, text: &str) {
 }
 
 #[test]
-fn a_wrong_net_in_a_list_of_a_file_is_an_error_and_an_idle_glob_a_warning() {
+fn a_wrong_net_in_a_list_of_a_file_is_an_error() {
     let lists = [
         ("stitching[0]", "[[stitching]]\nnet = \"GND\"\nfence = [\"RF_IN\", \"NET\"]\n"),
         ("fanouts[0]", "[[fanouts]]\nref = \"*\"\nnets = [\"GND\", \"NET\"]\n"),
@@ -51,9 +51,9 @@ fn a_wrong_net_in_a_list_of_a_file_is_an_error_and_an_idle_glob_a_warning() {
     ];
     for (at, list) in lists {
         for (net, level) in [("VCC", None), ("VCCC", Some("error")), ("LED_X*", Some("warning"))] {
-            if at.starts_with("engine") && net.contains('*') {
-                continue; // it takes names only
-            }
+            // Planes take names only, and these two always held a glob to it.
+            let strict = ["engine", "keepouts"].iter().any(|s| at.starts_with(s));
+            let level = level.map(|l| if strict || list.contains("always") { "error" } else { l });
             let d = copy("lna", "lists");
             add(&d, "lna.pcb.toml", &list.replace("NET", net));
             let (out, _) = run(&d, &["check", "."]);
@@ -67,11 +67,10 @@ fn a_wrong_net_in_a_list_of_a_file_is_an_error_and_an_idle_glob_a_warning() {
     }
 }
 
-/// VCC is in the class that the second domain takes, so a wrong name in the first one moved it
-/// over to the side it is to be kept away from, and nothing was left to check.
+/// It left the net out of the barrier with no more than a warning that it is in no domain.
 #[test]
 fn a_wrong_net_in_an_isolation_domain_is_an_error() {
-    let domains = "[[domains]]\nname = \"a\"\nnets = [\"NET\"]\n\n[[domains]]\nname = \"b\"\nclasses = [\"Power\", \"Signal\", \"RF\", \"Ground\"]\n\n[[barriers]]\nbetween = [\"a\", \"b\"]\nclearance = \"2mm\"\n";
+    let domains = "[[domains]]\nname = \"a\"\nnets = [\"NET\"]\n\n[[domains]]\nname = \"b\"\nclasses = [\"Signal\", \"RF\", \"Ground\"]\nnets = [\"VEXT\", \"VBIAS\"]\n\n[[barriers]]\nbetween = [\"a\", \"b\"]\nclearance = \"2mm\"\n";
     for (net, known) in [("VCC", true), ("VCCC", false), ("VCCC*", false)] {
         let d = copy("lna", "domains");
         add(&d, "lna.board.toml", &domains.replace("NET", net));
@@ -79,6 +78,8 @@ fn a_wrong_net_in_an_isolation_domain_is_an_error() {
         assert!(!ok, "{net}: {out}");
         assert_eq!(out.contains(&format!("domain a: no net matches `{net}`")), !known, "{out}");
         assert_eq!(out.contains("[isolation-clearance]"), known, "{out}");
+        assert_eq!(out.contains("[isolation-unassigned]"), !known, "{out}");
+        assert!(!out.contains("[isolation-domain]"), "a net is in two domains: {out}");
     }
 }
 
@@ -92,7 +93,7 @@ fn a_wrong_net_in_a_keepout_does_not_bar_the_right_ones() {
         std::fs::copy(from, d.join("lna.pcb.toml")).unwrap();
         add(&d, "lna.pcb.toml", &format!("[[keepouts]]\npoints = {all}\nnets = {nets}\n"));
         let (out, _) = run(&d, &["check", "."]);
-        assert!(out.contains("no net is named `NOPE`"), "{out}");
+        assert!(out.contains("no net matches `NOPE`"), "{out}");
         let barred = |net: &str| out.lines().any(|l| l.contains("[keepout]") && l.contains(net));
         assert_eq!((barred("GND"), barred("RF_OUT")), (crossing, crossing), "{nets}: {out}");
         assert!(barred("VCC"), "{nets}: {out}");

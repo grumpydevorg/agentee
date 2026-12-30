@@ -169,5 +169,5 @@ fn check_flags_copper_inside_a_keepout() {
     assert!(bad.is_empty());
     let (p, dir, _) = project(&keepout("nets = [\"NOPE\"]\n"), &PARTS, &NETS);
     let _ = std::fs::remove_dir_all(&dir);
-    assert!(p.layouts[0].diags.iter().any(|d| d.message.contains("no net is named `NOPE`")));
+    assert!(p.layouts[0].diags.iter().any(|d| d.message.contains("no net matches `NOPE`")));
 }

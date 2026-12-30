@@ -312,7 +312,7 @@ fn keepouts_of(
             );
             continue;
         }
-        let nets = listed_nets(&k.nets, net_names, glob).or_report(&at, d);
+        let nets = listed_nets(&k.nets, net_names, glob).or_error(&at, d);
         let layers = if k.layers.is_empty() { copper.to_vec() } else { k.layers.clone() };
         out.push(Keepout { outline: k.points.iter().map(|p| p.to_mm()).collect(), layers, nets });
     }
@@ -1337,7 +1337,7 @@ impl LayoutFile {
                 d.error(&at, format!("no placed part matches `{}`", f.reference));
                 continue;
             }
-            listed_nets(&f.always, &net_names, glob).or_report(&at, d);
+            listed_nets(&f.always, &net_names, glob).or_error(&at, d);
             let only = listed_nets(&f.nets, &net_names, glob).or_report(&at, d);
             let mut placed = 0;
             let names = f.via.as_ref().map(crate::board::ViaNames::list).unwrap_or_default();
@@ -4949,6 +4949,16 @@ impl ListedNets {
             d.warn(at, format!("no net matches {}", self.unused.join(", ")));
         }
         self.nets
+    }
+
+    /// For a list in a file where a glob without a net is an error too. The rest still counts.
+    pub fn or_error(self, at: &str, d: &mut Diags) -> Vec<usize> {
+        let nets = self.nets.clone();
+        let idle = self.idle();
+        if !idle.is_empty() {
+            d.error(at, format!("no net matches {}", idle.join(", ")));
+        }
+        nets
     }
 
     /// For a list given to a command, which does nothing when a name is wrong or all of the list
