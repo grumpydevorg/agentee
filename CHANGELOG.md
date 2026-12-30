@@ -28,7 +28,8 @@ All notable changes to agentee are listed here. The format follows
   a whole design, and `fab` refuses it when they find an error.
 - `agentee view` runs one job at a time and takes no edits while the placer or the layout engine works out a new layout.
 - `testplan --measured` says whether the board `passed`, `FAILED` or is `incomplete`. It refuses two
-  values for one test point and a plan older than the schematic.
+  values for one test point and a plan older than the schematic. It exits 0 only when the board
+  passed, so also 1 when it is incomplete.
 
 ### Fixed
 - `edit sch add REF SYMBOL` works without a value, and new parts no longer land on top of large

@@ -463,7 +463,7 @@ enum Cmd {
         #[arg(long)]
         csv: bool,
         /// Compare readings from a CSV (ref and measured columns, as --csv writes) with the plan
-        /// in NAME.testplan.toml: pass or fail per pad and by how much; exits 1 on any failure
+        /// in NAME.testplan.toml: pass or fail per pad and by how much; exits 0 only when the board passed
         #[arg(long, conflicts_with_all = ["md", "csv"])]
         measured: Option<PathBuf>,
     },
@@ -1381,7 +1381,7 @@ fn run(cli: Cli) -> Result<bool, String> {
             let _ = (md, csv);
             let c = ops::testplan_measured(&project, &name, &file)?;
             print!("{}", c.to_text());
-            Ok(c.result() != agentee_core::testplan::BoardResult::Failed)
+            Ok(c.result() == agentee_core::testplan::BoardResult::Passed)
         }
         Cmd::Testplan { name, project, md, csv, measured: None } => {
             let format = if md {
