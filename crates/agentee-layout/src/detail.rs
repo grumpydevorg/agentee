@@ -59,7 +59,7 @@ impl Phase for Detail {
         model.hist = Some(out.hist);
         model.warm = Some(out.warm.clone());
         let l = &model.layout;
-        let r = base.measure(l, model.board, out.drawn);
+        let r = base.measure(l, out.drawn);
         report.notes.push(format!(
             "{} of {} connections, {} tracks, {} vias, {} rounds, {} nets still overlapping before the hard pass",
             r.routed,

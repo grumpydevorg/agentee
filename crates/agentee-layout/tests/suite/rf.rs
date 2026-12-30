@@ -119,7 +119,7 @@ fn ground_pads_get_a_via_and_the_router_leaves_the_plane_alone() {
             v.net,
             v.at[0],
             v.at[1],
-            v.via
+            v.via.name
         );
     }
     let path = dir.join("fresh.pcb.toml");

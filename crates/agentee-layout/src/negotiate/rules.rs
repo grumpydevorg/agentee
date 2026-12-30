@@ -4,6 +4,7 @@ use agentee_core::geom::{self, P};
 use agentee_core::layout::Layout;
 use agentee_core::place;
 pub use agentee_core::rules::Isolation;
+use std::sync::Arc;
 
 const NECKDOWN: f64 = 0.5;
 const POUR_STRIP: f64 = 0.25;
@@ -27,7 +28,7 @@ impl Hole {
 }
 
 pub struct ViaOpt {
-    pub name: String,
+    pub spec: Arc<Via>,
     pub layers: Vec<usize>,
     pub r: f64,
     pub hole: Hole,
@@ -240,11 +241,6 @@ impl Rules {
         for l in &opts.layers {
             allowed[layer_of(l).ok_or_else(|| format!("`{l}` is not a copper layer"))?] = true;
         }
-        for v in &opts.via {
-            if !board.vias.iter().any(|b| &b.name == v) {
-                return Err(format!("`{v}` is not a via of the board"));
-            }
-        }
         let drilled: Vec<_> =
             board.vias.iter().filter(|v| board.stackup.drills_via(v).is_ok()).collect();
         let stacks = (0..drilled.len())
@@ -254,7 +250,7 @@ impl Rules {
         let mut vias = Vec::new();
         for v in drilled {
             vias.push(ViaOpt {
-                name: v.name.clone(),
+                spec: v.clone(),
                 layers: v.copper_layers(copper).iter().filter_map(|c| layer_of(c)).collect(),
                 r: v.diameter.to_mm() / 2.0,
                 hole: Hole::of(&agentee_core::layout::Via::of(v, 0, [0.0; 2], copper), copper),
@@ -387,14 +383,17 @@ impl Rules {
                 }
             }
             let chosen = !opts.via.is_empty();
-            let names: Vec<String> = if chosen {
-                opts.via.clone()
+            let asked: &[Arc<Via>] = if chosen {
+                &opts.via
             } else {
-                class.map(|c| c.via.clone()).unwrap_or_default()
+                class.map(|c| c.via.as_slice()).unwrap_or_default()
             };
-            let mut net_vias: Vec<usize> =
-                names.iter().filter_map(|v| rules.vias.iter().position(|o| &o.name == v)).collect();
-            if net_vias.is_empty() && board.vias.iter().any(|v| names.contains(&v.name)) {
+            let mut net_vias: Vec<usize> = asked
+                .iter()
+                .filter_map(|v| rules.vias.iter().position(|o| o.spec.name == v.name))
+                .collect();
+            if net_vias.is_empty() && !asked.is_empty() {
+                let names: Vec<&str> = asked.iter().map(|v| v.name.as_str()).collect();
                 return Err(format!(
                     "{}: no via of {} matches a drill step of the lamination; {}",
                     net.name,

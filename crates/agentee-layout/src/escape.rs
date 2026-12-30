@@ -1,10 +1,12 @@
 use crate::Model;
 use crate::flow::Flow;
+use agentee_core::board::{self, Via};
 use agentee_core::footprint::PadKind;
 use agentee_core::geom::{self, P};
 use agentee_core::graphic::Bounds;
 use agentee_core::place::{self, Role};
 use serde::Serialize;
+use std::sync::Arc;
 
 #[derive(Clone, Debug, Serialize)]
 pub struct EscapeTrack {
@@ -18,7 +20,8 @@ pub struct EscapeTrack {
 pub struct EscapeVia {
     pub net: usize,
     pub at: P,
-    pub via: String,
+    #[serde(serialize_with = "board::via_name")]
+    pub via: Arc<Via>,
 }
 
 #[derive(Clone, Debug, Default, Serialize)]
@@ -42,14 +45,13 @@ pub struct PartEscape {
 }
 
 pub struct ViaFit {
-    pub name: String,
-    pub diameter: f64,
-    pub drill: f64,
+    pub via: Arc<Via>,
     pub in_pad: bool,
     pub dog_bone: bool,
 }
 
-pub fn via_fit(model: &Model, p: &agentee_core::layout::Placed, in_pad: bool) -> ViaFit {
+/// The smallest via of the board and how it goes with the pads of `p`; none when the board has none.
+pub fn via_fit(model: &Model, p: &agentee_core::layout::Placed, in_pad: bool) -> Option<ViaFit> {
     let pitch = pitch_of(p);
     let pad = p
         .pads
@@ -66,10 +68,8 @@ pub fn via_fit(model: &Model, p: &agentee_core::layout::Placed, in_pad: bool) ->
         .board
         .vias
         .iter()
-        .min_by(|a, b| a.diameter.to_mm().partial_cmp(&b.diameter.to_mm()).unwrap());
-    let name = via.map(|v| v.name.clone()).unwrap_or_else(|| "std".into());
-    let diameter = via.map(|v| v.diameter.to_mm()).unwrap_or(0.35);
-    let drill = via.map(|v| v.drill.to_mm()).unwrap_or(0.2);
+        .min_by(|a, b| a.diameter.to_mm().partial_cmp(&b.diameter.to_mm()).unwrap())?;
+    let (diameter, drill) = (via.diameter.to_mm(), via.drill.to_mm());
     let min_w = model.board.rules.min_track_width.to_mm();
     let min_c = model.board.rules.min_clearance.to_mm();
     let stub_room = pitch * (2.0f64).sqrt() / 2.0 - pad / 2.0;
@@ -77,7 +77,8 @@ pub fn via_fit(model: &Model, p: &agentee_core::layout::Placed, in_pad: bool) ->
     let dog_bone = stub_room >= min_w / 2.0 + min_c && via_room >= min_c;
     let fits_ball = pad / 2.0 >= diameter / 2.0 + 1e-3
         && drill <= model.board.rules.max_filled_via_drill.to_mm() + 1e-6;
-    ViaFit { name, diameter, drill, in_pad: (in_pad && fits_ball) || !dog_bone, dog_bone }
+    let in_pad = (in_pad && fits_ball) || !dog_bone;
+    Some(ViaFit { via: via.clone(), in_pad, dog_bone })
 }
 
 struct FarPad {
@@ -172,6 +173,10 @@ fn escape_part(
     if centres.len() < 4 {
         return pe;
     }
+    let Some(fit) = via_fit(model, p, in_pad) else {
+        pe.note = Some("the board defines no [[vias]] to escape with".into());
+        return pe;
+    };
     let pitch = pitch_of(p);
     pe.pitch = pitch;
     let pad = centres.iter().map(|c| c.2).fold(0.0, f64::max);
@@ -198,9 +203,7 @@ fn escape_part(
     pe.plane = balls.iter().filter(|b| b.plane).count();
     pe.signals = balls.len() - pe.plane;
 
-    let fit = via_fit(model, p, in_pad);
-    let via_name = fit.name.clone();
-    let via_d = fit.diameter;
+    let via_d = fit.via.diameter.to_mm();
     let far: Vec<FarPad> = l
         .parts
         .iter()
@@ -219,7 +222,7 @@ fn escape_part(
             near.then(|| FarPad { net: q.net, lo: b.min, hi: b.max, copper: q.copper.clone() })
         })
         .collect();
-    let drill_r = fit.drill / 2.0;
+    let drill_r = fit.via.drill.to_mm() / 2.0;
     let in_far_pad = |q: P, net: usize| {
         far.iter().any(|f| {
             f.net == Some(net)
@@ -300,7 +303,7 @@ fn escape_part(
         if !l.vias.iter().any(|v| geom::dist(v.at, at) < 1e-3)
             && !plan.vias.iter().any(|v| geom::dist(v.at, at) < 1e-3)
         {
-            plan.vias.push(EscapeVia { net: b.net, at, via: via_name.clone() });
+            plan.vias.push(EscapeVia { net: b.net, at, via: fit.via.clone() });
         }
         if site != b.cell {
             let (w, _) = neck_of(b.net);

@@ -77,7 +77,7 @@ fn a_connection_counts_only_when_the_copper_makes_it() {
             } else {
                 drawn.tracks.retain(|_| keep());
             }
-            let r = base.measure(&layout, &inputs.board, drawn);
+            let r = base.measure(&layout, drawn);
             let after = format!("{text}\n{}", agentee_layout::routed_toml(&r));
             let after = inputs.resolve(&after).unwrap().item;
             let left: usize = base.nets.iter().map(|&n| after.nets[n].unrouted).sum();
@@ -114,7 +114,7 @@ fn a_connection_made_through_copper_that_was_there_counts() {
     let base = Base::between(&with, &inputs.board, &Options::default(), net, (a, b)).unwrap();
     let ends = vec![track(vec![a, at(0.4)]), track(vec![at(0.6), b])];
     for (tracks, routed) in [(ends.clone(), 1), (ends[..1].to_vec(), 0)] {
-        let r = base.measure(&with, &inputs.board, Drawn { tracks, ..Default::default() });
+        let r = base.measure(&with, Drawn { tracks, ..Default::default() });
         assert_eq!((r.connections, r.routed), (1, routed));
     }
 }
@@ -152,12 +152,12 @@ fn the_count_agrees_with_check_on_routed_boards() {
                 .map(|v| RoutedVia {
                     net: done.nets[v.net].name.clone(),
                     at: v.at,
-                    via: v.name.clone(),
+                    via: board.via_named(&v.name).unwrap().clone(),
                 })
                 .collect(),
             ..Default::default()
         };
-        let r = base.measure(&bare, &board, drawn);
+        let r = base.measure(&bare, drawn);
         let left: usize = base.nets.iter().map(|&n| done.nets[n].unrouted).sum();
         assert_eq!(r.connections - r.routed, left, "{example}: {:?}", r.failed);
         assert!(r.connections > 50, "{example} has {} connections", r.connections);
@@ -246,7 +246,7 @@ fn a_connection_left_over_gets_another_go() {
     let base = negotiate::Base::new(&layout, &inputs.board, &once).unwrap();
     let drawn = negotiate::route_on(&layout, &base, &once, &Default::default()).drawn;
     let drawn = agentee_core::route::hold_to_rules(&layout, &inputs.board, drawn);
-    let once = base.measure(&layout, &inputs.board, drawn);
+    let once = base.measure(&layout, drawn);
     assert!(r.routed > once.routed, "{} against {} in one go", r.routed, once.routed);
 }
 
@@ -294,7 +294,7 @@ fn run_with(
     example: &str,
     from: &str,
     change: impl Fn(&str) -> String,
-) -> agentee_layout::RunReport {
+) -> Result<agentee_layout::RunReport, String> {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples").join(example);
     let p = Project::load(&dir).unwrap();
     let inputs = p.layout_inputs(0).unwrap();
@@ -308,7 +308,14 @@ fn run_with(
         watch: None,
         stop: None,
     };
-    agentee_layout::run_text(&inputs, &text, &run).unwrap()
+    agentee_layout::run_text(&inputs, &text, &run)
+}
+
+#[test]
+fn finishing_stops_at_a_via_of_an_unknown_type() {
+    let why = run_with("ladder-vcf", "finish", |s| s.replacen("\"std\"", "\"sdt\"", 1));
+    let why = why.err().expect("the run stops");
+    assert!(why.contains("the board has no via `sdt`; it has std"), "{why}");
 }
 
 #[test]
@@ -318,7 +325,7 @@ fn finishing_keeps_vias_of_the_route_that_name_no_type() {
         let l = Project::load(&dir).unwrap().layout_inputs(0).unwrap().resolve(text).unwrap().item;
         l.vias.iter().map(|v| (v.net, v.at)).collect()
     };
-    let named = run_with("ladder-vcf", "finish", |s| s.to_string());
+    let named = run_with("ladder-vcf", "finish", |s| s.to_string()).unwrap();
     let unnamed = run_with("ladder-vcf", "finish", |s| {
         // The first two vias of a net become one row, and none has a type.
         let mut doc = s.parse::<toml_edit::DocumentMut>().unwrap();
@@ -339,7 +346,8 @@ fn finishing_keeps_vias_of_the_route_that_name_no_type() {
         vias.remove(j);
         vias.iter_mut().for_each(|t| assert!(t.remove("via").is_some()));
         doc.to_string()
-    });
+    })
+    .unwrap();
     let (named, unnamed) = (spots(&named.text), spots(&unnamed.text));
     assert!(named.len() > 40);
     let near = |a: &(usize, [f64; 2]), b: &(usize, [f64; 2])| {
@@ -353,7 +361,7 @@ fn finishing_keeps_vias_of_the_route_that_name_no_type() {
 fn a_new_route_says_which_nets_are_gone() {
     let track =
         "\n[[tracks]]\nnet = \"GONE\"\nlayer = \"F.Cu\"\npoints = [[1.0, 1.0], [3.0, 1.0]]\n";
-    let r = run_with("preamp", "global", |s| format!("{s}{track}"));
+    let r = run_with("preamp", "global", |s| format!("{s}{track}")).unwrap();
     let notes: Vec<&String> = r.phases.iter().flat_map(|p| &p.notes).collect();
     assert!(notes.iter().any(|n| n.contains("old route of GONE is deleted")), "{notes:?}");
 }

@@ -6,7 +6,7 @@ use agentee_core::neck::{NeckOptions, neck};
 use agentee_core::route::{self, Drawn, RouteOptions, RoutedTrack};
 
 fn held(layout: &Layout, board: &Board, r: Drawn) -> Drawn {
-    route::drop_spare_vias(layout, board, route::hold_to_rules(layout, board, r))
+    route::drop_spare_vias(layout, route::hold_to_rules(layout, board, r))
 }
 
 /// Narrows the new tracks of `net` where they enter a pad that is too small for them.
@@ -21,10 +21,7 @@ fn necked(layout: &Layout, board: &Board, net: usize, mut r: Drawn) -> Result<Dr
         width: t.width_in(&layout.nets),
         points: t.points.clone(),
     }));
-    with.vias.extend(r.vias.iter().filter_map(|v| {
-        let spec = board.vias.iter().find(|s| s.name == v.via)?;
-        Some(Via::of(spec, net, v.at, &layout.copper))
-    }));
+    with.vias.extend(r.vias.iter().map(|v| Via::of(&v.via, net, v.at, &layout.copper)));
     let opts = NeckOptions { nets: vec![name.clone()], ..Default::default() };
     for e in neck(&with, board, &opts)?.edits {
         let Some(t) = e.track.checked_sub(first).and_then(|k| r.tracks.get_mut(k)) else {
@@ -58,7 +55,7 @@ pub fn join_pads(
     let base = negotiate::Base::between(layout, board, &opts, net, ends)?;
     let out = negotiate::route_on(layout, &base, &opts, &Default::default());
     let drawn = necked(layout, board, net, held(layout, board, out.drawn))?;
-    Ok(base.measure(layout, board, drawn))
+    Ok(base.measure(layout, drawn))
 }
 
 pub fn route(layout: &Layout, board: &Board, opts: &RouteOptions) -> Result<RouteResult, String> {
@@ -68,7 +65,7 @@ pub fn route(layout: &Layout, board: &Board, opts: &RouteOptions) -> Result<Rout
     let n = negotiate::Options {
         nets: opts.nets.clone(),
         layers: opts.layers.clone(),
-        via: opts.via.clone(),
+        via: board.vias_named(&opts.via)?,
         grid: opts.grid,
         via_cost: opts.via_cost,
         bend_cost: opts.bend_cost,
@@ -80,7 +77,7 @@ pub fn route(layout: &Layout, board: &Board, opts: &RouteOptions) -> Result<Rout
     let go = |guide: &negotiate::Guide| {
         let mut out = negotiate::route_on(layout, &base, &n, guide);
         let drawn = held(layout, board, std::mem::take(&mut out.drawn));
-        (base.measure(layout, board, drawn), out)
+        (base.measure(layout, drawn), out)
     };
     let (mut best, mut out) = go(&guide);
     for _ in 0..MORE_GOES {

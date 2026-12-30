@@ -1167,7 +1167,7 @@ fn a_reroute_that_fails_leaves_the_file_alone() {
     let d = lna_copy("reroutefails");
     let before = sch(&d, "lna.pcb.toml");
     let (out, err, ok) = run(&d, &["route", "lna", "--nets", "*", "--reroute", "--via", "typo"]);
-    assert!(!ok && err.contains("`typo` is not a via"), "{out}{err}");
+    assert!(!ok && err.contains("no via `typo`; it has"), "{out}{err}");
     assert!(sch(&d, "lna.pcb.toml") == before, "the file changed");
 }
 

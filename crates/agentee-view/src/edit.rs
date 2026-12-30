@@ -683,11 +683,11 @@ impl Editor {
                     add_track(doc, &t.net, &t.layer, &t.points, t.width)?;
                 }
                 for v in &vias {
-                    add_via(doc, &v.net, v.at, Some(&v.via))?;
+                    add_via(doc, &v.net, v.at, Some(&v.via.name))?;
                 }
                 Ok(())
             },
-            |l, inputs| {
+            |l, _| {
                 for (k, t) in r.tracks.iter().enumerate() {
                     let Some(net) = net_index(l, &t.net) else { continue };
                     let width = t.width.unwrap_or_else(|| l.nets[net].width_on(&t.layer));
@@ -696,7 +696,7 @@ impl Editor {
                 for (k, v) in r.vias.iter().enumerate() {
                     let Some(net) = net_index(l, &v.net) else { continue };
                     let source = ViaSource::File { index: first_via + k, k: 0 };
-                    push_via_with(l, inputs, net, v.at, Some(&v.via), source);
+                    l.vias.push(Via { source, ..Via::of(&v.via, net, v.at, &l.copper) });
                 }
             },
         );

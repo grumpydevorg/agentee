@@ -108,6 +108,13 @@ fn via(net: &str, at: [f64; 2]) -> String {
     format!("\n[[vias]]\nnet = \"{net}\"\nat = [{}, {}]\n", at[0], at[1])
 }
 
+fn types(
+    board: &agentee_core::board::Board,
+    names: &[&str],
+) -> Vec<std::sync::Arc<agentee_core::board::Via>> {
+    names.iter().map(|n| board.via_named(n).unwrap().clone()).collect()
+}
+
 #[test]
 fn a_via_across_a_pad_edge_cuts_it_and_one_inside_is_via_in_pad() {
     let pcb = via("A", [4.0, 5.0]);
@@ -1498,8 +1505,9 @@ fn the_router_picks_the_cheapest_class_via_that_spans_the_layer_change() {
     let l = &p.layouts[0].item;
     let routed = |uv_cost: f64, layers: &[&str]| {
         let mut b = p.boards[0].item.clone();
-        b.netclasses[0].via = vec!["uv".into(), "std".into()];
-        b.vias.iter_mut().find(|v| v.name == "uv").unwrap().cost = uv_cost;
+        let uv = b.vias.iter_mut().find(|v| v.name == "uv").unwrap();
+        std::sync::Arc::make_mut(uv).cost = uv_cost;
+        b.netclasses[0].via = types(&b, &["uv", "std"]);
         let opts = agentee_core::route::RouteOptions {
             nets: vec!["A".into()],
             layers: layers.iter().map(|s| s.to_string()).collect(),
@@ -1508,7 +1516,7 @@ fn the_router_picks_the_cheapest_class_via_that_spans_the_layer_change() {
         };
         let r = agentee_layout::autoroute::route(l, &b, &opts).unwrap();
         assert!(r.routed == 1, "{:?}", r.failed);
-        let mut names: Vec<String> = r.vias.iter().map(|v| v.via.clone()).collect();
+        let mut names: Vec<String> = r.vias.iter().map(|v| v.via.name.clone()).collect();
         names.dedup();
         names
     };
@@ -1524,7 +1532,7 @@ fn the_router_picks_the_cheapest_class_via_that_spans_the_layer_change() {
             ..Default::default()
         };
         agentee_layout::autoroute::route(l, &p.boards[0].item, &opts)
-            .map(|r| r.vias.iter().map(|v| v.via.clone()).collect::<Vec<_>>())
+            .map(|r| r.vias.iter().map(|v| v.via.name.clone()).collect::<Vec<_>>())
     };
     let uv = chosen(&["std", "uv"]).unwrap();
     assert!(!uv.is_empty() && uv.iter().all(|v| v == "uv"), "{uv:?}");
@@ -1596,8 +1604,9 @@ fn the_router_uses_no_via_the_lamination_cannot_drill() {
     let names = |via: &[&str]| -> Vec<String> { via.iter().map(|s| s.to_string()).collect() };
     let routed = |class: &[&str], asked: &[&str]| {
         let mut b = p.boards[0].item.clone();
-        b.netclasses[0].via = names(class);
-        b.vias.iter_mut().find(|v| v.name == "split").unwrap().cost = 0.1;
+        let split = b.vias.iter_mut().find(|v| v.name == "split").unwrap();
+        std::sync::Arc::make_mut(split).cost = 0.1;
+        b.netclasses[0].via = types(&b, class);
         let opts = agentee_core::route::RouteOptions {
             nets: vec!["A".into()],
             layers: vec!["F.Cu".into(), "In4.Cu".into()],
@@ -1606,7 +1615,7 @@ fn the_router_uses_no_via_the_lamination_cannot_drill() {
             ..Default::default()
         };
         agentee_layout::autoroute::route(&p.layouts[0].item, &b, &opts)
-            .map(|r| r.vias.iter().map(|v| v.via.clone()).collect::<Vec<_>>())
+            .map(|r| r.vias.iter().map(|v| v.via.name.clone()).collect::<Vec<_>>())
     };
     let vias = routed(&["split", "std"], &[]).unwrap();
     assert!(!vias.is_empty() && vias.iter().all(|v| v == "std"), "{vias:?}");
@@ -1759,7 +1768,7 @@ fn the_router_staggers_vias_the_fab_does_not_stack() {
             ..Default::default()
         });
         let mut b = p.boards[0].item.clone();
-        b.netclasses[0].via = vec!["uv".into(), "bu".into()];
+        b.netclasses[0].via = types(&b, &["uv", "bu"]);
         let opts = agentee_core::route::RouteOptions {
             nets: vec!["A".into()],
             layers: vec!["F.Cu".into(), "In1.Cu".into(), "In4.Cu".into()],
@@ -1773,7 +1782,7 @@ fn the_router_staggers_vias_the_fab_does_not_stack() {
                 r.vias[..i].iter().any(|b| agentee_core::geom::dist(a.at, b.at) < 1e-6)
             });
         let kinds: std::collections::BTreeSet<String> =
-            r.vias.iter().map(|v| v.via.clone()).collect();
+            r.vias.iter().map(|v| v.via.name.clone()).collect();
         (stacked, kinds)
     };
     let (stacked, kinds) = routed(false);
@@ -1802,7 +1811,7 @@ fn the_router_never_stacks_on_a_controlled_depth_via() {
     });
     let routed = |via: &[&str]| {
         let mut b = p.boards[0].item.clone();
-        b.netclasses[0].via = via.iter().map(|s| s.to_string()).collect();
+        b.netclasses[0].via = types(&b, via);
         let opts = agentee_core::route::RouteOptions {
             nets: vec!["A".into()],
             layers: vec!["F.Cu".into(), "In1.Cu".into(), "In4.Cu".into()],
@@ -1816,7 +1825,7 @@ fn the_router_never_stacks_on_a_controlled_depth_via() {
                 r.vias[..i].iter().any(|b| agentee_core::geom::dist(a.at, b.at) < 1e-6)
             });
         let kinds: std::collections::BTreeSet<String> =
-            r.vias.iter().map(|v| v.via.clone()).collect();
+            r.vias.iter().map(|v| v.via.name.clone()).collect();
         (stacked, kinds.into_iter().collect::<Vec<_>>())
     };
     assert_eq!(routed(&["cd", "bu"]), (false, vec!["bu".to_string(), "cd".to_string()]));
@@ -2043,7 +2052,7 @@ fn tie_wants_a_via_that_reaches_the_plane() {
             nets: &[("GND", &["R1.1"])],
             pcb,
         });
-        p.boards[0].item.netclasses[0].via = vec![via.into()];
+        p.boards[0].item.netclasses[0].via = types(&p.boards[0].item, &[via]);
         let r = agentee_core::tie::tie(&p.layouts[0].item, &p.boards[0].item, &["GND".into()]);
         let r = r.unwrap();
         (r.tied, r.already, r.failed)
@@ -2101,7 +2110,7 @@ fn tie_skips_a_pad_its_pour_joins_to_the_plane_far_away_and_ties_nothing_twice()
     for v in &r.vias {
         pcb += &format!(
             "\n[[vias]]\nnet = \"{}\"\nat = [{}, {}]\nvia = \"{}\"\n",
-            v.net, v.at[0], v.at[1], v.via
+            v.net, v.at[0], v.at[1], v.via.name
         );
     }
     let p = board(&pcb);
@@ -2262,10 +2271,10 @@ fn a_routed_via_onto_copper_the_net_already_joins_is_not_kept() {
             width: None,
             points: vec![[14.0, 12.0], [17.0, 10.0]],
         }],
-        vias: vec![RoutedVia { net: "A".into(), at: [17.0, 10.0], via: "std".into() }],
+        vias: vec![RoutedVia { net: "A".into(), at: [17.0, 10.0], via: b.vias[0].clone() }],
         ..Default::default()
     };
-    let r = agentee_core::route::drop_spare_vias(l, b, r);
+    let r = agentee_core::route::drop_spare_vias(l, r);
     assert!(r.vias.is_empty() && r.tracks.is_empty(), "{:?} {:?}", r.vias, r.tracks);
 }
 

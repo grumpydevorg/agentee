@@ -608,7 +608,7 @@ pub fn tie(layout: &Layout, board: &Board, nets: &[String]) -> Result<TieResult,
                 width: own_width,
                 points: vec![exit(c).map(|v| (v * 1e4).round() / 1e4), c],
             });
-            out.vias.push(RoutedVia { net: name, at: c, via: spec.name.clone() });
+            out.vias.push(RoutedVia { net: name, at: c, via: spec.clone() });
             kept.tracks.push(stub(c));
             let via = crate::layout::Via::of(spec, net, c, copper);
             kept.vias.push(via.clone());

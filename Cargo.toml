@@ -24,7 +24,7 @@ sims-circuit = { git = "https://github.com/v0l/sims", rev = "99ab20b26822ac11125
 sims-quasistatic = { git = "https://github.com/v0l/sims", rev = "99ab20b26822ac11125e2fefb41a83995ca75b62" }
 sims-logic = { git = "https://github.com/v0l/sims", rev = "99ab20b26822ac11125e2fefb41a83995ca75b62" }
 sims-field = { git = "https://github.com/v0l/sims", rev = "99ab20b26822ac11125e2fefb41a83995ca75b62" }
-serde = { version = "1", features = ["derive"] }
+serde = { version = "1", features = ["derive", "rc"] }
 serde_json = "1"
 toml = "0.9"
 toml_edit = "0.25"

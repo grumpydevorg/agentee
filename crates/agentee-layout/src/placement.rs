@@ -5,6 +5,7 @@ use agentee_core::graphic::Bounds;
 use agentee_core::place;
 use serde::Serialize;
 use std::collections::HashMap;
+use std::sync::Arc;
 
 #[derive(Clone, Debug, Serialize)]
 pub struct Move {
@@ -20,7 +21,8 @@ pub struct Move {
 pub struct UnderVia {
     pub net: String,
     pub at: P,
-    pub via: String,
+    #[serde(serialize_with = "agentee_core::board::via_name")]
+    pub via: Arc<agentee_core::board::Via>,
     pub stub: Option<(String, P, f64)>,
 }
 
@@ -626,9 +628,10 @@ fn under_bgas(
         let Some(ic_i) = bd.cells.iter().position(|c| c.reference == ic) else { continue };
         let pitch = crate::escape::pitch_of(part);
         let half = pitch / 2.0;
-        let fit = crate::escape::via_fit(model, part, in_pad_cfg);
-        let via_r = fit.diameter / 2.0;
-        let drill_r = fit.drill / 2.0;
+        let Some(fit) = crate::escape::via_fit(model, part, in_pad_cfg) else { continue };
+        let drill = fit.via.drill.to_mm();
+        let via_r = fit.via.diameter.to_mm() / 2.0;
+        let drill_r = drill / 2.0;
         let same_reach = via_r.max(drill_r + hole_smd) + 1e-3 + slack;
         let cell = bd.cells[ic_i].clone();
         let balls: Vec<(usize, P, String)> = cell
@@ -705,7 +708,7 @@ fn under_bgas(
             if na == nb && d < 1e-6 {
                 return true;
             }
-            d >= fit.drill + hole_to_hole && (na == nb || d >= 2.0 * via_r + clear(na, nb))
+            d >= drill + hole_to_hole && (na == nb || d >= 2.0 * via_r + clear(na, nb))
         };
         let mut back: Vec<BackPad> = Vec::new();
         let mut caps: Vec<&&crate::constraints::Decap> =
@@ -881,7 +884,7 @@ fn under_bgas(
                                 out.push(UnderVia {
                                     net: l.nets[n].name.clone(),
                                     at: v,
-                                    via: fit.name.clone(),
+                                    via: fit.via.clone(),
                                     stub: off.then(|| (l.copper[0].clone(), ball, width)),
                                 });
                             }

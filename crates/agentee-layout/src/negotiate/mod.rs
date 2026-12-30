@@ -8,7 +8,7 @@ mod soft;
 mod spread;
 mod trim;
 
-use agentee_core::board::Board;
+use agentee_core::board::{Board, Via};
 use agentee_core::geom::{self, P};
 use agentee_core::layout::Layout;
 use agentee_core::route::{Drawn, RoutedTrack, RoutedVia, Unrouted};
@@ -75,13 +75,14 @@ const SEALED: &str = "pad has no legal exit: nothing of this class width and cle
                       the parts beside the pad";
 use soft::{Copper, Footprint, Piece, Soft};
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::Arc;
 use std::time::Instant;
 
 #[derive(Clone, Debug)]
 pub struct Options {
     pub nets: Vec<String>,
     pub layers: Vec<String>,
-    pub via: Vec<String>,
+    pub via: Vec<Arc<Via>>,
     pub grid: f64,
     pub via_cost: f64,
     pub bend_cost: f64,
@@ -419,7 +420,7 @@ impl Base {
 
     /// Works out from the copper itself which of the open connections `drawn` makes, with all the
     /// copper of the net the board has. A pour counts as it was filled before.
-    pub fn measure(&self, layout: &Layout, board: &Board, mut drawn: Drawn) -> RouteResult {
+    pub fn measure(&self, layout: &Layout, mut drawn: Drawn) -> RouteResult {
         let mut new: HashMap<&str, Vec<conn::Item>> = HashMap::new();
         for t in &drawn.tracks {
             let Some(l) = layout.copper.iter().position(|c| *c == t.layer) else { continue };
@@ -428,9 +429,8 @@ impl Base {
             new.entry(&n.name).or_default().extend(conn::track_items(l, &t.points, width));
         }
         for v in &drawn.vias {
-            let Some(spec) = board.vias.iter().find(|s| s.name == v.via) else { continue };
             let Some(n) = layout.nets.iter().position(|n| n.name == v.net) else { continue };
-            let via = agentee_core::layout::Via::of(spec, n, v.at, &layout.copper);
+            let via = agentee_core::layout::Via::of(&v.via, n, v.at, &layout.copper);
             new.entry(&layout.nets[n].name).or_default().push(conn::via_item(layout, &via));
         }
         let (mut connections, mut routed) = (0, 0);
@@ -492,7 +492,7 @@ impl Base {
 pub fn route(layout: &Layout, board: &Board, opts: &Options) -> Result<RouteResult, String> {
     let base = Base::new(layout, board, opts)?;
     let drawn = route_on(layout, &base, opts, &Guide::default()).drawn;
-    Ok(base.measure(layout, board, drawn))
+    Ok(base.measure(layout, drawn))
 }
 
 pub fn route_on(layout: &Layout, base: &Base, opts: &Options, guide: &Guide) -> Outcome {
@@ -918,13 +918,13 @@ pub fn route_on(layout: &Layout, base: &Base, opts: &Options, guide: &Guide) -> 
                 let stacked = out.vias.iter().any(|v| {
                     v.net == name
                         && geom::dist(v.at, at) < rules.vias[k].r
-                        && v.via == rules.vias[k].name
+                        && v.via.name == rules.vias[k].spec.name
                 });
                 if !stacked {
                     out.vias.push(RoutedVia {
                         net: name.clone(),
                         at,
-                        via: rules.vias[k].name.clone(),
+                        via: rules.vias[k].spec.clone(),
                     });
                 }
             }

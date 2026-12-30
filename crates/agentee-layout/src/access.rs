@@ -52,6 +52,11 @@ impl Phase for Access {
         plan.escaped_balls = esc.per_part.iter().map(|p| p.balls).sum();
 
         for pe in &esc.per_part {
+            if pe.balls == 0 {
+                let why = pe.note.as_deref().unwrap_or("it has no balls on a net");
+                report.notes.push(format!("{}: not escaped, {why}", pe.reference));
+                continue;
+            }
             report.notes.push(format!(
                 "{}: pitch {:.2}, {} balls, escape plan kept as a preference for detail",
                 pe.reference, pe.pitch, pe.balls

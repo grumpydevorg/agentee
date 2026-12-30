@@ -484,7 +484,8 @@ impl Driver<'_, '_> {
         if has("finish") && !has("topo") && !has("detail") {
             let known = |net: &str| model.layout.nets.iter().any(|n| n.name == net);
             let names = self.doc.set_aside(known).join(", ");
-            model.detail = self.doc.section(ROUTE).map(|s| route_from_section(s, model));
+            model.detail =
+                self.doc.section(ROUTE).map(|s| route_from_section(s, model)).transpose()?;
             if !names.is_empty() {
                 let t0 = self.start("finish");
                 let note = format!(
@@ -537,7 +538,7 @@ impl Driver<'_, '_> {
                     if let Some((layer, from, width)) = &u.stub {
                         s.track(&u.net, layer, Some(*width), &[*from, u.at]);
                     }
-                    s.via(&u.net, u.at, &u.via);
+                    s.via(&u.net, u.at, &u.via.name);
                 }
                 d.doc.set(PLACE, s);
             }
@@ -1144,7 +1145,7 @@ fn repair(d: &mut Driver, model: &mut Model, opts: &negotiate::Options) -> Resul
         Ok(base) => {
             let out = negotiate::route_on(&model.layout, &base, &o, &negotiate::Guide::default());
             d.search.absorb(&out.spend);
-            let res = base.measure(&model.layout, model.board, out.drawn);
+            let res = base.measure(&model.layout, out.drawn);
             r.notes.push(format!(
                 "repair on the refilled pours: {} nets, {} of {} connections",
                 stray.len(),
@@ -1245,12 +1246,12 @@ pub fn route_section(tracks: &[RoutedTrack], vias: &[RoutedVia]) -> doc::Section
         s.track(&tr.net, &tr.layer, tr.width.map(round4), &pts);
     }
     for v in vias {
-        s.via(&v.net, [round4(v.at[0]), round4(v.at[1])], &v.via);
+        s.via(&v.net, [round4(v.at[0]), round4(v.at[1])], &v.via.name);
     }
     s
 }
 
-fn route_from_section(s: &doc::Section, model: &Model) -> detail::DetailPlan {
+fn route_from_section(s: &doc::Section, model: &Model) -> Result<detail::DetailPlan, String> {
     let mut plan = detail::DetailPlan::default();
     for t in &s.tracks {
         plan.tracks.push(RoutedTrack {
@@ -1261,18 +1262,18 @@ fn route_from_section(s: &doc::Section, model: &Model) -> detail::DetailPlan {
         });
     }
     for v in &s.vias {
-        // One without a type gets that of its class, as in the layout. Older versions wrote such a
-        // type as "".
-        let of_class = || {
-            let class = &model.layout.nets.iter().find(|n| n.name == v.net)?.class;
-            let class = model.board.netclasses.iter().find(|c| c.name == *class);
-            model.board.via_for(None, class).ok().map(|s| s.name.clone())
-        };
-        let via = v.via.clone().filter(|n| !n.is_empty()).or_else(of_class).unwrap_or_default();
+        // One without a type gets that of its class, as in the layout.
+        let net = model.layout.nets.iter().find(|n| n.name == v.net);
+        let class = net.and_then(|n| model.board.netclasses.iter().find(|c| c.name == n.class));
+        let via = model.board.via_for(v.via.as_deref(), class);
+        let via = via.map_err(|why| {
+            let [x, y] = v.at.to_mm();
+            format!("the via of {} at [{}, {}]: {why}", v.net, fmt(x), fmt(y))
+        })?;
         let one = |at| RoutedVia { net: v.net.clone(), at, via: via.clone() };
         plan.vias.extend(v.spots().map(one));
     }
-    plan
+    Ok(plan)
 }
 
 pub fn route_toml(tracks: &[RoutedTrack], vias: &[RoutedVia]) -> String {
@@ -1281,7 +1282,7 @@ pub fn route_toml(tracks: &[RoutedTrack], vias: &[RoutedVia]) -> String {
         t += &track_toml(&tr.net, &tr.layer, tr.width, &tr.points);
     }
     for v in vias {
-        t += &via_toml(&v.net, v.at, &v.via);
+        t += &via_toml(&v.net, v.at, &v.via.name);
     }
     t
 }
@@ -1322,7 +1323,7 @@ pub fn routed_toml(r: &agentee_core::route::Drawn) -> String {
         t += &track_toml(&tr.net, &tr.layer, tr.width, &tr.points);
     }
     for v in &r.vias {
-        t += &via_toml(&v.net, v.at, &v.via);
+        t += &via_toml(&v.net, v.at, &v.via.name);
     }
     t
 }

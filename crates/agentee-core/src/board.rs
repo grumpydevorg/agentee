@@ -2,7 +2,8 @@ use crate::calc::{self, Line, TraceGeometry};
 use crate::diag::Diags;
 use crate::insulation::Voltage;
 use crate::units::{Amps, Kelvin, Length, Ohms, Percent, Point};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, Serializer};
+use std::sync::Arc;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -1233,7 +1234,8 @@ pub struct Netclass {
     pub track_width: Length,
     pub clearance: Length,
     pub own_clearance: Option<Length>,
-    pub via: Vec<String>,
+    #[serde(serialize_with = "via_names")]
+    pub via: Vec<Arc<Via>>,
     pub current: Option<Amps>,
     pub max_temp_rise: Kelvin,
     pub impedance: Option<Ohms>,
@@ -1271,7 +1273,8 @@ pub struct Board {
     pub cutouts: Vec<Outline>,
     pub stackup: Stackup,
     pub rules: Rules,
-    pub vias: Vec<Via>,
+    /// The via types. A name becomes one of them where it is read, by `via_named`.
+    pub vias: Vec<Arc<Via>>,
     pub netclasses: Vec<Netclass>,
     pub domains: Vec<Domain>,
     pub barriers: Vec<Barrier>,
@@ -1344,7 +1347,7 @@ impl BoardFile {
         let first = copper.first().cloned().unwrap_or_default();
         let last = copper.last().cloned().unwrap_or_default();
 
-        let vias = self
+        let vias: Vec<Arc<Via>> = self
             .vias
             .iter()
             .map(|v| {
@@ -1359,7 +1362,7 @@ impl BoardFile {
                         _ => ViaKind::Through,
                     }
                 });
-                Via {
+                Arc::new(Via {
                     name: v.name.clone(),
                     drill: v.drill,
                     diameter: v.diameter,
@@ -1381,7 +1384,7 @@ impl BoardFile {
                         diameter: b.diameter.unwrap_or(v.drill + Length::mm(0.2)),
                     }),
                     cost: v.cost.unwrap_or(1.0),
-                }
+                })
             })
             .collect();
 
@@ -1455,6 +1458,13 @@ impl BoardFile {
                         .max(rules.min_clearance)
                         .min(clearance)
                 });
+                let mut via = Vec::new();
+                for name in n.via.iter().flat_map(ViaNames::list) {
+                    match via_named(&vias, &name) {
+                        Ok(v) => via.push(v.clone()),
+                        Err(why) => d.error(&at, why),
+                    }
+                }
                 Netclass {
                     name: n.name.clone(),
                     description: n.description.clone(),
@@ -1463,7 +1473,7 @@ impl BoardFile {
                     track_width,
                     clearance,
                     own_clearance,
-                    via: n.via.as_ref().map(ViaNames::list).unwrap_or_default(),
+                    via,
                     current: n.current,
                     max_temp_rise: n.max_temp_rise.unwrap_or(Kelvin(10.0)),
                     impedance: n.impedance,
@@ -1691,39 +1701,58 @@ impl BoardFile {
     }
 }
 
+fn via_named<'a>(vias: &'a [Arc<Via>], name: &str) -> Result<&'a Arc<Via>, String> {
+    vias.iter().find(|v| v.name == name).ok_or_else(|| {
+        let have: Vec<&str> = vias.iter().map(|v| v.name.as_str()).collect();
+        match have.as_slice() {
+            [] => format!("the board has no via `{name}`, it defines no [[vias]]"),
+            _ => format!("the board has no via `{name}`; it has {}", have.join(", ")),
+        }
+    })
+}
+
+/// Writes a via type as its name, as the files do.
+pub fn via_name<S: Serializer>(via: &Arc<Via>, s: S) -> Result<S::Ok, S::Error> {
+    s.serialize_str(&via.name)
+}
+
+fn via_names<S: Serializer>(vias: &[Arc<Via>], s: S) -> Result<S::Ok, S::Error> {
+    s.collect_seq(vias.iter().map(|v| &v.name))
+}
+
 fn n_of<'a>(v: &'a [Netclass], name: &str) -> &'a Netclass {
     v.iter().find(|n| n.name == name).unwrap()
 }
 
 impl Board {
     /// The via called `name`, else the first of the class, else the first of the board.
-    pub fn via_for(&self, name: Option<&str>, class: Option<&Netclass>) -> Result<&Via, String> {
+    pub fn via_for<'a>(
+        &'a self,
+        name: Option<&str>,
+        class: Option<&'a Netclass>,
+    ) -> Result<&'a Arc<Via>, String> {
         // `layout` has written an empty name for a via that names none.
         if let Some(n) = name.filter(|n| !n.is_empty()) {
             return self.via_named(n);
         }
-        self.vias_of(class).first().copied().ok_or_else(|| "the board defines no [[vias]]".into())
+        self.vias_of(class).first().ok_or_else(|| "the board defines no [[vias]]".into())
     }
 
-    /// The first via that joins all the layers `reach`, among `names` or, without names, among those
-    /// of the class.
-    pub fn via_reaching(
-        &self,
-        names: &[String],
-        class: Option<&Netclass>,
+    /// The first via that joins all the layers `reach`, among `vias` or, without any, among those of
+    /// the class.
+    pub fn via_reaching<'a>(
+        &'a self,
+        vias: &'a [Arc<Via>],
+        class: Option<&'a Netclass>,
         reach: &[&str],
-    ) -> Result<&Via, String> {
-        let listed: Vec<&Via> = if names.is_empty() {
-            self.vias_of(class)
-        } else {
-            names.iter().map(|n| self.via_named(n)).collect::<Result<_, _>>()?
-        };
+    ) -> Result<&'a Arc<Via>, String> {
+        let listed = if vias.is_empty() { self.vias_of(class) } else { vias };
         let copper = self.stackup.copper_names();
-        let reaches = |v: &&Via| {
+        let reaches = |v: &&Arc<Via>| {
             let on = v.copper_layers(&copper);
             reach.iter().all(|r| on.iter().any(|x| x == r))
         };
-        listed.iter().copied().find(reaches).ok_or_else(|| {
+        listed.iter().find(reaches).ok_or_else(|| {
             let tried: Vec<String> = listed.iter().map(|v| format!("`{}`", v.name)).collect();
             let does = if reach.len() > 1 { "join" } else { "reach" };
             match tried.as_slice() {
@@ -1734,18 +1763,20 @@ impl Board {
         })
     }
 
-    pub fn via_named(&self, name: &str) -> Result<&Via, String> {
-        self.vias.iter().find(|v| v.name == name).ok_or_else(|| {
-            let have: Vec<&str> = self.vias.iter().map(|v| v.name.as_str()).collect();
-            format!("the board has no via `{name}`; it has {}", have.join(", "))
-        })
+    pub fn via_named(&self, name: &str) -> Result<&Arc<Via>, String> {
+        via_named(&self.vias, name)
+    }
+
+    pub fn vias_named(&self, names: &[String]) -> Result<Vec<Arc<Via>>, String> {
+        names.iter().map(|n| self.via_named(n).cloned()).collect()
     }
 
     /// The vias a class lists, else the first of the board.
-    fn vias_of(&self, class: Option<&Netclass>) -> Vec<&Via> {
-        let of_class = class.map(|c| c.via.as_slice()).unwrap_or_default();
-        let listed: Vec<&Via> = of_class.iter().filter_map(|n| self.via_named(n).ok()).collect();
-        if listed.is_empty() { self.vias.first().into_iter().collect() } else { listed }
+    fn vias_of<'a>(&'a self, class: Option<&'a Netclass>) -> &'a [Arc<Via>] {
+        match class {
+            Some(c) if !c.via.is_empty() => &c.via,
+            _ => &self.vias[..self.vias.len().min(1)],
+        }
     }
 
     pub const NECK_SHARE: f64 = 0.5;
@@ -1929,11 +1960,6 @@ impl Board {
             }
             if n.diff_gap.is_some() && n.impedance.is_none() {
                 d.warn(&at, format!("`{}` has a pair gap but no `impedance` target", n.name));
-            }
-            for v in &n.via {
-                if !self.vias.iter().any(|x| &x.name == v) {
-                    d.error(&at, format!("via `{v}` is not defined in [[vias]]"));
-                }
             }
             for l in &n.layers {
                 if !copper.contains(l) {
@@ -2879,18 +2905,33 @@ severity = { "via-in-pad" = "error" }
         );
         assert!(errors(&d).is_empty(), "{:?}", d.list);
         let fast = b.netclasses.iter().find(|c| c.name == "Fast");
-        assert_eq!(fast.unwrap().via, ["ub", "std"]);
+        let listed: Vec<&str> = fast.unwrap().via.iter().map(|v| v.name.as_str()).collect();
+        assert_eq!(listed, ["ub", "std"]);
         assert_eq!(b.via_for(Some("std"), fast).unwrap().name, "std");
         assert_eq!(b.via_for(Some(""), fast).unwrap().name, "ub");
         assert!(b.via_for(Some("sdt"), fast).unwrap_err().contains("no via `sdt`"));
         assert_eq!(b.via_reaching(&[], fast, &["B.Cu"]).unwrap().name, "ub");
         assert_eq!(b.via_reaching(&[], fast, &["F.Cu"]).unwrap().name, "std");
-        let both = ["std".to_string(), "ub".to_string()];
+        let named = |names: &[&str]| {
+            let names: Vec<String> = names.iter().map(|n| n.to_string()).collect();
+            b.vias_named(&names).unwrap()
+        };
+        let both = named(&["std", "ub"]);
         assert_eq!(b.via_reaching(&both, None, &["B.Cu", "In4.Cu"]).unwrap().name, "std");
         let why = b.via_reaching(&both[1..], None, &["F.Cu"]).unwrap_err();
         assert!(why.contains("`ub` does not reach F.Cu"), "{why}");
-        let ub_first = ["ub".to_string(), "std".to_string()];
+        let ub_first = named(&["ub", "std"]);
         assert_eq!(b.via_reaching(&ub_first, None, &["F.Cu"]).unwrap().name, "std");
+    }
+
+    #[test]
+    fn a_class_with_an_unknown_via_is_an_error_and_keeps_the_others() {
+        let (b, d) = hdi(
+            "[[vias]]\nname = \"std\"\ndrill = \"0.2mm\"\ndiameter = \"0.45mm\"\n[[netclasses]]\nname = \"Fast\"\ntrack_width = \"0.1mm\"\nvia = [\"sdt\", \"std\"]\n",
+        );
+        assert_eq!(errors(&d), ["the board has no via `sdt`; it has std"]);
+        let fast = b.netclass("Fast").unwrap();
+        assert_eq!(fast.via.iter().map(|v| &v.name).collect::<Vec<_>>(), ["std"]);
     }
 
     #[test]

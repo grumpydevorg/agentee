@@ -1,10 +1,11 @@
 //! What a router is asked for and what it hands back. The router itself is
 //! `agentee_layout::negotiate`.
 
-use crate::board::Board;
+use crate::board::{self, Board};
 use crate::geom::P;
 use crate::layout::{Layout, LayoutNet, Track, glob};
 use serde::Serialize;
+use std::sync::Arc;
 
 pub struct RouteOptions {
     pub nets: Vec<String>,
@@ -66,7 +67,8 @@ impl RoutedTrack {
 pub struct RoutedVia {
     pub net: String,
     pub at: P,
-    pub via: String,
+    #[serde(serialize_with = "board::via_name")]
+    pub via: Arc<board::Via>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -87,7 +89,7 @@ pub struct Drawn {
     pub failed: Vec<Unrouted>,
 }
 
-pub fn drop_spare_vias(layout: &Layout, board: &Board, mut r: Drawn) -> Drawn {
+pub fn drop_spare_vias(layout: &Layout, mut r: Drawn) -> Drawn {
     let mut with = layout.clone();
     let (old_tracks, old_vias) = (with.tracks.len(), with.vias.len());
     let net_of = |name: &str| layout.nets.iter().position(|n| n.name == name);
@@ -105,11 +107,8 @@ pub fn drop_spare_vias(layout: &Layout, board: &Board, mut r: Drawn) -> Drawn {
     }
     let mut via_of = Vec::new();
     for (k, v) in r.vias.iter().enumerate() {
-        let (Some(net), Some(spec)) = (net_of(&v.net), board.vias.iter().find(|s| s.name == v.via))
-        else {
-            continue;
-        };
-        with.vias.push(crate::layout::Via::of(spec, net, v.at, &layout.copper));
+        let Some(net) = net_of(&v.net) else { continue };
+        with.vias.push(crate::layout::Via::of(&v.via, net, v.at, &layout.copper));
         via_of.push(k);
     }
     let pruned = crate::prune::prune(&with, &|k| k >= old_vias, &|k| k >= old_tracks);
@@ -239,11 +238,7 @@ pub fn hold_to_rules(layout: &Layout, board: &Board, mut r: Drawn) -> Drawn {
         let width = |p: &Piece| if let Piece::Track(_, t) = p { t.width } else { 0.0 };
         pieces.sort_by(|a, b| width(b).total_cmp(&width(a)));
         for (k, v) in r.vias.iter().enumerate().filter(|(_, v)| v.net == name) {
-            match board.vias.iter().find(|s| s.name == v.via) {
-                Some(spec) => pieces
-                    .push(Piece::Via(k, crate::layout::Via::of(spec, net, v.at, &layout.copper))),
-                None => drop_vias[k] = true,
-            }
+            pieces.push(Piece::Via(k, crate::layout::Via::of(&v.via, net, v.at, &layout.copper)));
         }
         let mut first: Option<crate::rules::Violation> = None;
         let mut dropped = Vec::new();
@@ -292,16 +287,14 @@ pub fn hold_to_rules(layout: &Layout, board: &Board, mut r: Drawn) -> Drawn {
             Piece::Track(_, t) => (t.points[0], *t.points.last().unwrap_or(&t.points[0])),
             Piece::Via(_, v) => (v.at, v.at),
         };
-        let reason = match first {
-            Some(v) => format!(
-                "the route broke [{}]: {}; {} of its {} new tracks and vias were dropped",
-                v.rule,
-                what_broke(&v),
-                dropped.len(),
-                pieces.len()
-            ),
-            None => "a via of an unknown type was dropped".to_string(),
-        };
+        let v = first.expect("copper is dropped for a rule it breaks");
+        let reason = format!(
+            "the route broke [{}]: {}; {} of its {} new tracks and vias were dropped",
+            v.rule,
+            what_broke(&v),
+            dropped.len(),
+            pieces.len()
+        );
         r.failed.push(Unrouted { net: name.clone(), from: at.0, to: at.1, reason });
     }
     let mut k = 0;

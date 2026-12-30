@@ -1,4 +1,5 @@
 use crate::{Model, Phase, PhaseReport};
+use agentee_core::board::Via;
 use agentee_core::engine::EngineFile;
 use agentee_core::geom::{self, P};
 use agentee_core::graphic::Bounds;
@@ -7,6 +8,7 @@ use serde::Serialize;
 use spade::{DelaunayTriangulation, HasPosition, Point2, Triangulation};
 use std::cmp::Ordering;
 use std::collections::{BinaryHeap, HashMap};
+use std::sync::Arc;
 
 pub struct Topo;
 
@@ -145,8 +147,22 @@ struct Conn {
     width: f64,
     clear: f64,
     layers: Vec<u8>,
-    via_radius: f64,
-    via_name: String,
+    /// None on a board without via types: the connection stays on the layer it starts on.
+    via: Option<Arc<Via>>,
+}
+
+impl Conn {
+    fn via_radius(&self) -> f64 {
+        self.via.as_ref().map_or(0.0, |v| v.diameter.to_mm() / 2.0)
+    }
+
+    fn may_use(&self, router: &Router, site: u32) -> bool {
+        self.via.is_some() && router.site_ok(site, self.net, self.via_radius(), self.clear)
+    }
+
+    fn via_at(&self, net: &str, at: P) -> Option<RoutedVia> {
+        Some(RoutedVia { net: net.to_string(), at, via: self.via.clone()? })
+    }
 }
 
 fn sample(poly: &[P], step: f64) -> Vec<P> {
@@ -565,12 +581,12 @@ impl Phase for Topo {
 
         let mut bounds = Bounds::EMPTY;
         l.outline.iter().for_each(|q| bounds.add(*q));
+        // Without a via type no place has room for one, so no connection changes its layer.
         let smallest = b
             .vias
             .iter()
             .min_by(|x, y| x.diameter.to_mm().total_cmp(&y.diameter.to_mm()))
-            .map(|v| v.diameter.to_mm() / 2.0)
-            .unwrap_or(0.2);
+            .map_or(f64::INFINITY, |v| v.diameter.to_mm() / 2.0);
         let mut grids: Vec<Grid> = Vec::new();
         for layer_obs in &obs {
             let mut g = Grid::new(bounds, 1.0);
@@ -631,7 +647,7 @@ impl Phase for Topo {
             }
             y += step;
         }
-        if in_pad {
+        if in_pad && smallest.is_finite() {
             for p in &l.parts {
                 if !crate::escape::is_bga(p) {
                     continue;
@@ -689,7 +705,6 @@ impl Phase for Topo {
             if allowed.is_empty() {
                 continue;
             }
-            let via = b.via_for(None, class).ok();
             conns.push(Conn {
                 net: n,
                 a,
@@ -697,8 +712,7 @@ impl Phase for Topo {
                 width: net.width,
                 clear: net.clearance,
                 layers: allowed,
-                via_radius: via.map(|v| v.diameter.to_mm() / 2.0).unwrap_or(0.25),
-                via_name: via.map(|v| v.name.clone()).unwrap_or_default(),
+                via: b.via_for(None, class).ok().cloned(),
             });
         }
         conns.sort_by(|x, y| {
@@ -936,7 +950,7 @@ fn search(router: &Router, c: &Conn, via_cost: f64, soft: bool, blocked: &[u32])
             && let Owner::Site(s) = router.layers[l as usize].owner[v as usize]
             && arrived_by_step
         {
-            if blocked.contains(&s) || !router.site_ok(s, c.net, c.via_radius, c.clear) {
+            if blocked.contains(&s) || !c.may_use(router, s) {
                 continue;
             }
             for &l2 in &c.layers {
@@ -1016,7 +1030,7 @@ fn search(router: &Router, c: &Conn, via_cost: f64, soft: bool, blocked: &[u32])
                     Owner::Site(s) => {
                         router.sites[s as usize].only.is_none()
                             && !blocked.contains(&s)
-                            && router.site_ok(s, c.net, c.via_radius, c.clear)
+                            && c.may_use(router, s)
                     }
                     _ => false,
                 };
@@ -1089,7 +1103,7 @@ fn commit(router: &mut Router, c: &Conn, path: &Path) -> usize {
     }
     for &s in path.sites.iter().chain(path.start_site.iter()).chain(path.end_site.iter()) {
         router.sites[s as usize].used = Some(c.net);
-        router.sites[s as usize].radius = c.via_radius;
+        router.sites[s as usize].radius = c.via_radius();
     }
     w
 }
@@ -1223,7 +1237,7 @@ fn geometry(
     let mut lead: Option<P> = None;
     let mut start = match wire.start_site {
         Some(s) => {
-            vias.push(RoutedVia { net: net.clone(), at: site_at(s), via: c.via_name.clone() });
+            vias.extend(c.via_at(&net, site_at(s)));
             site_at(s)
         }
         None => match wire.steps.first().map(|st| (st.layer, st.from)) {
@@ -1235,7 +1249,7 @@ fn geometry(
         },
     };
     if let Some(s) = wire.end_site {
-        vias.push(RoutedVia { net: net.clone(), at: site_at(s), via: c.via_name.clone() });
+        vias.extend(c.via_at(&net, site_at(s)));
     }
     let steps = &wire.steps;
     let mut i = 0;
@@ -1274,11 +1288,7 @@ fn geometry(
             End::Vertex(v) => match ly.owner[v as usize] {
                 Owner::Site(s) => {
                     if !last {
-                        vias.push(RoutedVia {
-                            net: net.clone(),
-                            at: site_at(s),
-                            via: c.via_name.clone(),
-                        });
+                        vias.extend(c.via_at(&net, site_at(s)));
                     }
                     site_at(s)
                 }
@@ -1463,7 +1473,7 @@ fn route_one(router: &Router, c: &Conn, via_cost: f64, soft: bool) -> Option<Pat
             .chain(path.end_site.iter())
             .copied()
             .collect();
-        let gap = 2.0 * c.via_radius + c.clear;
+        let gap = 2.0 * c.via_radius() + c.clear;
         let clash = used.iter().enumerate().find_map(|(i, &a)| {
             used[i + 1..].iter().find(|&&b| {
                 a != b && geom::dist(router.sites[a as usize].at, router.sites[b as usize].at) < gap

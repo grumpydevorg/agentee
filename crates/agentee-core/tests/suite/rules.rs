@@ -47,10 +47,7 @@ fn what_tie_plans_passes_the_rules_the_check_runs() {
     let vias = r
         .vias
         .iter()
-        .map(|v| {
-            let spec = b.vias.iter().find(|x| x.name == v.via).unwrap();
-            agentee_core::layout::Via::of(spec, net(&v.net), v.at, &l.copper)
-        })
+        .map(|v| agentee_core::layout::Via::of(&v.via, net(&v.net), v.at, &l.copper))
         .collect();
     let plan = Planned::new(&base, tracks, vias);
     let broken = rules::legal(&plan).err().unwrap_or_default();

@@ -1344,10 +1344,13 @@ impl LayoutFile {
             }
             let mut placed = 0;
             let names = f.via.as_ref().map(crate::board::ViaNames::list).unwrap_or_default();
-            if let Some(why) = names.iter().find_map(|n| board.via_named(n).err()) {
-                d.error(&at, why);
-                continue;
-            }
+            let asked = match board.vias_named(&names) {
+                Ok(asked) => asked,
+                Err(why) => {
+                    d.error(&at, why);
+                    continue;
+                }
+            };
             let mut unsaid = true;
             for part in matched {
                 let pads: Vec<(&PlacedPad, P)> = part
@@ -1404,7 +1407,7 @@ impl LayoutFile {
                     }
                     let reach: Vec<&str> = pad.copper.iter().map(String::as_str).collect();
                     let class = class_of(board, &nets[net].class);
-                    let spec = match board.via_reaching(&names, class, &reach) {
+                    let spec = match board.via_reaching(&asked, class, &reach) {
                         Ok(spec) => spec,
                         Err(why) => {
                             if std::mem::take(&mut unsaid) {
