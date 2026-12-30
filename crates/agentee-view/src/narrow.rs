@@ -56,9 +56,12 @@ pub fn wide(ui: &mut Ui, need: f32, body: impl FnOnce(&mut Ui)) {
 }
 
 pub fn canvas_hint(p: &Painter, rect: Rect, lift: f32, text: String, size: f32, color: Color32) {
-    if narrow(p.ctx()) {
-        return;
+    if !narrow(p.ctx()) {
+        canvas_caption(p, rect, lift, text, size, color);
     }
+}
+
+pub fn canvas_caption(p: &Painter, rect: Rect, lift: f32, text: String, size: f32, color: Color32) {
     let galley = p.layout(text, FontId::proportional(size), color, rect.width() - 16.0);
     let at = rect.left_bottom() + Vec2::new(8.0, -lift - galley.size().y);
     p.galley(at, galley, color);

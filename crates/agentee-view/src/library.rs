@@ -33,6 +33,8 @@ struct Detail {
     orbit: board3d::State,
 }
 
+const ROW_PAD: f32 = 3.0;
+
 #[derive(Default)]
 pub struct Shelf {
     lib: Option<Library>,
@@ -47,18 +49,19 @@ pub struct Shelf {
     said: Option<(String, bool)>,
     fix: Option<crate::partdialog::FixMatch>,
     add: Option<crate::partdialog::AddPart>,
+    pub(crate) global: Option<PathBuf>,
 }
 
 impl Shelf {
     fn load(&mut self, project: &Project) {
         if self.lib.is_none() || self.root != project.root {
             self.root = project.root.clone();
-            self.lib = Some(Library::open(Some(&project.root), None));
+            self.lib = Some(Library::open(Some(&project.root), self.global.as_deref()));
         }
     }
 
     fn reload(&mut self) {
-        self.lib = Some(Library::open(Some(&self.root), None));
+        self.lib = Some(Library::open(Some(&self.root), self.global.as_deref()));
         self.detail = None;
     }
 
@@ -185,6 +188,10 @@ pub fn list(ui: &mut Ui, shelf: &mut Shelf, project: &Project) -> bool {
         return false;
     }
     let mut clicked = None;
+    let name_font = egui::FontId::proportional(13.0);
+    let sub_font = egui::FontId::proportional(11.5);
+    let row_h =
+        ui.fonts_mut(|f| f.row_height(&name_font) + f.row_height(&sub_font)) + ROW_PAD * 2.0;
     egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
         let mut role = None;
         for e in rows {
@@ -196,7 +203,7 @@ pub fn list(ui: &mut Ui, shelf: &mut Shelf, project: &Project) -> bool {
                 role = Some(&e.part.role);
             }
             let (rect, resp) =
-                ui.allocate_exact_size(Vec2::new(ui.available_width(), 34.0), Sense::click());
+                ui.allocate_exact_size(Vec2::new(ui.available_width(), row_h), Sense::click());
             let on = shelf.selected.as_ref() == Some(&e.name);
             let p = ui.painter();
             if on {
@@ -226,10 +233,10 @@ pub fn list(ui: &mut Ui, shelf: &mut Shelf, project: &Project) -> bool {
                 Rect::from_min_max(rect.min, Pos2::new(tail.left() - 6.0, rect.bottom()));
             let clipped = p.with_clip_rect(name_clip);
             clipped.text(
-                Pos2::new(rect.left() + 12.0, rect.top() + 4.0),
+                Pos2::new(rect.left() + 12.0, rect.top() + ROW_PAD),
                 egui::Align2::LEFT_TOP,
                 &e.name,
-                egui::FontId::proportional(13.0),
+                name_font.clone(),
                 if on { VALUE } else { VALUE.gamma_multiply(0.85) },
             );
             let package = e.footprint_name.as_deref().map(agentee_parts::assembly::package);
@@ -239,10 +246,10 @@ pub fn list(ui: &mut Ui, shelf: &mut Shelf, project: &Project) -> bool {
                 .filter(|s| !s.is_empty())
                 .collect();
             clipped.text(
-                Pos2::new(rect.left() + 12.0, rect.bottom() - 4.0),
+                Pos2::new(rect.left() + 12.0, rect.bottom() - ROW_PAD),
                 egui::Align2::LEFT_BOTTOM,
                 sub.join(", "),
-                egui::FontId::proportional(11.5),
+                sub_font.clone(),
                 LEGEND,
             );
             if resp.clicked() {
@@ -426,13 +433,9 @@ fn drawing(ui: &mut Ui, shelf: &mut Shelf) {
             paint::grid(&p, &xf, 0.5);
             paint::footprint(&p, &xf, fp, &Layers::default(), resp.hover_pos());
             let size = fp.bounds().size();
-            p.text(
-                xf.rect.left_bottom() + Vec2::new(10.0, -10.0),
-                egui::Align2::LEFT_BOTTOM,
-                format!("{}, {:.2} x {:.2} mm, {} pads", fp.name, size[0], size[1], fp.pads.len()),
-                egui::FontId::proportional(12.0),
-                LEGEND,
-            );
+            let caption =
+                format!("{}, {:.2} x {:.2} mm, {} pads", fp.name, size[0], size[1], fp.pads.len());
+            crate::narrow::canvas_caption(&p, xf.rect, 10.0, caption, 12.0, LEGEND);
         }
         Show::Model => {
             let Some(fp) = &d.footprint else { return };
@@ -567,7 +570,7 @@ fn save_stock(shelf: &mut Shelf, e: &Entry) -> Result<String, String> {
     let count: u64 = shelf.count.trim().parse().map_err(|_| "The count is a whole number.")?;
     let part = agentee_parts::library::set_own(e, count, Some(shelf.bin.trim()))?;
     let bin = part.stock.iter().find_map(|s| s.bin.clone());
-    shelf.lib = Some(Library::open(Some(&shelf.root), None));
+    shelf.lib = Some(Library::open(Some(&shelf.root), shelf.global.as_deref()));
     shelf.sync_fields();
     Ok(match (count, bin) {
         (0, _) => "Saved: none on the shelf.".to_string(),

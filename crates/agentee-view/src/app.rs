@@ -1043,6 +1043,7 @@ mod tests {
         let ctx = egui::Context::default();
         let cc = eframe::CreationContext::_new_kittest(ctx.clone());
         let mut app = App::new(&cc, dir.to_path_buf(), Some(select.to_string()), false, false);
+        app.library.global = Some(fixture_library());
         let mut frame = eframe::Frame::_new_kittest();
         for _ in 0..200 {
             run(&ctx, &mut app, &mut frame, 390.0, Vec::new());
@@ -1052,6 +1053,31 @@ mod tests {
             std::thread::sleep(Duration::from_millis(20));
         }
         (ctx, app, frame)
+    }
+
+    fn fixture_library() -> PathBuf {
+        static DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+        DIR.get_or_init(|| {
+            let preamp = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/preamp");
+            let lib = std::env::temp_dir().join(format!("agentee-phone-{}", std::process::id()));
+            let footprint = "C_Rect_L4.6mm_W3.8mm_P2.50mm_MKS02_FKP02.fp.toml";
+            for (name, value) in [("C320C104K5R5TA", "100n"), ("CEM-1205-IC", "5 V buzzer")] {
+                let part = lib.join(name);
+                std::fs::create_dir_all(&part).unwrap();
+                let symbol = preamp.join("symbols/C320C104K5R5TA.sym.toml");
+                std::fs::copy(symbol, part.join("part.sym.toml")).unwrap();
+                let drawing = preamp.join("footprints").join(footprint);
+                std::fs::copy(drawing, part.join(footprint)).unwrap();
+                let toml = format!(
+                    "role = \"capacitor\"\nvalue = \"{value}\"\nmpn = \"{name}\"\n\
+                     manufacturer = \"KEMET\"\npreferred = true\n\
+                     symbol = \"part.sym.toml\"\nfootprint = \"{footprint}\"\n"
+                );
+                std::fs::write(part.join("part.toml"), toml).unwrap();
+            }
+            lib
+        })
+        .clone()
     }
 
     fn layout(
