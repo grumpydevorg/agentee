@@ -1343,7 +1343,8 @@ board edge's clearance, a cutout, or the clearance around another zone's fill.
 
 Zone fills are cached: each fill is keyed by a hash of everything it depends on and kept in
 `~/.cache/agentee/fills`, so a load only fills the zones whose copper, clearances or neighbours
-changed (set `AGENTEE_NO_FILL_CACHE` to skip the cache). `agentee fill NAME` (MCP `fill`) also
+changed (set `AGENTEE_NO_FILL_CACHE` to skip the cache, `AGENTEE_FILL_CACHE` to move it). A
+build with different code does not reuse cached fills. `agentee fill NAME` (MCP `fill`) also
 stores the fills at the end of the layout file, one `[[fills]]` table per zone and layer, so a
 fresh checkout loads without filling; a stored fill whose hash no longer matches is ignored, and
 check notes it with `--info`. Importing a board stores its fills. Leave the `[[fills]]` tables to

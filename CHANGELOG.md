@@ -6,6 +6,11 @@ All notable changes to agentee are listed here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- Zone fills cached in `~/.cache/agentee/fills` by a different build of the fill code are no longer
+  reused. `AGENTEE_FILL_CACHE` moves the cache.
+
 ## [0.6.1] - 2026-12-30
 
 ### Changed

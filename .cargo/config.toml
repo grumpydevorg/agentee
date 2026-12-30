@@ -1,0 +1,2 @@
+[env]
+AGENTEE_FILL_CACHE = { value = "target/fill-cache", relative = true }

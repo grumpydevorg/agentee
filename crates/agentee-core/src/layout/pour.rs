@@ -184,14 +184,21 @@ fn cache_dir() -> Option<std::path::PathBuf> {
     if std::env::var_os("AGENTEE_NO_FILL_CACHE").is_some() {
         return None;
     }
+    if let Some(dir) = std::env::var_os("AGENTEE_FILL_CACHE") {
+        return Some(dir.into());
+    }
     let base = std::env::var_os("XDG_CACHE_HOME")
         .map(std::path::PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".cache")))?;
     Some(base.join("agentee").join("fills"))
 }
 
+fn cache_name(hash: u64) -> String {
+    format!("{}-{hash:016x}", env!("AGENTEE_CORE_CODE"))
+}
+
 pub(super) fn cached(hash: u64) -> Option<FillFile> {
-    let path = cache_dir()?.join(format!("{hash:016x}.json"));
+    let path = cache_dir()?.join(format!("{}.json", cache_name(hash)));
     serde_json::from_slice(&std::fs::read(path).ok()?).ok()
 }
 
@@ -208,9 +215,34 @@ pub(super) fn cache(hash: u64, fill: &ZoneFill) {
         rings: fill.rings.clone(),
     };
     let Ok(text) = serde_json::to_vec(&file) else { return };
-    let tmp = dir.join(format!("{hash:016x}.{}.tmp", std::process::id()));
+    let name = cache_name(hash);
+    let tmp = dir.join(format!("{name}.{}.tmp", std::process::id()));
     if std::fs::write(&tmp, text).is_ok() {
-        let _ = std::fs::rename(&tmp, dir.join(format!("{hash:016x}.json")));
+        let _ = std::fs::rename(&tmp, dir.join(format!("{name}.json")));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cargo_runs_keep_fills_out_of_the_user_cache() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).unwrap();
+        let Some(dir) = cache_dir() else { return };
+        assert_eq!(dir, root.join("target/fill-cache"));
+    }
+
+    #[test]
+    fn a_fill_cached_by_other_fill_code_is_not_reused() {
+        let Some(dir) = cache_dir() else { return };
+        std::fs::create_dir_all(&dir).unwrap();
+        let hash = 0x5ca1_ab1e_0000_0000 + std::process::id() as u64;
+        let old = dir.join(format!("{hash:016x}.json"));
+        std::fs::write(&old, serde_json::to_vec(&FillFile::default()).unwrap()).unwrap();
+        let hit = cached(hash).is_some();
+        std::fs::remove_file(old).unwrap();
+        assert!(!hit);
     }
 }
 
