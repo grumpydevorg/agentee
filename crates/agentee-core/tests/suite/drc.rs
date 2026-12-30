@@ -477,23 +477,35 @@ fn same_net_vias_on_the_same_spot_are_an_error() {
 }
 
 #[test]
-#[ignore]
-fn sdr_in6_ground_has_no_stubs_between_the_u3_antipads() {
-    let sdr = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/sdr");
-    let p = Project::load(&sdr).unwrap();
-    let layout = &p.layouts[0].item;
-    let gnd = layout.nets.iter().position(|n| n.name == "GND").unwrap();
-    let fill = layout.zones.iter().find(|z| z.layer == "In6.Cu" && z.net == gnd).unwrap();
-    let copper = |q: [f64; 2]| {
-        fill.rings.iter().filter(|r| agentee_core::geom::point_in_polygon(q, r)).count() % 2 == 1
+fn a_pour_leaves_no_waist_between_antipads_closer_than_min_width() {
+    let pour_between = |apart: f64| {
+        let pcb = placed(
+            [10.0, 10.0],
+            [20.0, 10.0],
+            &format!(
+                "\n[[vias]]\nnet = \"A\"\nat = [5, 5]\n\n[[tracks]]\nnet = \"A\"\nlayer = \"F.Cu\"\npoints = [[5, 5], [9.49, 10]]\n\n[[vias]]\nnet = \"B\"\nat = [15, 15]\n\n\
+                 [[vias]]\nnet = \"B\"\nat = [{}, 15]\n\n\
+                 [[zones]]\nnet = \"A\"\nlayers = [\"In1.Cu\"]\nclearance = 0.15\nmin_width = 0.1\n",
+                15.9 + apart
+            ),
+        );
+        let p = project(RESISTORS, TWO_NETS, &pcb);
+        let layout = &p.layouts[0].item;
+        let net = layout.nets.iter().position(|n| n.name == "A").unwrap();
+        let fill = layout.zones.iter().find(|z| z.layer == "In1.Cu" && z.net == net).unwrap();
+        let rings = fill.rings.clone();
+        move |y: f64| {
+            let q = [15.45 + apart / 2.0, 15.0 + y];
+            rings.iter().filter(|r| agentee_core::geom::point_in_polygon(q, r)).count() % 2 == 1
+        }
     };
-    let (m, across) = ([64.75, 43.15], [-0.196, 0.981]);
-    for k in -20..=20 {
-        let s = k as f64 * 0.01;
-        let q = [m[0] + across[0] * s, m[1] + across[1] * s];
-        assert!(!copper(q), "copper at {q:?}");
+    let pinched = pour_between(0.09);
+    for k in -12..=12 {
+        assert!(!pinched(k as f64 * 0.01), "copper {} mm along the waist", k as f64 * 0.01);
     }
-    assert!(copper([64.7, 43.7]));
+    assert!(pinched(0.5) && pinched(-0.5));
+    let open = pour_between(0.2);
+    assert!(open(0.0) && open(0.1) && open(-0.1));
 }
 
 #[test]
