@@ -1723,19 +1723,33 @@ impl Board {
         class: Option<&Netclass>,
         reach: &[&str],
     ) -> Result<&Via, String> {
-        let first = self.vias.first().ok_or("the board defines no [[vias]]")?;
-        let copper = self.stackup.copper_names();
         let listed: Vec<&Via> = if names.is_empty() {
-            let of_class = class.map(|c| c.via.as_slice()).unwrap_or_default();
-            of_class.iter().filter_map(|n| self.via_named(n).ok()).collect()
+            self.vias_of(class)
         } else {
             names.iter().map(|n| self.via_named(n)).collect::<Result<_, _>>()?
         };
-        let reaches = |v: &&Via| {
+        let first = listed.first().copied().ok_or("the board defines no [[vias]]")?;
+        Ok(self.first_reaching(&listed, reach).unwrap_or(first))
+    }
+
+    /// The via of the class that joins all the layers `reach`, None when it has no such via.
+    pub fn via_reaching(&self, class: Option<&Netclass>, reach: &[&str]) -> Option<&Via> {
+        self.first_reaching(&self.vias_of(class), reach)
+    }
+
+    /// The vias a class lists, else the first of the board.
+    fn vias_of(&self, class: Option<&Netclass>) -> Vec<&Via> {
+        let of_class = class.map(|c| c.via.as_slice()).unwrap_or_default();
+        let listed: Vec<&Via> = of_class.iter().filter_map(|n| self.via_named(n).ok()).collect();
+        if listed.is_empty() { self.vias.first().into_iter().collect() } else { listed }
+    }
+
+    fn first_reaching<'a>(&self, vias: &[&'a Via], reach: &[&str]) -> Option<&'a Via> {
+        let copper = self.stackup.copper_names();
+        vias.iter().copied().find(|v| {
             let on = v.copper_layers(&copper);
             reach.iter().all(|r| on.iter().any(|x| x == r))
-        };
-        Ok(listed.iter().copied().find(reaches).or(listed.first().copied()).unwrap_or(first))
+        })
     }
 
     pub const NECK_SHARE: f64 = 0.5;
