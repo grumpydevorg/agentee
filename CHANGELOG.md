@@ -6,6 +6,8 @@ All notable changes to agentee are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-30
+
 ### Changed
 
 - `route` goes on up to four more times when at most eight connections are left over, and keeps the
@@ -218,7 +220,8 @@ First release.
 - An MCP server and an agent skill.
 - Demo, LNA, HDI and HackRF Pro examples.
 
-[Unreleased]: https://github.com/v0l/agentee/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/v0l/agentee/compare/v0.6.1...HEAD
+[0.6.1]: https://github.com/v0l/agentee/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/v0l/agentee/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/v0l/agentee/compare/v0.4.1...v0.5.0
 [0.4.1]: https://github.com/v0l/agentee/compare/v0.4.0...v0.4.1

@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.6.0"
+version = "0.6.1"
 edition = "2024"
 rust-version = "1.92"
 license = "GPL-3.0-or-later"
@@ -32,5 +32,5 @@ thiserror = "2"
 anyhow = "1"
 egui = "0.37"
 eframe = { version = "0.37", default-features = false, features = ["default_fonts", "wgpu", "wayland", "clipboard", "links", "x11"] }
-egui_bench = { git = "https://github.com/v0l/egui_bench", rev = "a68c5a114c53ed868f6ae1d8ceeb5b713194b9e4" }
+egui_bench = { git = "https://github.com/v0l/egui_bench", rev = "63a1a32b72e46fd86d4da6d5ce746b72b4487d84" }
 criterion = { version = "0.7", default-features = false, features = ["cargo_bench_support"] }
