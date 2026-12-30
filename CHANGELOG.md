@@ -35,6 +35,9 @@ All notable changes to agentee are listed here. The format follows
   stored plan from before counts as stale.
 
 ### Fixed
+- `import board` stops when the `.kicad_pro` beside the board cannot be read, and says so when there is
+  none. It imported the board without its net classes and design rules.
+- `import board` keeps vias apart that differ only in the size of their backdrill.
 - `edit` writes nothing when a file would no longer open, as with `via GND 5,5 --count -1`.
   It left the broken file, which it then refused to edit. `agentee view` saves no such file either.
 - A layout no longer opens with a stitching `pitch`, a routing `grid` or `tile` or a plane `step` that

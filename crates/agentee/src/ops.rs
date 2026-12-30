@@ -367,10 +367,16 @@ pub fn import_board(
     force: bool,
 ) -> Result<(Vec<PathBuf>, Vec<String>), String> {
     let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let pro = std::fs::read_to_string(path.with_extension("kicad_pro")).ok();
+    let beside = path.with_extension("kicad_pro");
+    let pro = match std::fs::read_to_string(&beside) {
+        Ok(t) => Some(t),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(format!("{}: {e}", beside.display())),
+    };
     let name = path.file_stem().and_then(|s| s.to_str()).unwrap_or("board");
     let name = agentee_kicad::file_stem(name);
-    let b = agentee_kicad::board::import_board(&text, pro.as_deref(), &name)?;
+    let b = agentee_kicad::board::import_board(&text, pro.as_deref(), &name)
+        .map_err(|e| format!("{}: {e}", path.display()))?;
     let header = format!("# imported from KiCad {}\n", path.display());
     let mut written = Vec::new();
     let emit = |stem: &str, kind: Kind, body: String, sub: &str, written: &mut Vec<PathBuf>| {
