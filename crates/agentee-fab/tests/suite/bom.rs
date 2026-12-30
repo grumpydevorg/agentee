@@ -28,6 +28,28 @@ fn project(units: &str) -> (Project, std::path::PathBuf) {
 }
 
 #[test]
+fn a_part_left_out_on_any_of_its_units_is_in_no_list() {
+    let units = |first: &str, second: &str| {
+        format!(
+            "[[parts]]\nref = \"U1\"\nsymbol = \"LM358\"\nat = [25.4, 25.4]\n{first}\n\
+             [[parts]]\nref = \"U1\"\nsymbol = \"LM358\"\nunit = 2\nat = [50.8, 25.4]\n{second}\n"
+        )
+    };
+    let lines = |u: &str| {
+        let (p, dir) = project(u);
+        let (sch, out) = (&p.schematics[0].item, dir.join("fab"));
+        agentee_fab::package(&p.layouts[0].item, &p.boards[0].item, sch, &out).unwrap();
+        ["bom.csv", "bom-jlcpcb.csv", "cpl.csv"]
+            .map(|f| std::fs::read_to_string(out.join(f)).unwrap().lines().count() - 1)
+    };
+    assert_eq!(lines(&units("", "")), [1, 1, 1]);
+    for no in ["dnp = true", "fields = { assembly = \"no\" }"] {
+        assert_eq!(lines(&units(no, "")), [0, 0, 0], "{no} on the first");
+        assert_eq!(lines(&units("", no)), [0, 0, 0], "{no} on the second");
+    }
+}
+
+#[test]
 fn a_part_drawn_as_several_units_is_one_bom_line() {
     let (p, dir) = project(
         "[[parts]]\nref = \"U1\"\nsymbol = \"LM358\"\nvalue = \"LM358\"\nat = [25.4, 25.4]\nfields = { mpn = \"TI LM358DR\", lcsc = \"C7950\" }\n[[parts]]\nref = \"U1\"\nsymbol = \"LM358\"\nunit = 2\nvalue = \"LM358\"\nat = [50.8, 25.4]\n",

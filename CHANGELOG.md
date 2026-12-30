@@ -13,6 +13,8 @@ All notable changes to agentee are listed here. The format follows
 
 ### Fixed
 
+- A part drawn as several units is not fitted when any of them has `dnp` or `assembly = "no"`. `bom` left
+  it out, while `fab`, the checks and the sims went by the first unit or by each for itself.
 - `edit sch add REF SYMBOL` works without a value, and new parts no longer land on top of large
   symbols. A batch error names its line.
 - `edit pcb` takes the only board and schematic as `check` does, and `board` and `schematic` can

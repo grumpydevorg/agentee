@@ -6,7 +6,7 @@ use agentee_core::footprint::{PadKind, graphic_path};
 use agentee_core::geom::P;
 use agentee_core::graphic::{Fill, Shape};
 use agentee_core::layout::Layout;
-use agentee_core::schematic::Schematic;
+use agentee_core::schematic::{Schematic, is_mechanical};
 use gerber::Gerber;
 use serde::Serialize;
 use std::fmt::Write;
@@ -384,12 +384,11 @@ fn csv(cells: &[String]) -> String {
 }
 
 fn assembled(layout: &Layout, sch: &Schematic, reference: &str) -> bool {
-    let part = sch.parts.iter().find(|p| p.reference == reference);
-    let dnp = part.is_some_and(|p| p.dnp || p.fields.get("assembly").is_some_and(|v| v == "no"));
-    let mech = layout.parts.iter().find(|p| p.reference == reference).is_some_and(|p| {
-        p.footprint_name.starts_with("MountingHole") || p.footprint_name.starts_with("Fiducial")
-    });
-    !dnp && !mech
+    sch.is_assembled(reference)
+        && !layout
+            .parts
+            .iter()
+            .any(|p| p.reference == reference && is_mechanical(&p.footprint_name))
 }
 
 fn bom(layout: &Layout, sch: &Schematic) -> (String, String, usize) {
