@@ -2760,7 +2760,7 @@ region for the zoom.
 |---|---|
 | `NAME.board.toml` | the Edge.Cuts outline (closed loops inside it become `[[outline.cutouts]]`, loops outside it are left out and reported), the stackup with thickness, er and loss tangent, the copper finish and mask colour, the design rules and net classes from `NAME.kicad_pro` |
 | `NAME.pcb.toml` | footprint placements, tracks (arcs as short segments), vias and zones, with agentee's zone fills stored, and the silk and fab text and lines drawn on the board, with `${TITLE}`, `${DATE}` and the project's text variables filled in |
-| `NAME.sch.toml` | every part with its value, and each net as a list of pins, drawn with net labels |
+| `NAME.sch.toml` | every part with its value, and each net as a list of pins, drawn with net labels; a free pin (`unconnected-...` in KiCad) gets no net unless copper is drawn on it |
 | `footprints/` | each footprint as it sits on the board, bottom-side ones flipped back to the top, pad drill offsets kept; copper pads that cross or touch the board outline or a cutout, and pads KiCad marks castellated, get `edge = true` |
 | `symbols/` | one box symbol per footprint with a pin per pad number |
 
@@ -2774,8 +2774,8 @@ copper layer past the last of them. Neither has a controlled depth via, so an im
 is drilled mechanically: set `drill_kind = "controlled_depth"` on its type where the fab drills it
 by depth.
 
-Coordinates move so the outline starts at 0, 0. Teardrops and keepout areas are left out and
-reported. A class whose tracks run narrower than its width takes the narrowest one, since KiCad
+Coordinates move so the outline starts at 0, 0. Teardrops, keepout areas, and tracks,
+vias and zones without a net are left out and reported. A class whose tracks run narrower than its width takes the narrowest one, since KiCad
 treats the class width as a default and agentee as a minimum. Clearances are checked with
 KiCad's 0.5 um tolerance. On KiCad's `video` and `complex_hierarchy` demos every pad of the
 imported layout lands where KiCad's own IPC-D-356 export puts it (2089 and 165 pads).

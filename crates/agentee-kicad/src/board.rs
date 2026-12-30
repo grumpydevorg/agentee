@@ -653,9 +653,7 @@ pub fn import_board(text: &str, project: Option<&str>, name: &str) -> Result<Boa
                 continue;
             }
             numbers.insert(number.clone());
-            if let Some(net) = net_of(pad, &nets)
-                && !net.starts_with("unconnected-")
-            {
+            if let Some(net) = net_of(pad, &nets) {
                 pins.entry(net).or_default().insert(format!("{reference}.{number}"));
             }
         }
@@ -688,12 +686,16 @@ pub fn import_board(text: &str, project: Option<&str>, name: &str) -> Result<Boa
         parts.push(Value::Object(part));
     }
 
+    let mut netless = 0;
     let mut segs: Vec<(String, String, f64, Vec<P>)> = Vec::new();
     for item in root.items().iter().skip(1) {
         match item.head() {
             Some("segment") => {
                 let (Some(a), Some(b)) = (item.xy("start"), item.xy("end")) else { continue };
-                let Some(net) = net_of(item, &nets) else { continue };
+                let Some(net) = net_of(item, &nets) else {
+                    netless += 1;
+                    continue;
+                };
                 let layer = item.find("layer").and_then(|l| l.arg(0)).unwrap_or("F.Cu").to_string();
                 let w = item.find("width").and_then(|w| w.num(0)).unwrap_or(0.2);
                 segs.push((net, layer, w, vec![a, b]));
@@ -704,7 +706,10 @@ pub fn import_board(text: &str, project: Option<&str>, name: &str) -> Result<Boa
                 else {
                     continue;
                 };
-                let Some(net) = net_of(item, &nets) else { continue };
+                let Some(net) = net_of(item, &nets) else {
+                    netless += 1;
+                    continue;
+                };
                 let layer = item.find("layer").and_then(|l| l.arg(0)).unwrap_or("F.Cu").to_string();
                 let w = item.find("width").and_then(|w| w.num(0)).unwrap_or(0.2);
                 segs.push((net, layer, w, arc_points(a, m, b)));
@@ -756,7 +761,10 @@ pub fn import_board(text: &str, project: Option<&str>, name: &str) -> Result<Boa
     let mut unused_layers = 0;
     for v in root.all("via") {
         let Some(at) = v.xy("at") else { continue };
-        let Some(net) = net_of(v, &nets) else { continue };
+        let Some(net) = net_of(v, &nets) else {
+            netless += 1;
+            continue;
+        };
         let size = v.find("size").and_then(|s| s.num(0)).unwrap_or(0.6);
         let drill = v.find("drill").and_then(|s| s.num(0)).unwrap_or(0.3);
         let layers: Vec<String> = v
@@ -812,6 +820,7 @@ pub fn import_board(text: &str, project: Option<&str>, name: &str) -> Result<Boa
         let Some(net) = net_of(z, &nets).or_else(|| {
             z.find("net_name").and_then(|n| n.arg(0)).map(str::to_string).filter(|s| !s.is_empty())
         }) else {
+            netless += 1;
             continue;
         };
         let layers: Vec<String> = match z.find("layers") {
@@ -878,6 +887,9 @@ pub fn import_board(text: &str, project: Option<&str>, name: &str) -> Result<Boa
     if keepouts > 0 {
         notes.push(format!("{keepouts} keepout areas were left out"));
     }
+    if netless > 0 {
+        notes.push(format!("{netless} tracks, vias and zones without a net were left out"));
+    }
     let (inner, stray): (Vec<&Vec<P>>, Vec<&Vec<P>>) = loops
         .iter()
         .skip(1)
@@ -891,6 +903,15 @@ pub fn import_board(text: &str, project: Option<&str>, name: &str) -> Result<Boa
             "{} Edge.Cuts loops outside the board outline were left out",
             stray.len()
         ));
+    }
+
+    // KiCad gives a free pin a net of its own, `unconnected-...`. It becomes a net here only when
+    // copper is drawn on it.
+    let drawn: BTreeSet<&str> =
+        [&tracks, &vias, &zones].into_iter().flatten().filter_map(|c| c["net"].as_str()).collect();
+    pins.retain(|net, _| drawn.contains(net.as_str()) || !net.starts_with("unconnected-"));
+    for net in drawn {
+        pins.entry(net.to_string()).or_default();
     }
 
     let poured: BTreeSet<&str> = zones.iter().filter_map(|z| z["net"].as_str()).collect();
@@ -913,7 +934,6 @@ pub fn import_board(text: &str, project: Option<&str>, name: &str) -> Result<Boa
     let mut moved: BTreeMap<String, usize> = BTreeMap::new();
     let sch_nets: Vec<Value> = pins
         .iter()
-        .filter(|(_, p)| p.len() >= 2)
         .map(|(n, p)| {
             let mut e = serde_json::Map::new();
             e.insert("name".into(), json!(n));
@@ -1236,6 +1256,34 @@ mod tests {
         let sig = b.schematic.nets.iter().find(|n| n.name == "SIG").unwrap();
         assert_eq!(sig.pins, vec!["Q1.1".to_string(), "R1.1".to_string()]);
         assert_eq!(b.layout.tracks.len(), 1);
+    }
+
+    #[test]
+    fn every_net_with_a_named_pin_or_copper_is_imported() {
+        let text = BOARD.replacen(
+            "  (segment",
+            r#"  (net 3 "SENSE") (net 4 "unconnected-(U1-Pad2)") (net 5 "unconnected-(U1-Pad3)") (net 6 "SHIELD")
+  (footprint "Lib:Three" (layer "F.Cu") (at 15 15)
+    (property "Reference" "U1" (at 0 0 0) (layer "F.SilkS"))
+    (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu" "F.Mask") (net 3 "SENSE"))
+    (pad "2" smd rect (at 2 0) (size 1 1) (layers "F.Cu" "F.Mask") (net 4 "unconnected-(U1-Pad2)"))
+    (pad "3" smd rect (at 4 0) (size 1 1) (layers "F.Cu" "F.Mask") (net 5 "unconnected-(U1-Pad3)")))
+  (segment (start 17 15) (end 17 12) (width 0.25) (layer "F.Cu") (net 4))
+  (via (at 17 12) (size 0.6) (drill 0.3) (layers "F.Cu" "B.Cu") (net 4))
+  (via (at 3 17) (size 0.6) (drill 0.3) (layers "F.Cu" "B.Cu") (net 6))
+  (via (at 5 17) (size 0.6) (drill 0.3) (layers "F.Cu" "B.Cu") (net 0))
+  (segment"#,
+            1,
+        );
+        let b = import_board(&text, None, "t").unwrap();
+        let nets: Vec<(&str, usize)> =
+            b.schematic.nets.iter().map(|n| (n.name.as_str(), n.pins.len())).collect();
+        let want =
+            [("GND", 2), ("SENSE", 1), ("SHIELD", 0), ("SIG", 2), ("unconnected-(U1-Pad2)", 1)];
+        assert_eq!(nets, want);
+        assert_eq!((b.layout.tracks.len(), b.layout.vias.len()), (2, 2));
+        let left_out = "1 tracks, vias and zones without a net were left out";
+        assert!(b.notes.iter().any(|n| n == left_out), "{:?}", b.notes);
     }
 
     #[test]

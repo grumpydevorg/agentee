@@ -22,6 +22,10 @@ All notable changes to agentee are listed here. The format follows
 - `layout` lists the connections it left open, naming the pads.
 - `route` and `layout` no longer leave a small pad open because a track of another net lies across
   its only way out; that track moves.
+- `import board` keeps every net that has a pin or copper. It left out those with one pin or none, and
+  `check` then said their tracks and vias were on a net that is not in the schematic. KiCad's
+  `unconnected-...` nets stay out unless copper is drawn on them.
+- `import board` says how many tracks, vias and zones without a net it leaves out.
 
 ## [0.6.0] - 2026-12-28
 
