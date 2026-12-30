@@ -397,7 +397,7 @@ fn nearest_on_segment(p: P, a: P, b: P) -> P {
 
 fn class_via<'a>(board: &'a Board, net: &LayoutNet) -> Option<&'a crate::board::Via> {
     let class = board.netclasses.iter().find(|c| c.name == net.class);
-    board.via_for(None, class, &[]).ok()
+    board.via_for(None, class).ok()
 }
 
 pub fn place(

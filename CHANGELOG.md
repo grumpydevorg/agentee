@@ -15,6 +15,8 @@ All notable changes to agentee are listed here. The format follows
 
 - `tie` puts down no via that ends before the plane, and no longer takes such a via near the pad as a tie.
   It counted both as tied.
+- A `[[fanouts]]` entry whose vias do not reach a pad is an error. It put the first one in the pad all the
+  same, where it joined nothing.
 - `edit sch add REF SYMBOL` works without a value, and new parts no longer land on top of large
   symbols. A batch error names its line.
 - `edit pcb` takes the only board and schematic as `check` does, and `board` and `schematic` can
