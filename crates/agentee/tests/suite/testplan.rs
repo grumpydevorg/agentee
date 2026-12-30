@@ -53,20 +53,42 @@ fn testplan_writes_the_file_and_prints_md_and_csv() {
 }
 
 #[test]
-fn measured_compares_a_csv_with_the_plan_and_exits_nonzero_on_a_failure() {
+fn measured_compares_a_csv_with_the_plan_and_exits_zero_only_when_the_board_passed() {
     let dir = copy_praline("measured");
     agentee(&dir, &["testplan", "praline"]);
     let csv = String::from_utf8(agentee(&dir, &["testplan", "praline", "--csv"]).stdout).unwrap();
-    let ok = dir.join("ok.csv");
-    std::fs::write(&ok, "ref,measured\nTP1,\n").unwrap();
-    let out = agentee(&dir, &["testplan", "praline", "--measured", "ok.csv"]);
-    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-    let text = String::from_utf8_lossy(&out.stdout);
-    assert!(text.lines().last().unwrap().starts_with("incomplete: 0 pass, 0 fail"), "{text}");
     assert!(csv.lines().count() > 1);
-
+    let compare = |readings: &str| {
+        std::fs::write(dir.join("ok.csv"), format!("ref,measured\n{readings}")).unwrap();
+        let out = agentee(&dir, &["testplan", "praline", "--measured", "ok.csv"]);
+        let text = String::from_utf8_lossy(&out.stdout);
+        (out.status.code(), text.lines().last().unwrap_or_default().to_string())
+    };
     let plan = std::fs::read_to_string(dir.join("praline.testplan.toml")).unwrap();
     let plan = agentee_core::testplan::Plan::parse(&plan).unwrap();
+    let good: Vec<String> = plan
+        .rows
+        .iter()
+        .filter_map(|r| match &r.expect {
+            agentee_core::testplan::Expect::Reading(x) => {
+                Some(format!("{},{}\n", r.reference, x.max))
+            }
+            agentee_core::testplan::Expect::Logic(l) => {
+                l.thresholds().map(|(low, _)| format!("{},{low}\n", r.reference))
+            }
+            _ => None,
+        })
+        .collect();
+    assert!(good.len() > 1);
+    for (readings, code, verdict) in [
+        (String::new(), 1, "incomplete: 0 pass"),
+        ("TP1,\n".into(), 1, "incomplete: 0 pass"),
+        (good[1..].concat(), 1, "incomplete: "),
+        (good.concat(), 0, "passed: "),
+    ] {
+        let (got, last) = compare(&readings);
+        assert!(got == Some(code) && last.starts_with(verdict), "{got:?} {last}\n{readings}");
+    }
     let row = plan
         .rows
         .iter()

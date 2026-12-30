@@ -11,7 +11,8 @@ All notable changes to agentee are listed here. The format follows
 - `route` goes on up to four more times when at most eight connections are left over, and keeps the
   best result. Such a run takes longer.
 - `testplan --measured` says whether the board `passed`, `FAILED` or is `incomplete`. It refuses two
-  values for one test point and a plan older than the schematic.
+  values for one test point and a plan older than the schematic. It exits 0 only when the board
+  passed, so also 1 when it is incomplete.
 
 ### Fixed
 
