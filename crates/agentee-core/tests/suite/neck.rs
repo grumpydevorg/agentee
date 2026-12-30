@@ -1,6 +1,7 @@
 use agentee_core::Project;
 use agentee_core::diag::Severity;
 use agentee_core::geom::{self, P};
+use agentee_core::layout::Layout;
 use agentee_core::neck::{NeckOptions, neck};
 use agentee_core::route::{RouteOptions, RoutedTrack};
 use agentee_layout::autoroute::{join_pads, route};
@@ -132,8 +133,9 @@ fn track(net: &str, layer: &str, width: Option<f64>, points: &[P]) -> String {
     )
 }
 
-fn written(tracks: &[RoutedTrack]) -> String {
-    tracks.iter().map(|t| track(&t.net, &t.layer, t.width, &t.points)).collect()
+fn written(layout: &Layout, tracks: &[RoutedTrack]) -> String {
+    let name = |t: &RoutedTrack| layout.nets[t.net].name.clone();
+    tracks.iter().map(|t| track(&name(t), &t.layer, t.width, &t.points)).collect()
 }
 
 fn length(points: &[P]) -> f64 {
@@ -155,7 +157,7 @@ fn joining_two_pads_of_a_wide_class_necks_into_both() {
     let necks: Vec<&RoutedTrack> = r.tracks.iter().filter(|t| t.width.is_some()).collect();
     assert_eq!(necks.len(), 2, "{:?}", r.tracks);
     assert!(necks.iter().all(|n| n.width.unwrap() <= 0.54 + 1e-9), "{necks:?}");
-    let p = load(&d, &written(&r.tracks));
+    let p = load(&d, &written(layout, &r.tracks));
     assert!(errors(&p).is_empty(), "{:?}", errors(&p));
     assert_eq!(rule(&p, "unrouted"), 0);
     assert_eq!(rule(&p, "neckdown"), 2);
@@ -171,7 +173,7 @@ fn a_routed_wide_class_is_legal_and_necks_into_small_pads() {
         RouteOptions { nets: vec!["P".into()], layers: vec!["F.Cu".into()], ..Default::default() };
     let r = route(layout, board, &opts).unwrap();
     assert_eq!(r.routed, r.connections, "{:?}", r.failed);
-    let p = load(&d, &written(&r.tracks));
+    let p = load(&d, &written(layout, &r.tracks));
     assert!(errors(&p).is_empty(), "{:?}", errors(&p));
     assert_eq!(rule(&p, "class-width"), 0);
     let done = neck(&p.layouts[0].item, &p.boards[0].item, &NeckOptions::default()).unwrap();

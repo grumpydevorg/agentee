@@ -92,7 +92,7 @@ fn routed(also: Also) -> agentee_core::layout::Layout {
     let opts = RouteOptions { nets: vec!["*".into()], ..Default::default() };
     let r = agentee_layout::autoroute::route(layout, &inputs.board, &opts).unwrap();
     assert!(r.failed.is_empty(), "{:?}", r.failed);
-    let text = pcb + "\n" + &agentee_layout::routed_toml(&r);
+    let text = pcb + "\n" + &agentee_layout::routed_toml(&layout.nets, &r);
     let e = inputs.resolve(&text).unwrap();
     let _ = std::fs::remove_dir_all(&dir);
     let errors: Vec<String> =

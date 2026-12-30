@@ -1548,8 +1548,9 @@ fn doubled_tracks_of_a_net_are_joined_and_not_dropped() {
         ..Default::default()
     });
     let (layout, board) = (&p.layouts[0].item, &p.boards[0].item);
+    let net_of = |name: &str| layout.nets.iter().position(|n| n.name == name).unwrap();
     let new = |width: Option<f64>, points: &[[f64; 2]]| agentee_core::route::RoutedTrack {
-        net: "A".into(),
+        net: net_of("A"),
         layer: "F.Cu".into(),
         width,
         points: points.to_vec(),
@@ -1573,7 +1574,7 @@ fn doubled_tracks_of_a_net_are_joined_and_not_dropped() {
         assert!((length - 12.0).abs() < 1e-6, "{first:?}, {second:?}: {:?}", r.tracks);
     }
     let across = agentee_core::route::RoutedTrack {
-        net: "B".into(),
+        net: net_of("B"),
         ..new(None, &[[8.0, 7.0], [10.0, 7.0]])
     };
     let r = agentee_core::route::Drawn {
@@ -2264,14 +2265,15 @@ fn a_routed_via_onto_copper_the_net_already_joins_is_not_kept() {
     );
     let (l, b) = (&p.layouts[0].item, &p.boards[0].item);
     use agentee_core::route::{Drawn, RoutedTrack, RoutedVia};
+    let net = l.nets.iter().position(|n| n.name == "A").unwrap();
     let r = Drawn {
         tracks: vec![RoutedTrack {
-            net: "A".into(),
+            net,
             layer: "B.Cu".into(),
             width: None,
             points: vec![[14.0, 12.0], [17.0, 10.0]],
         }],
-        vias: vec![RoutedVia { net: "A".into(), at: [17.0, 10.0], via: b.vias[0].clone() }],
+        vias: vec![RoutedVia { net, at: [17.0, 10.0], via: b.vias[0].clone() }],
         ..Default::default()
     };
     let r = agentee_core::route::drop_spare_vias(l, r);

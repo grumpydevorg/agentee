@@ -421,23 +421,21 @@ impl Base {
     /// Works out from the copper itself which of the open connections `drawn` makes, with all the
     /// copper of the net the board has. A pour counts as it was filled before.
     pub fn measure(&self, layout: &Layout, mut drawn: Drawn) -> RouteResult {
-        let mut new: HashMap<&str, Vec<conn::Item>> = HashMap::new();
+        let mut new: HashMap<usize, Vec<conn::Item>> = HashMap::new();
         for t in &drawn.tracks {
             let Some(l) = layout.copper.iter().position(|c| *c == t.layer) else { continue };
-            let Some(n) = layout.nets.iter().find(|n| n.name == t.net) else { continue };
             let width = t.width_in(&layout.nets);
-            new.entry(&n.name).or_default().extend(conn::track_items(l, &t.points, width));
+            new.entry(t.net).or_default().extend(conn::track_items(l, &t.points, width));
         }
         for v in &drawn.vias {
-            let Some(n) = layout.nets.iter().position(|n| n.name == v.net) else { continue };
-            let via = agentee_core::layout::Via::of(&v.via, n, v.at, &layout.copper);
-            new.entry(&layout.nets[n].name).or_default().push(conn::via_item(layout, &via));
+            let via = agentee_core::layout::Via::of(&v.via, v.net, v.at, &layout.copper);
+            new.entry(v.net).or_default().push(conn::via_item(layout, &via));
         }
         let (mut connections, mut routed) = (0, 0);
         for &n in &self.nets {
             let whole = conn::net_copper(layout, &self.islands, n);
             let name = layout.nets[n].name.as_str();
-            let extra = new.remove(name).unwrap_or_default();
+            let extra = new.remove(&n).unwrap_or_default();
             let (before, after) = match self.only {
                 Some((a, b)) => {
                     let Some((i, j)) = whole.ends(a, b) else { continue };
@@ -901,14 +899,13 @@ pub fn route_on(layout: &Layout, base: &Base, opts: &Options, guide: &Guide) -> 
     }
     let mut out = Drawn::default();
     for st in &states {
-        let name = layout.nets[st.net].name.clone();
         for p in &st.pieces {
             for r in &p.tracks {
                 if r.points.len() < 2 {
                     continue;
                 }
                 out.tracks.push(RoutedTrack {
-                    net: name.clone(),
+                    net: st.net,
                     layer: layout.copper[r.layer].clone(),
                     width: r.neck.then_some(r.width),
                     points: r.points.clone(),
@@ -916,16 +913,12 @@ pub fn route_on(layout: &Layout, base: &Base, opts: &Options, guide: &Guide) -> 
             }
             for &(at, k) in &p.vias {
                 let stacked = out.vias.iter().any(|v| {
-                    v.net == name
+                    v.net == st.net
                         && geom::dist(v.at, at) < rules.vias[k].r
                         && v.via.name == rules.vias[k].spec.name
                 });
                 if !stacked {
-                    out.vias.push(RoutedVia {
-                        net: name.clone(),
-                        at,
-                        via: rules.vias[k].spec.clone(),
-                    });
+                    out.vias.push(RoutedVia { net: st.net, at, via: rules.vias[k].spec.clone() });
                 }
             }
         }

@@ -129,10 +129,10 @@ pub fn neck(model: &mut Model, report: &mut PhaseReport) {
             continue;
         };
         plan.tracks[k].points = e.points.clone();
-        let (net, layer) = (plan.tracks[k].net.clone(), plan.tracks[k].layer.clone());
+        let (net, layer) = (plan.tracks[k].net, plan.tracks[k].layer.clone());
         for n in &e.necks {
             plan.tracks.push(agentee_core::route::RoutedTrack {
-                net: net.clone(),
+                net,
                 layer: layer.clone(),
                 width: Some(n.width),
                 points: n.points.clone(),
@@ -163,19 +163,18 @@ fn folds(points: &[agentee_core::geom::P], width: f64) -> bool {
 pub fn drop_vias(model: &mut Model, report: &mut PhaseReport) -> bool {
     let l = &model.layout;
     let Some(plan) = model.detail.as_ref() else { return false };
-    let net_of = |name: &str| l.nets.iter().position(|n| n.name == name);
     let same = |a: &[P], b: &[P]| {
         a.len() == b.len() && a.iter().zip(b).all(|(p, q)| geom::dist(*p, *q) < 1e-3)
     };
     let planned_via = |k: usize| {
         let v = &l.vias[k];
-        plan.vias.iter().any(|p| net_of(&p.net) == Some(v.net) && geom::dist(p.at, v.at) < 1e-3)
+        plan.vias.iter().any(|p| p.net == v.net && geom::dist(p.at, v.at) < 1e-3)
     };
     let planned_track = |k: usize| {
         let t = &l.tracks[k];
-        plan.tracks.iter().any(|p| {
-            net_of(&p.net) == Some(t.net) && p.layer == t.layer && same(&p.points, &t.points)
-        })
+        plan.tracks
+            .iter()
+            .any(|p| p.net == t.net && p.layer == t.layer && same(&p.points, &t.points))
     };
     let pruned = agentee_core::prune::prune(l, &planned_via, &planned_track);
     if pruned.vias.is_empty() {
@@ -189,13 +188,11 @@ pub fn drop_vias(model: &mut Model, report: &mut PhaseReport) -> bool {
         .map(|&k| (l.tracks[k].net, l.tracks[k].layer.clone(), l.tracks[k].points.clone()))
         .collect();
     let plan = model.detail.as_mut().expect("checked above");
-    plan.vias.retain(|p| {
-        !vias.iter().any(|(n, at)| net_of(&p.net) == Some(*n) && geom::dist(p.at, *at) < 1e-3)
-    });
+    plan.vias.retain(|p| !vias.iter().any(|(n, at)| p.net == *n && geom::dist(p.at, *at) < 1e-3));
     plan.tracks.retain(|p| {
-        !tracks.iter().any(|(n, layer, pts)| {
-            net_of(&p.net) == Some(*n) && &p.layer == layer && same(&p.points, pts)
-        })
+        !tracks
+            .iter()
+            .any(|(n, layer, pts)| p.net == *n && &p.layer == layer && same(&p.points, pts))
     });
     report.notes.push(format!(
         "{} vias and {} tracks dropped, the net was joined without them",
@@ -271,11 +268,11 @@ fn doubled_except(
     width_of: &dyn Fn(&RoutedTrack) -> f64,
     skip: &[(usize, usize)],
 ) -> Option<(usize, usize, f64, f64)> {
-    let mut groups: std::collections::BTreeMap<(&str, &str), Vec<(usize, usize)>> =
+    let mut groups: std::collections::BTreeMap<(usize, &str), Vec<(usize, usize)>> =
         Default::default();
     for (ti, t) in tracks.iter().enumerate() {
         for k in 0..t.points.len().saturating_sub(1) {
-            groups.entry((t.net.as_str(), t.layer.as_str())).or_default().push((ti, k));
+            groups.entry((t.net, t.layer.as_str())).or_default().push((ti, k));
         }
     }
     for segs in groups.values() {
@@ -335,12 +332,7 @@ mod tests {
     use super::*;
 
     fn track(points: &[P], width: f64) -> RoutedTrack {
-        RoutedTrack {
-            net: "N".into(),
-            layer: "F.Cu".into(),
-            width: Some(width),
-            points: points.to_vec(),
-        }
+        RoutedTrack { net: 0, layer: "F.Cu".into(), width: Some(width), points: points.to_vec() }
     }
 
     #[test]
@@ -401,7 +393,7 @@ pub fn trim_pours(model: &mut Model, report: &mut PhaseReport) {
         let h = t.width_in(nets) / 2.0;
         let mine: Vec<(P, P)> = pours
             .iter()
-            .filter(|p| p.0 == t.net && p.1 == t.layer)
+            .filter(|p| p.0 == nets[t.net].name && p.1 == t.layer)
             .map(|p| ([p.2[0] + h, p.2[1] + h], [p.3[0] - h, p.3[1] - h]))
             .filter(|(lo, hi)| lo[0] <= hi[0] && lo[1] <= hi[1])
             .collect();
@@ -597,9 +589,8 @@ pub fn drop_fragments(model: &mut Model, report: &mut PhaseReport) {
         let t = &plan.tracks[k];
         let h = half_of(t);
         let len: f64 = t.points.windows(2).map(|w| geom::dist(w[0], w[1])).sum();
-        let (Some(layer), Some(net)) =
-            (layer_of(&t.layer), l.nets.iter().position(|n| n.name == t.net))
-        else {
+        let net = t.net;
+        let Some(layer) = layer_of(&t.layer) else {
             k += 1;
             continue;
         };
@@ -716,7 +707,7 @@ pub fn close_joints(model: &mut Model, cfg: &EngineFile, report: &mut PhaseRepor
             if ta.points.len() < 2 {
                 continue;
             }
-            let Some(net) = l.nets.iter().position(|n| n.name == ta.net) else { continue };
+            let net = ta.net;
             let same: Vec<usize> = (0..plan.tracks.len())
                 .filter(|&j| {
                     j != a && plan.tracks[j].net == ta.net && plan.tracks[j].layer == ta.layer
@@ -840,7 +831,7 @@ pub fn close_joints(model: &mut Model, cfg: &EngineFile, report: &mut PhaseRepor
                 if debug {
                     eprintln!(
                         "joint refused {} {} {:?} -> {:?} w {}",
-                        ta.net,
+                        l.nets[net].name,
                         ta.layer,
                         e,
                         q,
@@ -872,12 +863,8 @@ pub fn widen(model: &mut Model, cfg: &EngineFile, report: &mut PhaseReport) -> b
     let mut extra: Vec<RoutedTrack> = Vec::new();
     for t in plan.tracks.iter_mut() {
         let Some(w) = t.width else { continue };
-        let (Some(net), Some(layer)) = (
-            l.nets.iter().position(|n| n.name == t.net),
-            l.copper.iter().position(|c| *c == t.layer),
-        ) else {
-            continue;
-        };
+        let net = t.net;
+        let Some(layer) = l.copper.iter().position(|c| *c == t.layer) else { continue };
         let Some(rule) = base.rules.nets.get(net).and_then(|r| r.as_ref()) else { continue };
         let full = rule.width[layer];
         if w >= full - 1e-9 || t.points.len() < 2 {
@@ -956,7 +943,7 @@ pub fn sink_into_pours(model: &mut Model, cfg: &EngineFile, report: &mut PhaseRe
         if ta.points.len() < 2 {
             continue;
         }
-        let Some(net) = l.nets.iter().position(|n| n.name == ta.net) else { continue };
+        let net = ta.net;
         let fills: Vec<&agentee_core::layout::ZoneFill> = l
             .zones
             .iter()

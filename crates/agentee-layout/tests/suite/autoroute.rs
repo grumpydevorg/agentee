@@ -78,7 +78,7 @@ fn a_connection_counts_only_when_the_copper_makes_it() {
                 drawn.tracks.retain(|_| keep());
             }
             let r = base.measure(&layout, drawn);
-            let after = format!("{text}\n{}", agentee_layout::routed_toml(&r));
+            let after = format!("{text}\n{}", agentee_layout::routed_toml(&layout.nets, &r));
             let after = inputs.resolve(&after).unwrap().item;
             let left: usize = base.nets.iter().map(|&n| after.nets[n].unrouted).sum();
             assert_eq!(r.connections - r.routed, left, "{example}, every {gap} gone, vias {vias}");
@@ -102,14 +102,10 @@ fn a_connection_made_through_copper_that_was_there_counts() {
         })
         .unwrap();
     let at = |t: f64| [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
-    let track = |points: Vec<[f64; 2]>| RoutedTrack {
-        net: layout.nets[net].name.clone(),
-        layer: "F.Cu".into(),
-        width: None,
-        points,
-    };
+    let track =
+        |points: Vec<[f64; 2]>| RoutedTrack { net, layer: "F.Cu".into(), width: None, points };
     let middle = Drawn { tracks: vec![track(vec![at(0.4), at(0.6)])], ..Default::default() };
-    let with = format!("{text}\n{}", agentee_layout::routed_toml(&middle));
+    let with = format!("{text}\n{}", agentee_layout::routed_toml(&layout.nets, &middle));
     let with = inputs.resolve(&with).unwrap().item;
     let base = Base::between(&with, &inputs.board, &Options::default(), net, (a, b)).unwrap();
     let ends = vec![track(vec![a, at(0.4)]), track(vec![at(0.6), b])];
@@ -140,7 +136,7 @@ fn the_count_agrees_with_check_on_routed_boards() {
                 .tracks
                 .iter()
                 .map(|t| RoutedTrack {
-                    net: done.nets[t.net].name.clone(),
+                    net: t.net,
                     layer: t.layer.clone(),
                     width: Some(t.width),
                     points: t.points.clone(),
@@ -150,7 +146,7 @@ fn the_count_agrees_with_check_on_routed_boards() {
                 .vias
                 .iter()
                 .map(|v| RoutedVia {
-                    net: done.nets[v.net].name.clone(),
+                    net: v.net,
                     at: v.at,
                     via: board.via_named(&v.name).unwrap().clone(),
                 })
@@ -185,8 +181,9 @@ fn one_connection_joins_its_two_pads_and_nothing_else() {
             let r = agentee_layout::autoroute::join_pads(&layout, &inputs.board, net, (a, b));
             let r = r.unwrap();
             assert_eq!((r.connections, r.routed), (1, 1), "{example} {name}: {:?}", r.failed);
-            assert!(r.tracks.iter().all(|t| &t.net == name));
-            let (after, n) = faults(&format!("{text}\n{}", agentee_layout::routed_toml(&r)));
+            assert!(r.tracks.iter().all(|t| t.net == net));
+            let new = agentee_layout::routed_toml(&layout.nets, &r);
+            let (after, n) = faults(&format!("{text}\n{new}"));
             assert_eq!(open(&layout, net) - open(&after, net), 1, "{example} {name}");
             assert!(n <= before, "{example} {name}: {n} errors, {before} before");
         }
@@ -209,8 +206,7 @@ fn a_glob_leaves_plane_nets_to_their_pour() {
     let planes = agentee_core::tie::plane_nets(&layout);
     assert!(!planes.is_empty());
     for n in planes {
-        let name = &layout.nets[n].name;
-        assert!(r.tracks.iter().all(|t| &t.net != name), "{name} was routed");
+        assert!(r.tracks.iter().all(|t| t.net != n), "{} was routed", layout.nets[n].name);
     }
 }
 
@@ -265,7 +261,7 @@ fn via_budgeted_lanes_keep_their_budget() {
     let (inputs, layout) = stripped("lna", extra);
     let r = agentee_layout::autoroute::route(&layout, &inputs.board, &all()).unwrap();
     assert_eq!(r.routed, r.connections, "{:?}", r.failed);
-    assert!(r.vias.iter().all(|v| !v.net.starts_with("RF_")));
+    assert!(r.vias.iter().all(|v| !layout.nets[v.net].name.starts_with("RF_")));
 }
 
 #[test]

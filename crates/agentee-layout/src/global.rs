@@ -636,20 +636,14 @@ pub fn guide(model: &Model) -> crate::negotiate::Guide {
         }
     }
     if let Some(t) = &model.topo {
-        let net = |name: &str| l.nets.iter().position(|x| x.name == name);
         for tr in &t.tracks {
-            let (Some(n), Some(ly)) = (net(&tr.net), l.copper.iter().position(|c| *c == tr.layer))
-            else {
-                continue;
-            };
+            let Some(ly) = l.copper.iter().position(|c| *c == tr.layer) else { continue };
             for w in tr.points.windows(2) {
-                out.prefer.entry(n).or_default().push((ly, w[0], w[1]));
+                out.prefer.entry(tr.net).or_default().push((ly, w[0], w[1]));
             }
         }
         for v in &t.vias {
-            if let Some(n) = net(&v.net) {
-                out.prefer_vias.entry(n).or_default().push(v.at);
-            }
+            out.prefer_vias.entry(v.net).or_default().push(v.at);
         }
     }
     out

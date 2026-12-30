@@ -13,7 +13,9 @@ pub struct DetailPlan {
     pub routed: usize,
     pub rounds: usize,
     pub overlap_left: usize,
+    #[serde(skip)]
     pub tracks: Vec<route::RoutedTrack>,
+    #[serde(skip)]
     pub vias: Vec<route::RoutedVia>,
     pub failed: Vec<route::Unrouted>,
     #[serde(skip)]

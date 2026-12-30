@@ -32,22 +32,21 @@ fn what_tie_plans_passes_the_rules_the_check_runs() {
         &l.nets,
     );
     let base = Placed::new(&cx);
-    let net = |name: &str| l.nets.iter().position(|n| n.name == name).unwrap();
     let tracks = r
         .tracks
         .iter()
         .map(|t| agentee_core::layout::Track {
             source: agentee_core::layout::TrackSource::Generated,
-            net: net(&t.net),
+            net: t.net,
             layer: t.layer.clone(),
-            width: t.width.unwrap_or(l.nets[net(&t.net)].width),
+            width: t.width.unwrap_or(l.nets[t.net].width),
             points: t.points.clone(),
         })
         .collect();
     let vias = r
         .vias
         .iter()
-        .map(|v| agentee_core::layout::Via::of(&v.via, net(&v.net), v.at, &l.copper))
+        .map(|v| agentee_core::layout::Via::of(&v.via, v.net, v.at, &l.copper))
         .collect();
     let plan = Planned::new(&base, tracks, vias);
     let broken = rules::legal(&plan).err().unwrap_or_default();
@@ -227,10 +226,10 @@ fn a_new_track_into_another_net_is_dropped_with_a_reason() {
     let other = pads.iter().find(|q| q.net != a.net).unwrap();
     let centre =
         |q: &agentee_core::layout::PlacedPad| agentee_core::drc::rings_bounds(&q.outlines).center();
-    let name = l.nets[a.net.unwrap()].name.clone();
+    let net = a.net.unwrap();
     let r = agentee_core::route::Drawn {
         tracks: vec![agentee_core::route::RoutedTrack {
-            net: name,
+            net,
             layer: "F.Cu".into(),
             width: None,
             points: vec![centre(a), centre(other)],
@@ -245,7 +244,7 @@ fn a_new_track_into_another_net_is_dropped_with_a_reason() {
     let c = centre(a);
     let stub = agentee_core::route::Drawn {
         tracks: vec![agentee_core::route::RoutedTrack {
-            net: l.nets[a.net.unwrap()].name.clone(),
+            net,
             layer: "F.Cu".into(),
             width: None,
             points: vec![c, [c[0] + 0.05, c[1]]],

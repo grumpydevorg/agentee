@@ -95,7 +95,7 @@ fn bench_with(example: &str, layout: &str, from: Option<&str>, rules: &[(&str, f
         .map(|d| format!("{}: {}", d.at, d.message))
         .collect();
     let unrouted: usize = e.item.nets.iter().map(|n| n.unrouted).sum();
-    let detail = r.detail.clone().unwrap_or_default();
+    let detail = r.detail.clone().unwrap_or_default().plan;
     eprintln!("\n== {example} {} ==", if from.is_some() { "route only" } else { "full flow" });
     for ph in &r.phases {
         eprintln!(

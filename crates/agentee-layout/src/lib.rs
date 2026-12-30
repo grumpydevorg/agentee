@@ -22,8 +22,8 @@ pub mod topo;
 use agentee_core::board::Board;
 use agentee_core::engine::{EngineFile, stage_of};
 use agentee_core::geom::P;
-use agentee_core::layout::{Layout, LayoutFile};
-use agentee_core::route::{RoutedTrack, RoutedVia};
+use agentee_core::layout::{Layout, LayoutFile, LayoutNet};
+use agentee_core::route::{Drawn, RoutedTrack, RoutedVia};
 use agentee_core::schematic::Schematic;
 use score::{Context, Score, Weights};
 use serde::Serialize;
@@ -242,6 +242,52 @@ pub(crate) fn run_doc(
     run(&mut model, &cfg)
 }
 
+/// A plan as a report prints it, with the names of the nets and vias of its copper.
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct Printed<T> {
+    #[serde(flatten)]
+    pub plan: T,
+    tracks: Vec<PrintedTrack>,
+    vias: Vec<PrintedVia>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+struct PrintedTrack {
+    net: String,
+    layer: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    width: Option<f64>,
+    points: Vec<P>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+struct PrintedVia {
+    net: String,
+    at: P,
+    via: String,
+}
+
+impl<T: Clone> Printed<T> {
+    fn new(plan: &T, tracks: &[RoutedTrack], vias: &[RoutedVia], nets: &[LayoutNet]) -> Self {
+        let track = |t: &RoutedTrack| PrintedTrack {
+            net: nets[t.net].name.clone(),
+            layer: t.layer.clone(),
+            width: t.width,
+            points: t.points.clone(),
+        };
+        let via = |v: &RoutedVia| PrintedVia {
+            net: nets[v.net].name.clone(),
+            at: v.at,
+            via: v.via.name.clone(),
+        };
+        Printed {
+            plan: plan.clone(),
+            tracks: tracks.iter().map(track).collect(),
+            vias: vias.iter().map(via).collect(),
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize)]
 pub struct RunReport {
     pub time: TimeReport,
@@ -261,9 +307,9 @@ pub struct RunReport {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub global: Option<global::GlobalPlan>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub detail: Option<detail::DetailPlan>,
+    pub detail: Option<Printed<detail::DetailPlan>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub topo: Option<topo::TopoPlan>,
+    pub topo: Option<Printed<topo::TopoPlan>>,
 }
 
 pub fn plane_nets(file: &LayoutFile) -> Vec<String> {
@@ -428,7 +474,8 @@ impl Driver<'_, '_> {
                 ..Default::default()
             },
         );
-        self.doc.set(ROUTE, route_section(&held.tracks, &held.vias));
+        let section = route_section(&bare.nets, &held);
+        self.doc.set(ROUTE, section);
         let ms = self.reload(model)?;
         if std::env::var("AGENTEE_UNROUTED_DEBUG").is_ok() {
             let mut worst: Vec<(usize, &str)> = model
@@ -745,13 +792,8 @@ impl Driver<'_, '_> {
         r: &mut PhaseReport,
     ) -> Result<u128, String> {
         let now = unrouted_by_net(model);
-        let worse: Vec<String> = now
-            .iter()
-            .zip(&s.unrouted)
-            .enumerate()
-            .filter(|(_, (n, w))| n > w)
-            .map(|(i, _)| model.layout.nets[i].name.clone())
-            .collect();
+        let worse: Vec<usize> =
+            (0..now.len().min(s.unrouted.len())).filter(|&n| now[n] > s.unrouted[n]).collect();
         if worse.is_empty() {
             return Ok(0);
         }
@@ -771,9 +813,11 @@ impl Driver<'_, '_> {
             r.notes
                 .push(format!("{step} undone: it left more pads unjoined once the pours refilled"));
         } else {
+            let names: Vec<&str> =
+                worse.iter().map(|&n| model.layout.nets[n].name.as_str()).collect();
             r.notes.push(format!(
                 "{step} undone on {}: they had more pads unjoined once the pours refilled",
-                worse.join(", ")
+                names.join(", ")
             ));
         }
         Ok(ms)
@@ -803,6 +847,7 @@ impl Driver<'_, '_> {
             discarded: d.discarded,
             search: d.search,
         };
+        let nets = &model.layout.nets;
         Ok(RunReport {
             time,
             phases: d.reports,
@@ -814,8 +859,8 @@ impl Driver<'_, '_> {
             access: model.access.clone(),
             planes: model.planes.clone(),
             global: model.global.clone(),
-            detail: model.detail.clone(),
-            topo: model.topo.clone(),
+            detail: model.detail.as_ref().map(|p| Printed::new(p, &p.tracks, &p.vias, nets)),
+            topo: model.topo.as_ref().map(|p| Printed::new(p, &p.tracks, &p.vias, nets)),
         })
     }
 }
@@ -1239,23 +1284,28 @@ fn round4(v: f64) -> f64 {
     (v * 1e4).round() / 1e4
 }
 
-pub fn route_section(tracks: &[RoutedTrack], vias: &[RoutedVia]) -> doc::Section {
+fn route_section(nets: &[LayoutNet], r: &Drawn) -> doc::Section {
     let mut s = doc::Section::default();
-    for tr in tracks {
+    for tr in &r.tracks {
         let pts: Vec<P> = tr.points.iter().map(|q| [round4(q[0]), round4(q[1])]).collect();
-        s.track(&tr.net, &tr.layer, tr.width.map(round4), &pts);
+        s.track(&nets[tr.net].name, &tr.layer, tr.width.map(round4), &pts);
     }
-    for v in vias {
-        s.via(&v.net, [round4(v.at[0]), round4(v.at[1])], &v.via.name);
+    for v in &r.vias {
+        s.via(&nets[v.net].name, [round4(v.at[0]), round4(v.at[1])], &v.via.name);
     }
     s
 }
 
 fn route_from_section(s: &doc::Section, model: &Model) -> Result<detail::DetailPlan, String> {
+    let nets = &model.layout.nets;
+    let net_of = |name: &str| {
+        let net = nets.iter().position(|n| n.name == name);
+        net.ok_or_else(|| format!("the route has copper of {name}, the schematic has no such net"))
+    };
     let mut plan = detail::DetailPlan::default();
     for t in &s.tracks {
         plan.tracks.push(RoutedTrack {
-            net: t.net.clone(),
+            net: net_of(&t.net)?,
             layer: t.layer.clone(),
             width: t.width.map(|w| w.to_mm()),
             points: t.points.iter().map(|q| q.to_mm()).collect(),
@@ -1263,28 +1313,17 @@ fn route_from_section(s: &doc::Section, model: &Model) -> Result<detail::DetailP
     }
     for v in &s.vias {
         // One without a type gets that of its class, as in the layout.
-        let net = model.layout.nets.iter().find(|n| n.name == v.net);
-        let class = net.and_then(|n| model.board.netclasses.iter().find(|c| c.name == n.class));
+        let net = net_of(&v.net)?;
+        let class = model.board.netclasses.iter().find(|c| c.name == nets[net].class);
         let via = model.board.via_for(v.via.as_deref(), class);
         let via = via.map_err(|why| {
             let [x, y] = v.at.to_mm();
             format!("the via of {} at [{}, {}]: {why}", v.net, fmt(x), fmt(y))
         })?;
-        let one = |at| RoutedVia { net: v.net.clone(), at, via: via.clone() };
+        let one = |at| RoutedVia { net, at, via: via.clone() };
         plan.vias.extend(v.spots().map(one));
     }
     Ok(plan)
-}
-
-pub fn route_toml(tracks: &[RoutedTrack], vias: &[RoutedVia]) -> String {
-    let mut t = String::new();
-    for tr in tracks {
-        t += &track_toml(&tr.net, &tr.layer, tr.width, &tr.points);
-    }
-    for v in vias {
-        t += &via_toml(&v.net, v.at, &v.via.name);
-    }
-    t
 }
 
 fn fmt(v: f64) -> String {
@@ -1317,13 +1356,14 @@ pub(crate) fn via_toml(net: &str, at: P, via: &str) -> String {
     format!("\n[[vias]]\nnet = {}\nat = {}\nvia = {}\n", quoted(net), pt(at), quoted(via))
 }
 
-pub fn routed_toml(r: &agentee_core::route::Drawn) -> String {
+/// The copper `r` as text for a layout file. `nets` are those of the layout it was routed in.
+pub fn routed_toml(nets: &[LayoutNet], r: &Drawn) -> String {
     let mut t = String::new();
     for tr in &r.tracks {
-        t += &track_toml(&tr.net, &tr.layer, tr.width, &tr.points);
+        t += &track_toml(&nets[tr.net].name, &tr.layer, tr.width, &tr.points);
     }
     for v in &r.vias {
-        t += &via_toml(&v.net, v.at, &v.via.name);
+        t += &via_toml(&nets[v.net].name, v.at, &v.via.name);
     }
     t
 }

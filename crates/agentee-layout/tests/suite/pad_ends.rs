@@ -145,7 +145,8 @@ fn two_small_pads_close_together_are_joined_by_copper() {
                 let r = route(&p.layouts[0].item, &p.boards[0].item, &opts).unwrap();
                 let case = format!("pads {size} mm, {at:?} apart, {layer}, grid {grid}");
                 assert_eq!((r.connections, r.routed), (1, 1), "{case}: {:?}", r.failed);
-                let text = format!("{PCB}\n{}", agentee_layout::routed_toml(&r));
+                let nets = &p.layouts[0].item.nets;
+                let text = format!("{PCB}\n{}", agentee_layout::routed_toml(nets, &r));
                 let after = p.layout_inputs(0).unwrap().resolve(&text).unwrap().item;
                 assert!(after.ratsnest.is_empty(), "{case}: counted as joined, {:?}", r.tracks);
             }

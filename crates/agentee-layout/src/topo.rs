@@ -16,7 +16,9 @@ pub struct Topo;
 pub struct TopoPlan {
     pub connections: usize,
     pub routed: usize,
+    #[serde(skip)]
     pub tracks: Vec<RoutedTrack>,
+    #[serde(skip)]
     pub vias: Vec<RoutedVia>,
     pub failed: Vec<Unrouted>,
 }
@@ -160,8 +162,8 @@ impl Conn {
         self.via.is_some() && router.site_ok(site, self.net, self.via_radius(), self.clear)
     }
 
-    fn via_at(&self, net: &str, at: P) -> Option<RoutedVia> {
-        Some(RoutedVia { net: net.to_string(), at, via: self.via.clone()? })
+    fn via_at(&self, at: P) -> Option<RoutedVia> {
+        Some(RoutedVia { net: self.net, at, via: self.via.clone()? })
     }
 }
 
@@ -782,7 +784,7 @@ impl Phase for Topo {
             let Some(w) = o else { continue };
             plan.routed += 1;
             let c = &conns[ci];
-            let (tracks, vias) = geometry(&router, *w, c, l);
+            let (tracks, vias) = geometry(&router, *w, c);
             plan.tracks.extend(tracks);
             plan.vias.extend(vias);
         }
@@ -1223,21 +1225,16 @@ fn funnel(start: P, portals: &[(P, P)], end: P) -> Vec<P> {
     path
 }
 
-fn geometry(
-    router: &Router,
-    w: usize,
-    c: &Conn,
-    l: &agentee_core::layout::Layout,
-) -> (Vec<RoutedTrack>, Vec<RoutedVia>) {
+fn geometry(router: &Router, w: usize, c: &Conn) -> (Vec<RoutedTrack>, Vec<RoutedVia>) {
     let Some(wire) = router.wires[w].as_ref() else { return (Vec::new(), Vec::new()) };
-    let net = l.nets[c.net].name.clone();
+    let net = c.net;
     let mut tracks = Vec::new();
     let mut vias = Vec::new();
     let site_at = |s: u32| router.sites[s as usize].at;
     let mut lead: Option<P> = None;
     let mut start = match wire.start_site {
         Some(s) => {
-            vias.extend(c.via_at(&net, site_at(s)));
+            vias.extend(c.via_at(site_at(s)));
             site_at(s)
         }
         None => match wire.steps.first().map(|st| (st.layer, st.from)) {
@@ -1249,7 +1246,7 @@ fn geometry(
         },
     };
     if let Some(s) = wire.end_site {
-        vias.extend(c.via_at(&net, site_at(s)));
+        vias.extend(c.via_at(site_at(s)));
     }
     let steps = &wire.steps;
     let mut i = 0;
@@ -1288,7 +1285,7 @@ fn geometry(
             End::Vertex(v) => match ly.owner[v as usize] {
                 Owner::Site(s) => {
                     if !last {
-                        vias.extend(c.via_at(&net, site_at(s)));
+                        vias.extend(c.via_at(site_at(s)));
                     }
                     site_at(s)
                 }
@@ -1329,7 +1326,7 @@ fn geometry(
         };
         if let Some(q) = lead.take() {
             tracks.push(RoutedTrack {
-                net: net.clone(),
+                net,
                 layer: ly.name.clone(),
                 width: Some(neck(q)),
                 points: vec![q, pts[0]],
@@ -1337,18 +1334,13 @@ fn geometry(
         }
         if last && wire.end_site.is_none() {
             tracks.push(RoutedTrack {
-                net: net.clone(),
+                net,
                 layer: ly.name.clone(),
                 width: Some(neck(c.b)),
                 points: vec![*pts.last().unwrap(), c.b],
             });
         }
-        tracks.push(RoutedTrack {
-            net: net.clone(),
-            layer: ly.name.clone(),
-            width: None,
-            points: pts,
-        });
+        tracks.push(RoutedTrack { net, layer: ly.name.clone(), width: None, points: pts });
         start = end;
         i = j;
     }

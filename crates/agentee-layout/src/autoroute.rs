@@ -30,7 +30,7 @@ fn necked(layout: &Layout, board: &Board, net: usize, mut r: Drawn) -> Result<Dr
         t.points = e.points;
         let layer = t.layer.clone();
         r.tracks.extend(e.necks.into_iter().map(|n| RoutedTrack {
-            net: name.clone(),
+            net,
             layer: layer.clone(),
             width: Some(n.width),
             points: n.points,

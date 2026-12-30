@@ -42,13 +42,12 @@ pub fn spread(layout: &Layout, base: &Base, tracks: &mut [RoutedTrack]) -> Vec<(
     let grid = &base.grid;
     let g = grid.g;
     let layer_of = |n: &str| layout.copper.iter().position(|c| c == n);
-    let net_of = |n: &str| layout.nets.iter().position(|x| x.name == n);
     let mut anchors: Vec<(usize, P, f64)> = Vec::new();
     for t in tracks.iter() {
-        if let (Some(n), Some(a), Some(b)) = (net_of(&t.net), t.points.first(), t.points.last()) {
+        if let (Some(a), Some(b)) = (t.points.first(), t.points.last()) {
             let h = t.width_in(&layout.nets) / 2.0;
-            anchors.push((n, *a, h));
-            anchors.push((n, *b, h));
+            anchors.push((t.net, *a, h));
+            anchors.push((t.net, *b, h));
         }
     }
     for v in &layout.vias {
@@ -59,9 +58,8 @@ pub fn spread(layout: &Layout, base: &Base, tracks: &mut [RoutedTrack]) -> Vec<(
     let mut undo = Vec::new();
     for (ti, track) in tracks.iter_mut().enumerate() {
         let old = track.points.clone();
-        let (Some(l), Some(n)) = (layer_of(&track.layer), net_of(&track.net)) else {
-            continue;
-        };
+        let n = track.net;
+        let Some(l) = layer_of(&track.layer) else { continue };
         if planes.contains(&l) || paired.contains(&n) {
             continue;
         }
@@ -150,12 +148,8 @@ pub fn illegal(
         .copied()
         .filter(|&ti| {
             let t = &tracks[ti];
-            let (Some(l), Some(n)) = (
-                layout.copper.iter().position(|c| *c == t.layer),
-                layout.nets.iter().position(|x| x.name == t.net),
-            ) else {
-                return false;
-            };
+            let n = t.net;
+            let Some(l) = layout.copper.iter().position(|c| *c == t.layer) else { return false };
             let Some(rule) = base.rules.nets.get(n).and_then(|r| r.as_ref()) else { return false };
             let half = t.width.unwrap_or(rule.width[l]) / 2.0;
             t.points.windows(2).any(|w| {

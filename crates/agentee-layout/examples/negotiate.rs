@@ -53,7 +53,7 @@ fn main() {
     for f in &r.failed {
         eprintln!("  {}: {}", f.net, f.reason);
     }
-    let body = agentee_layout::routed_toml(&r);
+    let body = agentee_layout::routed_toml(&layout.nets, &r);
     let text = agentee_layout::write_plan(&text, agentee_layout::ROUTE, &body);
     std::fs::write(&p.layouts[i].path, text).unwrap();
 }

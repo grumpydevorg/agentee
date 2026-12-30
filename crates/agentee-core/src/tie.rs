@@ -4,14 +4,13 @@ use crate::geom::{self, P};
 use crate::graphic::Bounds;
 use crate::layout::{Layout, ZoneFill};
 use crate::route::{RoutedTrack, RoutedVia};
-use serde::Serialize;
 
 const NEAR_VIA: f64 = 0.8;
 const PAD_GAP: f64 = 0.05;
 const REACH: f64 = 1.2;
 const STEP: f64 = 0.05;
 
-#[derive(Clone, Debug, Default, Serialize)]
+#[derive(Clone, Debug, Default)]
 pub struct TieResult {
     pub tied: usize,
     pub already: usize,
@@ -599,15 +598,14 @@ pub fn tie(layout: &Layout, board: &Board, nets: &[String]) -> Result<TieResult,
                 continue;
             };
             let c = c.map(|v| (v * 1e4).round() / 1e4);
-            let name = layout.nets[net].name.clone();
             let own_width = (width < layout.nets[net].width - 1e-9).then_some(width);
             out.tracks.push(RoutedTrack {
-                net: name.clone(),
+                net,
                 layer: layer.clone(),
                 width: own_width,
                 points: vec![exit(c).map(|v| (v * 1e4).round() / 1e4), c],
             });
-            out.vias.push(RoutedVia { net: name, at: c, via: spec.clone() });
+            out.vias.push(RoutedVia { net, at: c, via: spec.clone() });
             kept.tracks.push(stub(c));
             let via = crate::layout::Via::of(spec, net, c, copper);
             kept.vias.push(via.clone());

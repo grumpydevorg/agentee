@@ -41,11 +41,11 @@ pub fn wanted_nets(layout: &Layout, patterns: &[String]) -> Result<Vec<usize>, S
     Ok(wanted)
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug)]
 pub struct RoutedTrack {
-    pub net: String,
+    /// Index in the nets of the layout it was routed in, as `layout::Track` has it.
+    pub net: usize,
     pub layer: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub width: Option<f64>,
     pub points: Vec<P>,
 }
@@ -53,18 +53,15 @@ pub struct RoutedTrack {
 impl RoutedTrack {
     /// How wide it is, given the nets of the layout it was routed in.
     pub fn width_in(&self, nets: &[LayoutNet]) -> f64 {
-        self.width.unwrap_or_else(|| {
-            let net = nets.iter().find(|n| n.name == self.net);
-            net.expect("a track is routed for a net of its layout").width_on(&self.layer)
-        })
+        self.width.unwrap_or_else(|| nets[self.net].width_on(&self.layer))
     }
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug)]
 pub struct RoutedVia {
-    pub net: String,
+    /// Index in the nets of the layout it was routed in.
+    pub net: usize,
     pub at: P,
-    #[serde(serialize_with = "board::via_name")]
     pub via: Arc<board::Via>,
 }
 
@@ -89,31 +86,21 @@ pub struct Drawn {
 pub fn drop_spare_vias(layout: &Layout, mut r: Drawn) -> Drawn {
     let mut with = layout.clone();
     let (old_tracks, old_vias) = (with.tracks.len(), with.vias.len());
-    let net_of = |name: &str| layout.nets.iter().position(|n| n.name == name);
-    let mut track_of = Vec::new();
-    for (k, t) in r.tracks.iter().enumerate() {
-        let Some(net) = net_of(&t.net) else { continue };
-        with.tracks.push(crate::layout::Track {
-            source: crate::layout::TrackSource::Generated,
-            net,
-            layer: t.layer.clone(),
-            width: t.width_in(&layout.nets),
-            points: t.points.clone(),
-        });
-        track_of.push(k);
-    }
-    let mut via_of = Vec::new();
-    for (k, v) in r.vias.iter().enumerate() {
-        let Some(net) = net_of(&v.net) else { continue };
-        with.vias.push(crate::layout::Via::of(&v.via, net, v.at, &layout.copper));
-        via_of.push(k);
-    }
+    with.tracks.extend(r.tracks.iter().map(|t| Track {
+        source: crate::layout::TrackSource::Generated,
+        net: t.net,
+        layer: t.layer.clone(),
+        width: t.width_in(&layout.nets),
+        points: t.points.clone(),
+    }));
+    with.vias
+        .extend(r.vias.iter().map(|v| crate::layout::Via::of(&v.via, v.net, v.at, &layout.copper)));
     let pruned = crate::prune::prune(&with, &|k| k >= old_vias, &|k| k >= old_tracks);
     if pruned.vias.is_empty() {
         return r;
     }
-    let gone_vias: Vec<usize> = pruned.vias.iter().map(|&k| via_of[k - old_vias]).collect();
-    let gone_tracks: Vec<usize> = pruned.tracks.iter().map(|&k| track_of[k - old_tracks]).collect();
+    let gone_vias: Vec<usize> = pruned.vias.iter().map(|&k| k - old_vias).collect();
+    let gone_tracks: Vec<usize> = pruned.tracks.iter().map(|&k| k - old_tracks).collect();
     let mut k = 0;
     r.vias.retain(|_| {
         k += 1;
@@ -208,19 +195,18 @@ pub fn hold_to_rules(layout: &Layout, board: &Board, mut r: Drawn) -> Drawn {
     .with_keepouts(&layout.keepouts);
     let base = crate::rules::Placed::new(&world);
     let mut kept = crate::rules::Plan::default();
-    let mut nets: Vec<String> = Vec::new();
-    for n in r.tracks.iter().map(|t| &t.net).chain(r.vias.iter().map(|v| &v.net)) {
-        if !nets.contains(n) {
-            nets.push(n.clone());
+    let mut nets: Vec<usize> = Vec::new();
+    for n in r.tracks.iter().map(|t| t.net).chain(r.vias.iter().map(|v| v.net)) {
+        if !nets.contains(&n) {
+            nets.push(n);
         }
     }
     let mut parts: Vec<RoutedTrack> = Vec::new();
     let mut drop_tracks = vec![false; r.tracks.len()];
     let mut drop_vias = vec![false; r.vias.len()];
-    for name in nets {
-        let Some(net) = layout.nets.iter().position(|n| n.name == name) else { continue };
+    for net in nets {
         let mut pieces: Vec<Piece> = Vec::new();
-        for (k, t) in r.tracks.iter().enumerate().filter(|(_, t)| t.net == name) {
+        for (k, t) in r.tracks.iter().enumerate().filter(|(_, t)| t.net == net) {
             pieces.push(Piece::Track(
                 k,
                 crate::layout::Track {
@@ -234,7 +220,7 @@ pub fn hold_to_rules(layout: &Layout, board: &Board, mut r: Drawn) -> Drawn {
         }
         let width = |p: &Piece| if let Piece::Track(_, t) = p { t.width } else { 0.0 };
         pieces.sort_by(|a, b| width(b).total_cmp(&width(a)));
-        for (k, v) in r.vias.iter().enumerate().filter(|(_, v)| v.net == name) {
+        for (k, v) in r.vias.iter().enumerate().filter(|(_, v)| v.net == net) {
             pieces.push(Piece::Via(k, crate::layout::Via::of(&v.via, net, v.at, &layout.copper)));
         }
         let mut first: Option<crate::rules::Violation> = None;
@@ -292,7 +278,8 @@ pub fn hold_to_rules(layout: &Layout, board: &Board, mut r: Drawn) -> Drawn {
             dropped.len(),
             pieces.len()
         );
-        r.failed.push(Unrouted { net: name.clone(), from: at.0, to: at.1, reason });
+        let name = layout.nets[net].name.clone();
+        r.failed.push(Unrouted { net: name, from: at.0, to: at.1, reason });
     }
     let mut k = 0;
     r.tracks.retain(|_| {

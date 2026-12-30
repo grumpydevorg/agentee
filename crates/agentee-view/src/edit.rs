@@ -669,8 +669,8 @@ impl Editor {
             self.note.get_or_insert_with(|| "the router found nothing to add".into());
             return;
         }
-        let tracks = r.tracks.clone();
-        let vias = r.vias.clone();
+        let nets: Vec<String> =
+            self.layout(project, i).nets.iter().map(|n| n.name.clone()).collect();
         let note = self.note.clone();
         let (first_track, first_via) = (self.len_of("tracks"), self.len_of("vias"));
         self.commit(
@@ -679,24 +679,22 @@ impl Editor {
             i,
             None,
             |doc| {
-                for t in &tracks {
-                    add_track(doc, &t.net, &t.layer, &t.points, t.width)?;
+                for t in &r.tracks {
+                    add_track(doc, &nets[t.net], &t.layer, &t.points, t.width)?;
                 }
-                for v in &vias {
-                    add_via(doc, &v.net, v.at, Some(&v.via.name))?;
+                for v in &r.vias {
+                    add_via(doc, &nets[v.net], v.at, Some(&v.via.name))?;
                 }
                 Ok(())
             },
             |l, _| {
                 for (k, t) in r.tracks.iter().enumerate() {
-                    let Some(net) = net_index(l, &t.net) else { continue };
-                    let width = t.width.unwrap_or_else(|| l.nets[net].width_on(&t.layer));
-                    push_track(l, first_track + k, net, &t.layer, t.points.clone(), width);
+                    let width = t.width_in(&l.nets);
+                    push_track(l, first_track + k, t.net, &t.layer, t.points.clone(), width);
                 }
                 for (k, v) in r.vias.iter().enumerate() {
-                    let Some(net) = net_index(l, &v.net) else { continue };
                     let source = ViaSource::File { index: first_via + k, k: 0 };
-                    l.vias.push(Via { source, ..Via::of(&v.via, net, v.at, &l.copper) });
+                    l.vias.push(Via { source, ..Via::of(&v.via, v.net, v.at, &l.copper) });
                 }
             },
         );
@@ -1261,10 +1259,6 @@ fn set_engine(doc: &mut File, section: &str, key: &str, value: Option<Value>) {
 
 pub fn near(a: P, b: P) -> bool {
     geom::dist(a, b) < 1e-6
-}
-
-fn net_index(l: &Layout, name: &str) -> Option<usize> {
-    l.nets.iter().position(|n| n.name == name)
 }
 
 fn locked_of(doc: &File, reference: &str) -> bool {

@@ -1194,7 +1194,7 @@ pub fn route(
         OldCopper::Keep => {
             let result = agentee_layout::autoroute::route(layout, &board.item, &asked)?;
             if write {
-                append_route(&entry.path, &header, &result)?;
+                append_route(&entry.path, &header, &layout.nets, &result)?;
             }
             result
         }
@@ -1211,7 +1211,7 @@ pub fn route(
             let inputs = p.layout_inputs(i)?;
             let open = inputs.resolve(&bare)?.item;
             let result = agentee_layout::autoroute::route(&open, &board.item, &asked)?;
-            let after = bare + &route_text(&header, &result);
+            let after = bare + &route_text(&header, &open.nets, &result);
             let routed = inputs.resolve(&after)?.item;
             worse = layout
                 .nets
@@ -1265,7 +1265,7 @@ pub fn tie(p: &Project, name: &str, nets: &[String], write: bool) -> Result<Valu
             vias: r.vias.clone(),
             ..Default::default()
         };
-        append_route(&entry.path, "agentee tie", &routed)?;
+        append_route(&entry.path, "agentee tie", &entry.item.nets, &routed)?;
     }
     Ok(json!({
         "layout": entry.name,
@@ -1280,9 +1280,10 @@ pub fn tie(p: &Project, name: &str, nets: &[String], write: bool) -> Result<Valu
 fn append_route(
     path: &Path,
     header: &str,
+    nets: &[agentee_core::layout::LayoutNet],
     result: &agentee_core::route::Drawn,
 ) -> Result<(), String> {
-    let text = route_text(header, result);
+    let text = route_text(header, nets, result);
     if text.is_empty() {
         return Ok(());
     }
@@ -1290,11 +1291,15 @@ fn append_route(
     std::fs::write(path, format!("{doc}{text}")).map_err(|e| format!("{}: {e}", path.display()))
 }
 
-fn route_text(header: &str, result: &agentee_core::route::Drawn) -> String {
+fn route_text(
+    header: &str,
+    nets: &[agentee_core::layout::LayoutNet],
+    result: &agentee_core::route::Drawn,
+) -> String {
     if result.tracks.is_empty() && result.vias.is_empty() {
         return String::new();
     }
-    format!("\n# {header}\n{}", agentee_layout::routed_toml(result))
+    format!("\n# {header}\n{}", agentee_layout::routed_toml(nets, result))
 }
 
 pub fn tune(
@@ -1848,7 +1853,7 @@ pub fn testpoints(root: &Path, name: &str, o: &TestpointOptions) -> Result<Value
         let r = agentee_layout::autoroute::route(&layout, board, &opts)?;
         (r.connections, r.routed, r.into_drawn())
     };
-    append_route(&path, "agentee testpoints routes", &routed)?;
+    append_route(&path, "agentee testpoints routes", &layout.nets, &routed)?;
 
     let mut labels: std::collections::BTreeMap<String, Value> = Default::default();
     let mut sheets_changed = false;

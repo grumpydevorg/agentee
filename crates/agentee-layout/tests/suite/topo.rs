@@ -104,7 +104,7 @@ fn route(phases: &str) -> Routed {
             .iter()
             .flat_map(|p| p.notes.iter().chain(&p.failed).map(|n| format!("{}: {n}", p.phase)))
             .collect(),
-        topo: r.topo.as_ref().map(|t| (t.routed, t.connections)),
+        topo: r.topo.as_ref().map(|t| (t.plan.routed, t.plan.connections)),
     }
 }
 
