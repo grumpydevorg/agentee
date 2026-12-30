@@ -22,6 +22,8 @@ All notable changes to agentee are listed here. The format follows
 - `layout` lists the connections it left open, naming the pads.
 - `route` and `layout` no longer leave a small pad open because a track of another net lies across
   its only way out; that track moves.
+- `testplan --measured` no longer passes a reading of `nan`, or one that is over its limit by less
+  than the rounding. A value that is no finite number is an error.
 
 ## [0.6.0] - 2026-12-28
 
