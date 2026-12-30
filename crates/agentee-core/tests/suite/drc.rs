@@ -549,3 +549,28 @@ fn a_via_that_joins_one_layer_is_dangling() {
     assert!(d.iter().any(|m| m.contains("on 1 layer")), "{d:?}");
     assert!(d.iter().any(|m| m.contains("on 0 layer")), "{d:?}");
 }
+
+#[test]
+fn a_via_name_the_board_does_not_have_is_an_error() {
+    let nets = "\n[[nets]]\nname = \"A\"\npins = [\"R1.1\"]\n\n[[nets]]\nname = \"B\"\npins = [\"R1.2\"]\n";
+    let errors = |via: &str| -> Vec<String> {
+        let pcb = format!(
+            "[[footprints]]\nref = \"R1\"\nat = [15, 10]\n\
+             [[vias]]\nnet = \"A\"\nat = [5, 5]\nvia = \"{via}\"\n\
+             [[stitching]]\nnet = \"B\"\nvia = \"{via}\"\npitch = \"5mm\"\n\
+             [[footprints]]\nref = \"R2\"\nat = [20, 10]\n\
+             [[fanouts]]\nref = \"R*\"\nvia = [\"std\", \"{via}\"]\n\
+             [[fanouts]]\nref = \"R1\"\nvia = \"{via}\"\nskip = [\"1\", \"2\"]\n"
+        );
+        let p = project(&[("R1", "R"), ("R2", "R")], nets, &pcb);
+        let bad = p.layouts[0].diags.iter().filter(|d| d.severity == Severity::Error);
+        bad.filter(|d| d.message.contains("has no via")).map(|d| d.to_string()).collect()
+    };
+    assert_eq!(errors("std"), [""; 0]);
+    let bad = errors("sdt");
+    for at in ["vias[0]", "stitching[0]", "fanouts[0]", "fanouts[1]"] {
+        let found = bad.iter().filter(|e| e.contains(at)).count();
+        assert_eq!(found, 1, "{at}: {bad:?}");
+    }
+    assert!(bad.iter().all(|e| e.contains("no via `sdt`; it has std")), "{bad:?}");
+}

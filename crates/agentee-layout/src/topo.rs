@@ -689,7 +689,7 @@ impl Phase for Topo {
             if allowed.is_empty() {
                 continue;
             }
-            let via = b.via_for(None, class, &[]);
+            let via = b.via_for(None, class, &[]).ok();
             conns.push(Conn {
                 net: n,
                 a,

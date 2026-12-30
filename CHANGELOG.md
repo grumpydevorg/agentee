@@ -22,6 +22,9 @@ All notable changes to agentee are listed here. The format follows
 - `layout` lists the connections it left open, naming the pads.
 - `route` and `layout` no longer leave a small pad open because a track of another net lies across
   its only way out; that track moves.
+- `check` reports a `via` name in `[[vias]]`, `[[fanouts]]` or `[[stitching]]` that the board does not
+  have. It took the first via of the board without a word. A `[[vias]]` entry with an empty name, as
+  `layout` has written, now gets the via of its net class.
 
 ## [0.6.0] - 2026-12-28
 
