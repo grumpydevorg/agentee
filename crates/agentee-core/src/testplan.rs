@@ -6,7 +6,7 @@ use crate::logic::{Check, Level};
 use crate::project::Project;
 use crate::schematic::{PinRef, Schematic};
 use crate::sim::SimKind;
-use crate::symbol::PinType;
+use crate::symbol::{Levels, PinType, Threshold};
 use crate::testpoint::{is_rail, rail_volts};
 use crate::units::Percent;
 use serde::{Deserialize, Serialize};
@@ -211,6 +211,11 @@ pub struct Logic {
     pub vih: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vil: Option<f64>,
+    /// The voltages every receiving pin stands, as far as the symbols state them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max: Option<f64>,
     pub basis: String,
 }
 
@@ -254,6 +259,12 @@ impl Logic {
             parts.push(format!("high >= {v} V"));
         } else if let Some(v) = self.vil {
             parts.push(format!("low <= {v} V"));
+        }
+        if let Some(v) = self.min {
+            parts.push(format!("never below {v} V"));
+        }
+        if let Some(v) = self.max {
+            parts.push(format!("never above {v} V"));
         }
         parts.join("; ")
     }
@@ -759,12 +770,12 @@ impl<'a> Builder<'a> {
         let p = &self.sch.parts[r.part];
         Some((
             Reading {
-                unit: "A".into(),
+                unit: "V".into(),
                 nominal: None,
                 min: 0.0,
-                max: round(class_current),
+                max: round(class_current * r.ohms),
                 basis: format!(
-                    "I = V / R across {} {} ({}); {} V per A; upper bound is the net class current rating",
+                    "V = I * R across {} {} ({}); {} V per A; upper bound is the net class current rating, {class_current} A",
                     p.reference,
                     p.value,
                     self.sch.nets[r.other].name,
@@ -874,7 +885,7 @@ impl<'a> Builder<'a> {
         }
         if let Some((reading, sources, measure, order)) = self.sense(net) {
             row.role = "current sense".into();
-            row.measure = format!("DC voltage across the shunt, {measure}; read current as V / R");
+            row.measure = format!("DC voltage across the shunt, {measure}");
             row.expect = Expect::Reading(reading);
             row.source = sources;
             row.conditions = vec!["load running at its expected current".into()];
@@ -1146,21 +1157,32 @@ impl<'a> Builder<'a> {
         self.net_volts(net).map(|v| v.nominal)
     }
 
-    fn thresholds(&self, net: usize) -> (Option<f64>, Option<f64>) {
-        let mut vih: Option<f64> = None;
-        let mut vil: Option<f64> = None;
-        for r in &self.sch.nets[net].pins {
-            let pin = &self.sch.parts[r.part].symbol.pins[r.pin];
-            let Some(levels) = &pin.levels else { continue };
-            let Some(supply) = self.supply_volts(r.part, &levels.supply) else { continue };
-            if let Some(t) = levels.vih {
-                vih = Some(vih.map_or(t.at(supply), |v| v.max(t.at(supply))));
-            }
-            if let Some(t) = levels.vil {
-                vil = Some(vil.map_or(t.at(supply), |v| v.min(t.at(supply))));
-            }
+    /// What suits every receiving pin of the net, with no states and no idle level yet.
+    fn receivers(&self, net: usize) -> Logic {
+        let levels: Vec<_> = self.sch.nets[net]
+            .pins
+            .iter()
+            .filter_map(|r| {
+                let levels = self.sch.parts[r.part].symbol.pins[r.pin].levels.as_ref()?;
+                Some((levels, self.supply_volts(r.part, &levels.supply)?))
+            })
+            .collect();
+        let highest = |of: fn(&Levels) -> Option<Threshold>| {
+            levels.iter().filter_map(|(l, v)| Some(of(l)?.at(*v))).reduce(f64::max).map(round)
+        };
+        let lowest = |of: fn(&Levels) -> Option<Threshold>| {
+            levels.iter().filter_map(|(l, v)| Some(of(l)?.at(*v))).reduce(f64::min).map(round)
+        };
+        Logic {
+            states: Vec::new(),
+            idle: None,
+            idle_volts: None,
+            vih: highest(|l| l.vih),
+            vil: lowest(|l| l.vil),
+            min: highest(|l| l.min),
+            max: lowest(|l| l.max),
+            basis: String::new(),
         }
-        (vih.map(round), vil.map(round))
     }
 
     fn firmware_pins(&self, net: usize) -> Vec<String> {
@@ -1256,22 +1278,18 @@ impl<'a> Builder<'a> {
         let (states, mut sources) = self.sim_states(net);
         let pull = self.pull(net);
         let pins = self.firmware_pins(net);
-        let (vih, vil) = self.thresholds(net);
+        let receivers = self.receivers(net);
         if states.is_empty() && pull.is_none() {
             if pins.is_empty() {
                 return false;
             }
-            if vih.is_some() && vil.is_some() {
+            if receivers.thresholds().is_some() {
                 row.order = 90;
                 row.measure = "logic level".into();
                 row.expect = Expect::Logic(Logic {
-                    states,
-                    idle: None,
-                    idle_volts: None,
-                    vih,
-                    vil,
                     basis: "level is set by firmware; thresholds from the receiving pins' levels"
                         .into(),
+                    ..receivers
                 });
                 row.reason = Some(format!("pins: {}", pins.join(", ")));
                 row.conditions.push("firmware state decides the level".into());
@@ -1316,6 +1334,7 @@ impl<'a> Builder<'a> {
             basis.push(format!("{} simulated level(s)", states.len()));
             row.conditions.push("stimulus as in the logic simulation".into());
         }
+        let Logic { vih, vil, .. } = receivers;
         if vih.is_some() || vil.is_some() {
             basis.push("thresholds from the receiving pins' levels".into());
             sources.push(Source {
@@ -1331,7 +1350,7 @@ impl<'a> Builder<'a> {
         row.order = 90;
         row.measure = "logic level".into();
         row.expect =
-            Expect::Logic(Logic { states, idle, idle_volts, vih, vil, basis: basis.join("; ") });
+            Expect::Logic(Logic { states, idle, idle_volts, basis: basis.join("; "), ..receivers });
         row.source = sources;
         true
     }
@@ -1650,12 +1669,11 @@ impl Plan {
                     x.min.to_string(),
                     x.max.to_string(),
                 ),
-                Expect::Logic(l) => match l.thresholds() {
-                    Some((vil, vih)) => {
-                        ("V".into(), String::new(), vil.to_string(), vih.to_string())
-                    }
-                    None => Default::default(),
-                },
+                // The band between the thresholds is in `expect`: it is forbidden, not allowed.
+                Expect::Logic(l) => {
+                    let volts = |v: Option<f64>| v.map(|v| v.to_string()).unwrap_or_default();
+                    ("V".into(), String::new(), volts(l.min), volts(l.max))
+                }
                 Expect::Unknown(_) => Default::default(),
             };
             let (x, y, side) = match &r.location {
@@ -1760,14 +1778,16 @@ pub enum Verdict {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Limits {
     Range { unit: String, min: f64, max: f64 },
-    Levels { vil: f64, vih: f64 },
+    Levels { vil: f64, vih: f64, min: Option<f64>, max: Option<f64> },
 }
 
 impl Limits {
     pub fn allow(&self, v: f64) -> bool {
         match *self {
             Limits::Range { min, max, .. } => v >= min && v <= max,
-            Limits::Levels { vil, vih } => v <= vil || v >= vih,
+            Limits::Levels { vil, vih, min, max } => {
+                min.is_none_or(|m| v >= m) && max.is_none_or(|m| v <= m) && (v <= vil || v >= vih)
+            }
         }
     }
 
@@ -1776,7 +1796,9 @@ impl Limits {
             _ if self.allow(v) => 0.0,
             Limits::Range { min, .. } if v < min => v - min,
             Limits::Range { max, .. } => v - max,
-            Limits::Levels { vil, vih } if vih - v <= v - vil => v - vih,
+            Limits::Levels { min: Some(m), .. } if v < m => v - m,
+            Limits::Levels { max: Some(m), .. } if v > m => v - m,
+            Limits::Levels { vil, vih, .. } if vih - v <= v - vil => v - vih,
             Limits::Levels { vil, .. } => v - vil,
         }
     }
@@ -1792,11 +1814,17 @@ impl Limits {
                 distance(off),
                 if off > 0.0 { "above" } else { "below" },
             ),
-            Limits::Levels { vil, vih } if self.allow(v) => format!(
+            Limits::Levels { vil, vih, .. } if self.allow(v) => format!(
                 "{v} V reads {} (low <= {vil} V, high >= {vih} V)",
                 if v >= *vih { "high" } else { "low" },
             ),
-            Limits::Levels { vil, vih } => format!(
+            Limits::Levels { min: Some(m), .. } if v < *m => {
+                format!("{v} V is {} V below the {m} V the pins stand", distance(off))
+            }
+            Limits::Levels { max: Some(m), .. } if v > *m => {
+                format!("{v} V is {} V above the {m} V the pins stand", distance(off))
+            }
+            Limits::Levels { vil, vih, .. } => format!(
                 "{v} V is in the forbidden band between {vil} V and {vih} V, {} V from the nearest threshold",
                 distance(off)
             ),
@@ -1808,7 +1836,9 @@ impl Expect {
     pub fn limits(&self) -> Option<Limits> {
         match self {
             Expect::Unknown(_) => None,
-            Expect::Logic(l) => l.thresholds().map(|(vil, vih)| Limits::Levels { vil, vih }),
+            Expect::Logic(l) => {
+                l.thresholds().map(|(vil, vih)| Limits::Levels { vil, vih, min: l.min, max: l.max })
+            }
             Expect::Reading(x) => {
                 Some(Limits::Range { unit: x.unit.clone(), min: x.min, max: x.max })
             }

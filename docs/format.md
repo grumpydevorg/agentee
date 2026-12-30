@@ -911,9 +911,9 @@ accuracy = "1%"
 The test plan (`agentee-core` `testplan::build`) gives each `TP` pad one row: ground reads 0 V,
 a regulator rail reads its nominal with the worst corners of the accuracy and the divider
 resistors (`tolerance` field, 1% when missing and flagged `assumed`), a divider tap is solved from
-the rails it ties to, a net with a low value shunt and a netclass `current` gets a current range,
-and a net with no model gets `expect = "unknown"` with a reason, never a guess. The plan stores a
-hash of the netlist so a changed value makes it stale.
+the rails it ties to, a net with a low value shunt and a netclass `current` gets the range of the
+volts across the shunt, and a net with no model gets `expect = "unknown"` with a reason, never a
+guess. The plan stores a hash of the netlist so a changed value makes it stale.
 
 `agentee testplan NAME [--md|--csv]` (MCP `testplan`, `format` md or csv) builds the plan for the
 schematic NAME and writes `NAME.testplan.toml` beside it. `--md` prints a printable procedure
@@ -934,7 +934,8 @@ its frequency with `ppm` (or `stability`) from the part fields, 50 ppm flagged `
 with a probe loading caveat for crystals. An RF net takes its dB range from the FDTD result of a
 sim whose port is on that net (stale result flagged), with a note not to use a high impedance probe;
 with no result it is `unknown`. A digital net gets `[[expect]]` levels from a logic sim, the idle level from a
-single pull up or pull down, and V_IH/V_IL from the receiving pins' `levels`; with none of those it
+single pull up or pull down, and V_IH/V_IL and the `min` and `max` that all of them stand from the
+receiving pins' `levels` (`min` and `max` of the CSV are the latter); with none of those it
 reads `depends on firmware` and lists the pin names. The `[[unpowered]]` list holds resistance to
 ground for every rail with a pad (10 ohm short limit, assumed), continuity between pads on the
 same net, and the diode drop across a protection diode to ground (`vf` part field, else an assumed

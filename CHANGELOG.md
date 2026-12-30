@@ -30,8 +30,13 @@ All notable changes to agentee are listed here. The format follows
 - `testplan --measured` says whether the board `passed`, `FAILED` or is `incomplete`. It refuses two
   values for one test point and a plan older than the schematic. It exits 0 only when the board
   passed, so also 1 when it is incomplete.
+- `testplan` gives the limit of a current sense point in the volts across the shunt, not in amps.
+  In `--csv`, `min` and `max` of a logic level are what the pins stand, not the forbidden band. Write
+  a stored plan again to get both.
 
 ### Fixed
+- `testplan --measured` no longer passes a logic level above the `max` or below the `min` of a pin on
+  the net.
 - `edit sch add REF SYMBOL` works without a value, and new parts no longer land on top of large
   symbols. A batch error names its line.
 - `edit pcb` takes the only board and schematic as `check` does, and `board` and `schematic` can

@@ -162,7 +162,7 @@ fn changing_a_resistor_makes_the_plan_stale() {
 }
 
 #[test]
-fn a_sense_resistor_gives_a_current_range() {
+fn a_sense_resistor_gives_a_range_in_the_volts_it_is_measured_in() {
     let c = design(
         "sense",
         "10k",
@@ -186,8 +186,10 @@ fn a_sense_resistor_gives_a_current_range() {
     let plan = testplan::build(&p.schematics[0].item, None, p.boards.first().map(|b| &b.item));
     let r = reading(&plan, "TP5");
     assert_eq!(row(&plan, "TP5").role, "current sense");
-    assert_eq!((r.unit.as_str(), r.min, r.max), ("A", 0.0, 2.0), "{r:?}");
-    assert!(r.basis.contains("0.1"), "{}", r.basis);
+    assert_eq!((r.unit.as_str(), r.min, r.max), ("V", 0.0, 0.2), "{r:?}");
+    assert!(r.basis.contains("0.1") && r.basis.contains("2 A"), "{}", r.basis);
+    assert_eq!(verdict(&plan, "TP5", 0.15), Verdict::Pass);
+    assert_eq!(verdict(&plan, "TP5", 0.5), Verdict::Fail, "5 A in a class for 2 A");
     assert!(row(&plan, "TP5").measure.contains("shunt"));
 }
 
@@ -436,6 +438,46 @@ fn measure_compare_fails_a_logic_level_in_the_forbidden_band() {
 }
 
 #[test]
+fn measure_compare_fails_a_level_beyond_what_every_receiver_stands() {
+    let c = rich("cmp-stand", "");
+    let mcu = MCU
+        .replace(
+            "name = \"PA0\"\ntype = \"bidirectional\"",
+            "name = \"PA0\"\ntype = \"bidirectional\"\nlevels = { vih = \"1.8V\", vil = \"0.9V\", min = \"-0.5V\", max = \"3.6V\" }",
+        )
+        .replace(
+            "name = \"PA1\"\ntype = \"input\"",
+            "name = \"PA1\"\ntype = \"input\"\nlevels = { vih = \"2.0V\", vil = \"0.8V\", min = \"-0.3V\", max = \"5.5V\" }",
+        );
+    std::fs::write(c.dir.join("symbols/MCU.sym.toml"), mcu).unwrap();
+    let s = std::fs::read_to_string(c.dir.join("t.sch.toml"))
+        .unwrap()
+        .replace("pins = [\"U3.1\", \"TP7.1\"]", "pins = [\"TP7.1\"]")
+        .replace("pins = [\"U3.2\", \"TP12.1\"]", "pins = [\"U3.2\", \"U3.1\", \"TP12.1\"]");
+    std::fs::write(c.dir.join("t.sch.toml"), s).unwrap();
+    let p = plan(&c);
+    for (v, verdict, off, says) in [
+        (3.3, Verdict::Pass, 0.0, "reads high"),
+        (3.6, Verdict::Pass, 0.0, "reads high"),
+        (-0.3, Verdict::Pass, 0.0, "reads low"),
+        (5.0, Verdict::Fail, 1.4, "above the 3.6 V"),
+        (12.0, Verdict::Fail, 8.4, "above the 3.6 V"),
+        (-0.4, Verdict::Fail, -0.1, "below the -0.3 V"),
+        (1.9, Verdict::Fail, -0.1, "forbidden band"),
+    ] {
+        let c = p.compare(&measured(&[("TP12", v)]));
+        assert_eq!(verdict_in(&c, "TP12"), verdict, "{v}: {}", c.to_text());
+        assert!((off_by(&c, "TP12") - off).abs() < 1e-9, "{v}: {}", off_by(&c, "TP12"));
+        assert!(c.to_text().contains(says), "{v}: {}", c.to_text());
+    }
+    let again = Plan::parse(&p.to_toml().unwrap()).unwrap();
+    assert_eq!(row(&again, "TP12").expect, row(&p, "TP12").expect);
+    let csv = p.to_csv();
+    let line = csv.lines().find(|l| l.split(',').nth(1) == Some("TP12")).unwrap();
+    assert!(line.contains(",V,,-0.3,3.6,"), "{line}");
+}
+
+#[test]
 fn measure_compare_skips_a_firmware_row() {
     let p = plan(&rich("cmp-fw", ""));
     assert_eq!(row(&p, "TP7").expect, Expect::Unknown(FIRMWARE.into()));
@@ -465,11 +507,12 @@ fn markdown_lists_power_off_checks_before_power_up_and_renders_logic_rows() {
 }
 
 #[test]
-fn csv_gives_thresholds_only_when_the_logic_row_has_them() {
+fn csv_gives_a_logic_row_no_range_when_the_pins_state_none() {
     let p = thresholds_case("csv-th");
     let csv = p.to_csv();
     let line = |r: &str| csv.lines().find(|l| l.split(',').nth(1) == Some(r)).unwrap().to_string();
-    assert!(line("TP12").contains(",V,,0.8,2,"), "{}", line("TP12"));
+    assert!(line("TP12").contains(",V,,,,"), "{}", line("TP12"));
+    assert!(line("TP12").contains("high >= 2 V, low <= 0.8 V"), "{}", line("TP12"));
     assert!(line("TP7").contains(",,,,,depends on firmware"), "{}", line("TP7"));
 }
 
