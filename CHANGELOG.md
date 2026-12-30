@@ -122,6 +122,10 @@ All notable changes to agentee are listed here. The format follows
 - `testplan --measured` no longer passes a reading of `nan`, or one that is over its limit by less
   than the rounding. A value that is no finite number is an error.
 - `testplan --measured` no longer lets a blank row hide the reading before it, or reads `0,5` as 0.
+- `import board` keeps every net that has a pin or copper. It left out those with one pin or none, and
+  `check` then said their tracks and vias were on a net that is not in the schematic. KiCad's
+  `unconnected-...` nets stay out unless copper is drawn on them.
+- `import board` says how many tracks, vias and zones without a net it leaves out.
 
 ## [0.6.0] - 2026-12-28
 
