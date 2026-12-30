@@ -528,7 +528,16 @@ pub fn import_board(text: &str, project: Option<&str>, name: &str) -> Result<Boa
         stackup.insert("mask_color".into(), json!(c));
     }
 
-    let pro: Value = project.and_then(|p| serde_json::from_str(p).ok()).unwrap_or(Value::Null);
+    let pro: Value = match project {
+        Some(p) => serde_json::from_str(p).map_err(|e| format!("the KiCad project file: {e}"))?,
+        None => {
+            notes.push(
+                "there is no .kicad_pro beside the board, so its net classes and design rules are missing"
+                    .into(),
+            );
+            Value::Null
+        }
+    };
     let settings = &pro["net_settings"];
     let mut via_types: BTreeMap<(i64, i64), String> = BTreeMap::new();
     let mut via_name = |drill: f64, dia: f64| -> String {
@@ -769,13 +778,7 @@ pub fn import_board(text: &str, project: Option<&str>, name: &str) -> Result<Boa
         let spec = kicad_via(v, drill, size, &layers, &copper);
         let vname = match spec {
             None => via_name(drill, size),
-            Some(spec) => {
-                let n = spec["name"].as_str().unwrap_or_default().to_string();
-                if !typed.iter().any(|t| t["name"] == spec["name"]) {
-                    typed.push(spec);
-                }
-                n
-            }
+            Some(spec) => type_name(&mut typed, spec),
         };
         vias.push(json!({ "net": net, "at": pt(shift(at)), "via": vname }));
     }
@@ -1142,6 +1145,28 @@ fn kicad_backdrill(v: &Node, a: usize, b: usize, copper: &[String]) -> Option<(u
     })
 }
 
+/// The name of a via type in `types`, where it is added when no equal one is there. A type that
+/// differs only in something its name does not tell gets a number behind it.
+fn type_name(types: &mut Vec<Value>, mut spec: Value) -> String {
+    let base = spec["name"].as_str().unwrap_or_default().to_string();
+    let mut name = base.clone();
+    let mut k = 1;
+    loop {
+        match types.iter().find(|t| t["name"] == name) {
+            Some(t) if *t == spec => return name,
+            Some(_) => {
+                k += 1;
+                name = format!("{base}-{k}");
+                spec["name"] = json!(name);
+            }
+            None => {
+                types.push(spec);
+                return name;
+            }
+        }
+    }
+}
+
 fn kicad_via(
     v: &Node,
     drill: f64,
@@ -1380,6 +1405,53 @@ mod tests {
         let top = b.board.vias.iter().find(|v| v.name == "v0.3-0.6-bdF-In1").unwrap();
         assert_eq!(top.backdrill.as_ref().unwrap().to, "In1.Cu");
         assert_eq!(b.layout.vias.len(), 2);
+    }
+
+    #[test]
+    fn kicad_vias_with_another_backdrill_size_stay_two_types() {
+        let via = |x: u32, size: &str| {
+            format!(
+                "  (via (at {x} 3) (size 0.6) (drill 0.3) (backdrill (size {size}) (layers \"B.Cu\" \"In2.Cu\")) (layers \"F.Cu\" \"B.Cu\") (net 2))\n"
+            )
+        };
+        let text = BOARD
+            .replace(
+                "(2 \"B.Cu\" signal)",
+                "(4 \"In1.Cu\" signal) (6 \"In2.Cu\" signal) (2 \"B.Cu\" signal)",
+            )
+            .replacen(
+                "  (segment",
+                &format!(
+                    "{}{}{}{}  (segment",
+                    via(3, "0.5"),
+                    via(4, "0.7"),
+                    via(5, "0.7"),
+                    via(6, "0.5")
+                ),
+                1,
+            );
+        let b = import_board(&text, None, "t").unwrap();
+        let bored: Vec<f64> = b
+            .layout
+            .vias
+            .iter()
+            .map(|v| {
+                let ty = b.board.vias.iter().find(|t| Some(&t.name) == v.via.as_ref()).unwrap();
+                ty.backdrill.as_ref().unwrap().diameter.unwrap().to_mm()
+            })
+            .collect();
+        assert_eq!(bored, [0.5, 0.7, 0.7, 0.5]);
+        assert_eq!(b.board.vias.iter().filter(|t| t.backdrill.is_some()).count(), 2);
+    }
+
+    #[test]
+    fn a_kicad_project_that_does_not_read_stops_the_import() {
+        let e = import_board(BOARD, Some("{\"net_settings\": {"), "t").err().unwrap_or_default();
+        assert!(e.contains("KiCad project file"), "{e}");
+        let without = import_board(BOARD, None, "t").unwrap();
+        assert!(without.notes.iter().any(|n| n.contains("no .kicad_pro")), "{:?}", without.notes);
+        let with = import_board(BOARD, Some("{}"), "t").unwrap();
+        assert!(!with.notes.iter().any(|n| n.contains("no .kicad_pro")), "{:?}", with.notes);
     }
 
     #[test]

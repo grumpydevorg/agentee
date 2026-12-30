@@ -13,6 +13,9 @@ All notable changes to agentee are listed here. The format follows
 
 ### Fixed
 
+- `import board` stops when the `.kicad_pro` beside the board cannot be read, and says so when there is
+  none. It imported the board without its net classes and design rules.
+- `import board` keeps vias apart that differ only in the size of their backdrill.
 - `edit sch add REF SYMBOL` works without a value, and new parts no longer land on top of large
   symbols. A batch error names its line.
 - `edit pcb` takes the only board and schematic as `check` does, and `board` and `schematic` can
