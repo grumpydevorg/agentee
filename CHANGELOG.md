@@ -10,6 +10,8 @@ All notable changes to agentee are listed here. The format follows
 
 - `route` goes on up to four more times when at most eight connections are left over, and keeps the
   best result. Such a run takes longer.
+- `testplan --measured` says whether the board `passed`, `FAILED` or is `incomplete`. It refuses two
+  values for one test point and a plan older than the schematic.
 
 ### Fixed
 
@@ -24,6 +26,7 @@ All notable changes to agentee are listed here. The format follows
   its only way out; that track moves.
 - `testplan --measured` no longer passes a reading of `nan`, or one that is over its limit by less
   than the rounding. A value that is no finite number is an error.
+- `testplan --measured` no longer lets a blank row hide the reading before it, or reads `0,5` as 0.
 
 ## [0.6.0] - 2026-12-28
 

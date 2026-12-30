@@ -61,6 +61,8 @@ fn measured_compares_a_csv_with_the_plan_and_exits_nonzero_on_a_failure() {
     std::fs::write(&ok, "ref,measured\nTP1,\n").unwrap();
     let out = agentee(&dir, &["testplan", "praline", "--measured", "ok.csv"]);
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.lines().last().unwrap().starts_with("incomplete: 0 pass, 0 fail"), "{text}");
     assert!(csv.lines().count() > 1);
 
     let plan = std::fs::read_to_string(dir.join("praline.testplan.toml")).unwrap();
@@ -77,4 +79,12 @@ fn measured_compares_a_csv_with_the_plan_and_exits_nonzero_on_a_failure() {
     assert!(!out.status.success());
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(text.contains(&format!("FAIL {}", row.reference)) && text.contains("above"), "{text}");
+
+    let sch = dir.join("praline.sch.toml");
+    let src = std::fs::read_to_string(&sch).unwrap();
+    std::fs::write(&sch, src.replacen("value = \"", "value = \"changed", 1)).unwrap();
+    let out = agentee(&dir, &["testplan", "praline", "--measured", "ok.csv"]);
+    assert!(!out.status.success());
+    let text = String::from_utf8_lossy(&out.stderr);
+    assert!(text.contains("schematic changed"), "{text}");
 }

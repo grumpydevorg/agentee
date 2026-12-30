@@ -918,9 +918,14 @@ hash of the netlist so a changed value makes it stale.
 schematic NAME and writes `NAME.testplan.toml` beside it. `--md` prints a printable procedure
 (power off checks, then pads in bring-up order, a checkbox column and a blank column for the
 measured value), `--csv` a list for a production fixture; the one line summary (test points,
-unknown, assumed) goes to stderr. `agentee check` reports `testplan-missing` (info) when a
-top schematic has test points and no plan, and `testplan-stale` (info) when the netlist or a part
-value changed since the plan was written; both can be listed in the board's `[drc] disable`.
+unknown, assumed) goes to stderr. `--measured FILE` compares a filled in `--csv` with the plan. The
+board `passed` when every test point with a limit was measured and lies within it, it is `incomplete`
+when some were not measured, and `FAILED` (exit code 1) when one is out of its limits or is not in
+the plan. A test point takes one value, with a decimal point. A plan older than the schematic is
+refused. `agentee check` reports
+`testplan-missing` (info) when a top schematic has test points and no plan, and `testplan-stale`
+(info) when the netlist or a part value changed since the plan was written; both can be listed in
+the board's `[drc] disable`.
 Never edit an `expect` by hand to make a pad pass: fix the part table or datasheet, or measure a
 known good board, then regenerate.
 
