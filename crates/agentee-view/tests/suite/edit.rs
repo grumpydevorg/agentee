@@ -300,6 +300,21 @@ fn a_file_change_under_unsaved_edits_is_a_conflict() {
 }
 
 #[test]
+fn a_layout_that_would_not_open_is_not_saved() {
+    let dir = lna();
+    let mut h = Harness::new(&dir);
+    h.select();
+    let (before, project, ctx) = (h.file(), Project::load(&dir).unwrap(), h.ctx.clone());
+    h.ed_mut().engine_set(&ctx, &project, 0, "detail", "rounds", Some((-1).into()));
+    assert!(h.ed().text().contains("rounds = -1"), "the edit was not made");
+    assert!(h.ed_mut().save().is_err());
+    assert_eq!(h.file(), before);
+    h.ed_mut().engine_set(&ctx, &project, 0, "detail", "rounds", Some(5.into()));
+    h.ed_mut().save().unwrap();
+    assert!(h.file().contains("rounds = 5"));
+}
+
+#[test]
 fn dragging_a_fanout_via_takes_it_out_of_the_rule() {
     use agentee_core::geom::dist;
     use agentee_core::layout::ViaSource;

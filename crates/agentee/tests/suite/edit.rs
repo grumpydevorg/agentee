@@ -555,6 +555,12 @@ fn a_zone_outline_and_a_cutout_take_every_point_after_the_flag() {
     let (out, _, _) = run(&d, &["edit", "pcb", "t", "unkeepout", "13,11"]);
     assert!(out.contains("removed 1 keepouts"), "{out}");
     assert!(!sch(&d, "t.pcb.toml").contains("[[keepouts]]"));
+
+    let before = sch(&d, "t.pcb.toml");
+    let (out, err, ok) =
+        run(&d, &["edit", "pcb", "t", "via", "GND", "5,5", "--count", "-1", "--pitch", "1,0"]);
+    assert!(!ok && err.contains("would no longer open"), "{out}{err}");
+    assert_eq!(sch(&d, "t.pcb.toml"), before);
 }
 
 #[test]

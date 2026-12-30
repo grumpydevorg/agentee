@@ -298,6 +298,11 @@ impl Editor {
 
     pub fn save(&mut self) -> Result<(), String> {
         let text = self.doc.to_string();
+        agentee_core::project::opens(agentee_core::project::Kind::Layout, &text).map_err(
+            |why| {
+                format!("{} would no longer open: {why}; nothing is written", self.path.display())
+            },
+        )?;
         agentee_core::vfs::write(&self.path, &text)
             .map_err(|e| format!("{}: {e}", self.path.display()))?;
         self.disk = text;
