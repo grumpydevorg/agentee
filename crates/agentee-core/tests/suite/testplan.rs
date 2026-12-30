@@ -622,3 +622,41 @@ fn the_measured_csv_reads_the_ref_and_measured_columns() {
     assert!(testplan::parse_measured("ref,measured\nTP1,abc\n").is_err());
     assert!(testplan::parse_measured("ref,volts\n").is_err());
 }
+
+#[test]
+fn a_measured_value_that_is_no_finite_number_is_refused() {
+    for raw in ["nan", "NaN", "-nan", "inf", "-inf", "infinity", "1e999"] {
+        let e = testplan::parse_measured(&format!("ref,measured\nTP1,{raw}\n")).unwrap_err();
+        assert!(e.contains(raw) && e.contains("TP1"), "{e}");
+    }
+}
+
+#[test]
+fn a_reading_passes_only_from_the_lower_to_the_upper_limit() {
+    let plan = bench_plan();
+    let r = reading(&plan, "TP1");
+    let of = |v: f64| {
+        let c = plan.compare(&measured(&[("TP1", v)]));
+        let row = c.rows.iter().find(|r| r.reference == "TP1").unwrap();
+        (row.verdict.clone(), c.to_text())
+    };
+    assert_eq!(of(r.min).0, Verdict::Pass);
+    assert_eq!(of(r.max).0, Verdict::Pass);
+    let (over, text) = of(r.max + 1e-7);
+    assert_eq!(over, Verdict::Fail);
+    assert!(text.contains("above") && !text.contains(" is 0 V"), "{text}");
+    let (under, text) = of(r.min - 1e-7);
+    assert_eq!(under, Verdict::Fail);
+    assert!(text.contains("below") && !text.contains(" is 0 V"), "{text}");
+    assert_eq!(of(f64::NAN).0, Verdict::Fail);
+}
+
+#[test]
+fn a_limit_that_is_no_number_does_not_pass() {
+    let mut plan = bench_plan();
+    let row = plan.rows.iter_mut().find(|r| r.reference == "TP1").unwrap();
+    let Expect::Reading(r) = &mut row.expect else { panic!("{row:?}") };
+    r.max = f64::NAN;
+    let plan = Plan::parse(&plan.to_toml().unwrap()).unwrap();
+    assert_eq!(verdict(&plan, "TP1", Some(3.3)).0, Verdict::Fail);
+}

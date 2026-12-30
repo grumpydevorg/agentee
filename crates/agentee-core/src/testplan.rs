@@ -1821,7 +1821,7 @@ impl Comparison {
                     m,
                     r.min,
                     r.max,
-                    round(r.off_by.abs())
+                    distance(r.off_by)
                 ),
                 (Verdict::Pass, Some(m)) => {
                     format!(
@@ -1835,7 +1835,7 @@ impl Comparison {
                     r.net,
                     m,
                     r.unit,
-                    round(r.off_by.abs()),
+                    distance(r.off_by),
                     r.unit,
                     if r.off_by > 0.0 { "above" } else { "below" },
                     r.min,
@@ -1858,6 +1858,11 @@ impl Comparison {
         out += &format!("{}\n", self.summary());
         out
     }
+}
+
+fn distance(v: f64) -> String {
+    let v = v.abs();
+    if v > 0.0 && round(v) == 0.0 { format!("{v:.0e}") } else { round(v).to_string() }
 }
 
 fn split_csv_line(line: &str) -> Vec<String> {
@@ -1895,14 +1900,14 @@ pub fn parse_measured(csv: &str) -> Result<Vec<(String, Option<f64>)>, String> {
             continue;
         }
         let raw = cells.get(m).map(|c| c.trim()).unwrap_or_default();
-        let value =
-            if raw.is_empty() {
-                None
-            } else {
-                Some(raw.parse::<f64>().map_err(|_| {
-                    format!("line {}: `{raw}` for {reference} is not a number", i + 2)
-                })?)
-            };
+        let value = if raw.is_empty() {
+            None
+        } else {
+            let number = raw.parse::<f64>().ok().filter(|v| v.is_finite());
+            Some(number.ok_or_else(|| {
+                format!("line {}: `{raw}` for {reference} is not a number", i + 2)
+            })?)
+        };
         out.push((reference.to_string(), value));
     }
     Ok(out)
@@ -1949,11 +1954,7 @@ impl Plan {
                             c.level = Some(level.into());
                             c.verdict = verdict;
                             if c.verdict == Verdict::Fail {
-                                c.off_by = if vih - m <= m - vil {
-                                    round(m - vih)
-                                } else {
-                                    round(m - vil)
-                                };
+                                c.off_by = if vih - m <= m - vil { m - vih } else { m - vil };
                             }
                         }
                     },
@@ -1969,14 +1970,12 @@ impl Plan {
                         c.min = x.min;
                         c.max = x.max;
                         c.from_nominal = x.nominal.map(|n| round(m - n));
-                        c.off_by = if m < x.min {
-                            round(m - x.min)
-                        } else if m > x.max {
-                            round(m - x.max)
+                        if m >= x.min && m <= x.max {
+                            c.verdict = Verdict::Pass;
                         } else {
-                            0.0
-                        };
-                        c.verdict = if c.off_by == 0.0 { Verdict::Pass } else { Verdict::Fail };
+                            c.verdict = Verdict::Fail;
+                            c.off_by = if m < x.min { m - x.min } else { m - x.max };
+                        }
                     }
                 }
                 c
