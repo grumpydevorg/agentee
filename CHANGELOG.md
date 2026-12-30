@@ -87,6 +87,8 @@ All notable changes to agentee are listed here. The format follows
 - `layout` keeps the vias of the route that name no `via`, and all of a `count`, when it does not
   route anew. It took them out and routed those connections again without a word.
 - `layout` says so when routing anew deletes the old route of a net that the schematic no longer has.
+- `agentee view`: taking a via out of the middle of a row no longer makes the next edit hit another
+  via.
 
 ## [0.6.0] - 2026-12-28
 
