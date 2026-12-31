@@ -477,6 +477,62 @@ fn pads_keep_off_the_edge_unless_marked() {
     assert!(hits(&p, "pad-to-edge").is_empty() && hits(&p, "edge-pad-reach").is_empty());
 }
 
+/// The round end of its clearance is then right beside the middle of the pour.
+#[test]
+fn a_pour_stays_where_a_track_ends_near_its_middle() {
+    let zone = "\n[[zones]]\nnet = \"A\"\nlayers = [\"F.Cu\"]\n\
+                outline = [[10, 5], [20, 5], [20, 15], [10, 15]]\n";
+    for end in [15.26, 15.27, 15.28, 15.5] {
+        let track = format!(
+            "\n[[tracks]]\nnet = \"B\"\nlayer = \"F.Cu\"\nwidth = 0.2\npoints = [[25, 10], [{end}, 10]]\n"
+        );
+        let pcb = track + zone;
+        let parts = &[("R1", "TWO", [12.0, 7.0])];
+        let p = load(&Fixture { pcb: &pcb, parts, ..Default::default() });
+        let rings = &p.layouts[0].item.zones[0].rings;
+        let area: f64 = rings.iter().map(|r| agentee_core::geom::signed_area(r)).sum();
+        assert!(area > 90.0, "{area} mm2 of 100 with a track that ends at {end}");
+        assert!(hits(&p, "zone-clearance").is_empty());
+    }
+}
+
+#[test]
+fn a_pour_that_reaches_nothing_of_its_net_is_removed() {
+    let zone = "\n[[zones]]\nnet = \"A\"\nlayers = [\"F.Cu\"]\n\
+                outline = [[10, 5], [20, 5], [20, 15], [10, 15]]\n";
+    let p = load(&Fixture { pcb: zone, ..Default::default() });
+    assert!(p.layouts[0].item.zones[0].rings.is_empty());
+    let found = hits(&p, "zone-islands");
+    assert!(found.len() == 1 && found[0].1.starts_with("1 copper islands on F.Cu"), "{found:?}");
+}
+
+/// The outline of a pad on the back goes round the other way, and one that somebody drew can too. Pieces made inside
+/// reach nothing of their net, so they are counted as removed.
+#[test]
+fn no_piece_of_a_pour_is_made_inside_a_pad_of_another_net_or_a_cutout() {
+    let zone = "\n[[zones]]\nnet = \"A\"\nlayers = [\"F.Cu\", \"B.Cu\"]\nmin_width = 0.1\n";
+    let removed = |f: &Fixture, layer: &str| {
+        let found = hits(&load(f), "zone-islands");
+        found.into_iter().any(|(_, m)| m.contains(&format!("islands on {layer}")))
+    };
+    let pads = TWO_PADS.replace("[1.0, 1.0]", "[1.8, 1.8]");
+    let footprints = &[("TWO", pads.as_str())];
+    for (side, layer) in [("top", "F.Cu"), ("bottom", "B.Cu")] {
+        let pcb = format!("side = \"{side}\"\n{zone}");
+        let f = Fixture { footprints, pcb: &pcb, ..Default::default() };
+        assert!(!removed(&f, layer), "a pad on the {side}");
+    }
+    for points in ["[[5, 4], [7, 4], [7, 6], [5, 6]]", "[[5, 6], [7, 6], [7, 4], [5, 4]]"] {
+        // Across the clearance of R1.2.
+        let pcb = format!("{zone}\n[[cutouts]]\nlayers = [\"F.Cu\"]\npoints = {points}\n");
+        assert!(!removed(&Fixture { pcb: &pcb, ..Default::default() }, "F.Cu"), "cutout {points}");
+        let points = points.replace('5', "15").replace('7', "17");
+        let board = format!("[[outline.cutouts]]\npoints = {points}\n");
+        let f = Fixture { board: &board, pcb: zone, ..Default::default() };
+        assert!(!removed(&f, "F.Cu"), "board cutout {points}");
+    }
+}
+
 #[test]
 fn a_pad_on_a_thin_neck_of_its_pour_is_starved() {
     let zone = r#"
