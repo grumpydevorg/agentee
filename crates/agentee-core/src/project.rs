@@ -665,6 +665,13 @@ impl Project {
             self.schematics.iter().filter(|s| s.item.parent.is_none()).collect();
         let sch = match &file.schematic {
             Some(n) => self.schematics.iter().find(|s| &s.name == n),
+            None if self.has_unopened(Kind::Schematic) => {
+                d.error(
+                    "schematic",
+                    "a schematic file does not open, so it is not known which one is meant: fix it, or name one with `schematic`",
+                );
+                return None;
+            }
             None => match tops.as_slice() {
                 [one] => Some(*one),
                 _ => None,
@@ -936,6 +943,13 @@ impl Project {
                 }
                 b
             }
+            None if self.has_unopened(Kind::Board) => {
+                d.error(
+                    "board",
+                    "a board file does not open, so it is not known which board is meant: fix it, or name one with `board`",
+                );
+                None
+            }
             None => match self.boards.as_slice() {
                 [one] => Some(&one.item),
                 [] => {
@@ -956,6 +970,7 @@ impl Project {
     pub fn pick_schematic(&self, name: Option<&str>, d: &mut Diags) -> Option<&Schematic> {
         let found = match name {
             Some(n) => self.schematics.iter().find(|b| b.name == n).map(|b| &b.item),
+            None if self.has_unopened(Kind::Schematic) => None,
             None => match self.schematics.as_slice() {
                 [one] => Some(&one.item),
                 _ => None,
@@ -965,6 +980,11 @@ impl Project {
             d.error("schematic", "name the schematic this layout places with `schematic`");
         }
         found
+    }
+
+    /// Whether a file of this kind does not open. The one that does is then not the only one.
+    fn has_unopened(&self, kind: Kind) -> bool {
+        self.failures.iter().any(|f| f.file.as_deref().and_then(Kind::of) == Some(kind))
     }
 
     fn fail(&mut self, path: &Path, at: &str, message: String) {

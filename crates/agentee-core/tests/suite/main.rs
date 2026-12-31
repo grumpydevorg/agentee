@@ -18,4 +18,5 @@ mod rules;
 mod testplan;
 mod testpoints;
 mod under_tht;
+mod unopened;
 mod voltage;
