@@ -496,6 +496,53 @@ fn a_pour_stays_where_a_track_ends_near_its_middle() {
     }
 }
 
+/// Between the clearances of two tracks it is less than 5 cells of 0.02 mm wide, and still more than `min_width`. The
+/// pad is thin, so that all of the pour is this strip.
+#[test]
+fn a_strip_of_a_pour_between_two_tracks_stays_when_it_is_wide_enough() {
+    let pads = TWO_PADS.replace("[1.0, 1.0]", "[1.0, 0.05]");
+    let area = |strip: f64| {
+        let mut pcb = String::new();
+        for side in [-1.0, 1.0] {
+            // Half of the strip, the clearance and half of the track.
+            let y = 5.0 + side * (strip / 2.0 + 0.15 + 0.1);
+            pcb += &format!(
+                "\n[[tracks]]\nnet = \"B\"\nlayer = \"F.Cu\"\nwidth = 0.2\npoints = [[0.4, {y}], [4.2, {y}]]\n"
+            );
+        }
+        pcb += "\n[[zones]]\nnet = \"A\"\nlayers = [\"F.Cu\"]\nmin_width = 0.06\nmin_island_area = 0\n\
+                outline = [[0.5, 4.8], [4, 4.8], [4, 5.2], [0.5, 5.2]]\n";
+        let footprints = &[("TWO", pads.as_str())];
+        let p = load(&Fixture { footprints, pcb: &pcb, ..Default::default() });
+        assert!(hits(&p, "short").is_empty() && hits(&p, "clearance").is_empty());
+        let rings = &p.layouts[0].item.zones[0].rings;
+        rings.iter().map(|r| agentee_core::geom::signed_area(r)).sum::<f64>()
+    };
+    for strip in [0.07, 0.08] {
+        // The clearances are rounded up by a few micrometres.
+        let (area, want) = (area(strip), strip * 3.5);
+        assert!(area > want - 0.02 && area < want, "{area} mm2 of {want}, {strip} mm wide");
+    }
+    assert!(area(0.055) < 0.01, "narrower than `min_width`");
+}
+
+/// The left side of R1.1 is at 3.5.
+#[test]
+fn a_pour_that_only_touches_the_edge_of_a_pad_is_joined_to_it() {
+    let removed = |right: f64| {
+        let zone = format!(
+            "\n[[zones]]\nnet = \"A\"\nlayers = [\"F.Cu\"]\n\
+             outline = [[1, 2], [{right}, 2], [{right}, 8], [1, 8]]\n"
+        );
+        let p = load(&Fixture { pcb: &zone, ..Default::default() });
+        let is_gone = p.layouts[0].item.zones[0].rings.is_empty();
+        assert_eq!(is_gone, !hits(&p, "zone-islands").is_empty(), "at {right}");
+        is_gone
+    };
+    assert!(!removed(3.5), "it touches the pad");
+    assert!(removed(3.45), "it does not reach it");
+}
+
 #[test]
 fn a_pour_that_reaches_nothing_of_its_net_is_removed() {
     let zone = "\n[[zones]]\nnet = \"A\"\nlayers = [\"F.Cu\"]\n\
