@@ -8,6 +8,8 @@ All notable changes to agentee are listed here. The format follows
 
 ### Fixed
 
+- `fab` keeps a piece of a pour that lies in a hole of the same pour, and copper of one zone where another of its
+  net has a hole. It was missing from the Gerber file, while `check` counted it as there.
 - Zone fills cached in `~/.cache/agentee/fills` by a different build of the fill code are no longer
   reused. `AGENTEE_FILL_CACHE` moves the cache.
 - `view` works at phone width: the header and toolbars wrap, the details column sits below the

@@ -36,39 +36,20 @@ fn copper_function(i: usize, n: usize) -> String {
     format!("Copper,L{},{side}", i + 1)
 }
 
-type Rings = Vec<Vec<P>>;
-type Filled = (Rings, Rings);
 type BomKey = (String, String, String, String);
 
 fn copper(layout: &Layout, layer: &str, function: &str) -> Gerber {
     let mut g = Gerber::new(function);
-    let mut zones: Vec<Filled> = Vec::new();
-    for z in layout.zones.iter().filter(|z| z.layer == layer) {
-        let (outer, holes): (Vec<_>, Vec<_>) =
-            z.rings.iter().cloned().partition(|r| agentee_core::contour::area(r) > 0.0);
-        zones.push((outer, holes));
-    }
-    let depth = |k: usize| {
-        let Some(p) = zones[k].0.first().and_then(|r| r.first()) else { return 0 };
-        zones
-            .iter()
-            .enumerate()
-            .filter(|(j, z)| {
-                *j != k && z.1.iter().any(|h| agentee_core::geom::point_in_polygon(*p, h))
-            })
-            .count()
-    };
-    let mut order: Vec<usize> = (0..zones.len()).collect();
-    order.sort_by_key(|k| depth(*k));
-    for k in order {
+    // A piece in a hole of another is smaller than what is round it, so it is drawn after that hole has taken
+    // its copper away.
+    let mut pieces = layout.poured(layer);
+    let area = |piece: &[Vec<P>]| agentee_core::contour::area(&piece[0]).abs();
+    pieces.sort_by(|a, b| area(b).total_cmp(&area(a)));
+    for piece in &pieces {
         g.polarity(true);
-        for r in &zones[k].0 {
-            g.region(r);
-        }
+        g.region(&piece[0]);
         g.polarity(false);
-        for r in &zones[k].1 {
-            g.region(r);
-        }
+        piece[1..].iter().for_each(|hole| g.region(hole));
     }
     g.polarity(true);
     for t in layout.tracks.iter().filter(|t| t.layer == layer) {
