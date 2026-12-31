@@ -206,6 +206,13 @@ pub struct Geometry {
     pub sims: Vec<SimFile>,
 }
 
+/// What to say when a file of a kind did not load and another names none of that kind.
+fn unclear(what: &str) -> String {
+    format!(
+        "a {what} file did not load, so it is not known which {what} is meant: fix it, or name one with `{what}`"
+    )
+}
+
 impl Project {
     pub fn load(path: &Path) -> std::io::Result<Project> {
         Self::load_kinds(path, |_| true)
@@ -391,6 +398,11 @@ impl Project {
             };
             let layout = match &own {
                 Some(n) => p.layouts.iter().find(|l| &l.name == n),
+                None if p.has_unopened(Kind::Layout) => {
+                    d.error("layout", unclear("layout"));
+                    p.failures.extend(tag(d, &f));
+                    continue;
+                }
                 None => p.layouts.first().filter(|_| p.layouts.len() == 1),
             };
             let Some(layout) = layout else {
@@ -666,10 +678,7 @@ impl Project {
         let sch = match &file.schematic {
             Some(n) => self.schematics.iter().find(|s| &s.name == n),
             None if self.has_unopened(Kind::Schematic) => {
-                d.error(
-                    "schematic",
-                    "a schematic file does not open, so it is not known which one is meant: fix it, or name one with `schematic`",
-                );
+                d.error("schematic", unclear("schematic"));
                 return None;
             }
             None => match tops.as_slice() {
@@ -944,10 +953,7 @@ impl Project {
                 b
             }
             None if self.has_unopened(Kind::Board) => {
-                d.error(
-                    "board",
-                    "a board file does not open, so it is not known which board is meant: fix it, or name one with `board`",
-                );
+                d.error("board", unclear("board"));
                 None
             }
             None => match self.boards.as_slice() {
@@ -970,7 +976,10 @@ impl Project {
     pub fn pick_schematic(&self, name: Option<&str>, d: &mut Diags) -> Option<&Schematic> {
         let found = match name {
             Some(n) => self.schematics.iter().find(|b| b.name == n).map(|b| &b.item),
-            None if self.has_unopened(Kind::Schematic) => None,
+            None if self.has_unopened(Kind::Schematic) => {
+                d.error("schematic", unclear("schematic"));
+                return None;
+            }
             None => match self.schematics.as_slice() {
                 [one] => Some(&one.item),
                 _ => None,
@@ -982,7 +991,8 @@ impl Project {
         found
     }
 
-    /// Whether a file of this kind does not open. The one that does is then not the only one.
+    /// Whether a file of this kind did not load. The one that did is then not the only one. A layout that opens does
+    /// not load either when its board or schematic is not known.
     fn has_unopened(&self, kind: Kind) -> bool {
         self.failures.iter().any(|f| f.file.as_deref().and_then(Kind::of) == Some(kind))
     }

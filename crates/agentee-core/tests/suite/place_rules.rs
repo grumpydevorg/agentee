@@ -1,3 +1,4 @@
+use crate::files::copy_dir;
 use agentee_core::Project;
 use agentee_core::layout::{LayoutFile, Placed};
 use agentee_core::place::{self, PlaceInput, PlaceOptions};
@@ -21,18 +22,6 @@ fn seeds() -> std::ops::RangeInclusive<u64> {
 
 fn fixture(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data").join(name)
-}
-
-fn copy_dir(from: &Path, to: &Path) {
-    std::fs::create_dir_all(to).unwrap();
-    for e in std::fs::read_dir(from).unwrap() {
-        let e = e.unwrap();
-        if e.file_type().unwrap().is_dir() {
-            copy_dir(&e.path(), &to.join(e.file_name()));
-        } else {
-            std::fs::copy(e.path(), to.join(e.file_name())).unwrap();
-        }
-    }
 }
 
 struct Laid {

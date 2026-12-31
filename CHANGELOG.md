@@ -9,7 +9,7 @@ All notable changes to agentee are listed here. The format follows
 ### Fixed
 
 - A layout that names no board no longer lands on another one when its own board file does not open. The same
-  holds for the schematic of a layout or a simulation.
+  holds for the schematic of a layout or a simulation, and for the layout of a simulation.
 - Zone fills cached in `~/.cache/agentee/fills` by a different build of the fill code are no longer
   reused. `AGENTEE_FILL_CACHE` moves the cache.
 - `view` works at phone width: the header and toolbars wrap, the details column sits below the

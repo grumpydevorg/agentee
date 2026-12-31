@@ -4,6 +4,7 @@ mod default_class;
 mod dfm;
 mod drc;
 mod erc;
+mod files;
 mod footprint_rules;
 mod isolation;
 mod levels;
