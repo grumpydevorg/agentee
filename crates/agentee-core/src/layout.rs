@@ -775,8 +775,9 @@ pub struct SilkBox {
 }
 
 impl Layout {
-    /// The copper that is poured on a layer, each piece with its holes behind it. Zones of one net can
-    /// overlap. They are one here, so that no hole of one is in the copper of another.
+    /// The copper that is poured on a layer, each piece with its holes behind it. All zones of the layer are
+    /// joined, whatever their net. Those of one net can overlap, and no hole of one is then in the copper of
+    /// another. Those of different nets only overlap in a short, which is drawn as it is.
     pub fn poured(&self, layer: &str) -> Vec<Vec<Vec<P>>> {
         use i_overlay::core::fill_rule::FillRule;
         use i_overlay::core::overlay_rule::OverlayRule;
