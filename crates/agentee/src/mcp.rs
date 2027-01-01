@@ -272,6 +272,7 @@ fn tools() -> Value {
             "description": "Write NAME.testplan.toml for a schematic: one row per test point (TP part or TestPoint footprint) in bring-up order with the net's role, board location, what to measure, the expected reading with min and max and its basis, conditions, sources with confidence and power-off checks, all derived from the design (regulator tables, dividers, sense resistors, netclass currents). A net with no model gets expect = \"unknown\" with a reason, never a guess: resolve every unknown and assumed row from the datasheet or a known good board, never invent an expected value. format md returns a printable procedure, csv a production fixture list.",
             "inputSchema": s(json!({
                 "name": { "type": "string", "description": "the schematic" },
+                "layout": { "type": "string", "description": "the layout that has the pads, when several place the schematic" },
                 "format": { "type": "string", "enum": ["md", "csv"], "description": "also return the procedure or list as text" },
             }), &["name"]),
         },
@@ -796,8 +797,8 @@ fn call(root: &Path, name: &str, a: &Value) -> Result<Value, String> {
             )?))]))
         }
         "testplan" => {
-            let r =
-                ops::testplan(root, arg(a, "name").ok_or("name is required")?, arg(a, "format"))?;
+            let name = arg(a, "name").ok_or("name is required")?;
+            let r = ops::testplan(root, name, arg(a, "layout"), arg(a, "format"))?;
             match r.text {
                 Some(t) => Ok(ok(vec![text(pretty(&r.summary)), text(t)])),
                 None => Ok(ok(vec![text(pretty(&r.summary))])),

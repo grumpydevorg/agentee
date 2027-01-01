@@ -914,8 +914,9 @@ the rails it ties to, a net with a low value shunt and a netclass `current` gets
 and a net with no model gets `expect = "unknown"` with a reason, never a guess. The plan stores a
 hash of the netlist so a changed value makes it stale.
 
-`agentee testplan NAME [--md|--csv]` (MCP `testplan`, `format` md or csv) builds the plan for the
-schematic NAME and writes `NAME.testplan.toml` beside it. `--md` prints a printable procedure
+`agentee testplan NAME [--layout L] [--md|--csv]` (MCP `testplan`, `format` md or csv) builds the plan for the
+schematic NAME and writes `NAME.testplan.toml` beside it. The pad locations come from the layout that
+places it; `--layout` (MCP `layout`) names one when there are several. `--md` prints a printable procedure
 (power off checks, then pads in bring-up order, a checkbox column and a blank column for the
 measured value), `--csv` a list for a production fixture; the one line summary (test points,
 unknown, assumed) goes to stderr. `agentee check` reports `testplan-missing` (info) when a

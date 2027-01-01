@@ -18,6 +18,21 @@ All notable changes to agentee are listed here. The format follows
   `agentee fill` refreshes them.
 - A layout that names no board no longer lands on another one when its own board file does not open. The same
   holds for the schematic of a layout or a simulation, and for the layout of a simulation.
+- `edit pcb -`, `edit sch -` and `edit board -` without a name no longer change another file when the right one does
+  not open. They name the file to fix.
+- `calc impedance` and `calc field` no longer take the stackup of another board when the right one does not open.
+  `calc impedance --board` finds a board that shares its name with a layout or a schematic.
+- `edit sch net --class` checks the class against the board of the schematic, and not against the first one in the
+  project. It writes nothing when that board is not known.
+- When it is not clear which board, schematic or layout is meant, the message lists the names to choose from, or the
+  files that did not load. A schematic that names no board says so too when the only board does not open.
+- `testplan` no longer takes the pad locations from the first of several layouts of a schematic, or leaves them out
+  when the layout does not open. `testplan --layout` names the one to use.
+- The assembly and test plan tabs of `view` and its new layout form no longer start with another board when there are
+  several or one does not open, and a picked board is not swapped for another when its file breaks. The test plan tab
+  lists the boards to pick from.
+- `view --select` with an item that does not open says so and shows it once it is fixed, and no longer opens another.
+  Going to a revision and back stays on a schematic that shares its name with a layout.
 - Zone fills cached in `~/.cache/agentee/fills` by a different build of the fill code are no longer
   reused. `AGENTEE_FILL_CACHE` moves the cache.
 - `view` works at phone width: the header and toolbars wrap, the details column sits below the

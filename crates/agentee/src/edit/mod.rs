@@ -3,7 +3,7 @@ pub mod pcb;
 pub mod sch;
 
 use agentee_core::Severity;
-use agentee_core::project::{Kind, Project};
+use agentee_core::project::{Kind, Project, unclear};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -399,6 +399,8 @@ pub struct Session {
     pub project: Project,
     pub docs: BTreeMap<PathBuf, DocumentMut>,
     broken: Vec<String>,
+    /// The files that are no TOML, and so are not in `docs`.
+    unparsed: Vec<PathBuf>,
     target: Option<(PathBuf, Kind)>,
 }
 
@@ -410,15 +412,17 @@ impl Session {
         walk(&root, &mut files);
         let mut docs = BTreeMap::new();
         let mut broken = Vec::new();
+        let mut unparsed = Vec::new();
         for f in files {
-            match std::fs::read_to_string(&f) {
-                Ok(text) => match text.parse::<DocumentMut>() {
-                    Ok(doc) => {
-                        docs.insert(f, doc);
-                    }
-                    Err(e) => broken.push(format!("{}: {e}", f.display())),
-                },
-                Err(e) => broken.push(format!("{}: {e}", f.display())),
+            let text = std::fs::read_to_string(&f).map_err(|e| e.to_string());
+            match text.and_then(|t| t.parse::<DocumentMut>().map_err(|e| e.to_string())) {
+                Ok(doc) => {
+                    docs.insert(f, doc);
+                }
+                Err(e) => {
+                    broken.push(format!("{}: {e}", f.display()));
+                    unparsed.push(f);
+                }
             }
         }
         for d in &project.failures {
@@ -426,7 +430,7 @@ impl Session {
                 broken.push(format!("{}: does not load, fix it first: {}", f.display(), d.message));
             }
         }
-        Ok(Session { root, project, docs, broken, target: None })
+        Ok(Session { root, project, docs, broken, unparsed, target: None })
     }
 
     pub fn item(&self, kind: Kind, name: &str) -> Option<(PathBuf, Kind)> {
@@ -466,15 +470,23 @@ impl Session {
         of.dedup();
         Err(format!(
             "no {} named `{name}` in {}{}{}",
-            kind_name(kind),
+            kind.name(),
             self.root.display(),
             if of.is_empty() { String::new() } else { format!("; there is {}", of.join(", ")) },
-            if self.broken.is_empty() {
-                String::new()
-            } else {
-                format!("; unparsable: {}", self.broken.join("; "))
-            },
+            self.why_unparsed(kind),
         ))
+    }
+
+    /// The names of the files of a kind that are no TOML.
+    fn unparsed(&self, kind: Kind) -> Vec<String> {
+        let of = self.unparsed.iter().filter(|p| Kind::of(p) == Some(kind));
+        of.filter_map(|p| Some(p.file_name()?.to_string_lossy().into_owned())).collect()
+    }
+
+    fn why_unparsed(&self, kind: Kind) -> String {
+        let of_kind = self.unparsed(kind);
+        let failures = self.project.failures.iter().filter(|d| of_kind.contains(&d.item));
+        failures.map(|d| format!("; `{}` did not load: {}: {}", d.item, d.at, d.message)).collect()
     }
 
     pub fn parsed_doc(&mut self, path: &Path) -> Result<&mut DocumentMut, String> {
@@ -531,15 +543,7 @@ impl Session {
     }
 
     pub fn board(&self, name: Option<&str>) -> Result<&agentee_core::board::Board, String> {
-        let boards = &self.project.boards;
-        match name {
-            Some(n) => boards.iter().find(|b| b.name == n).map(|b| &b.item),
-            None => boards.first().map(|b| &b.item),
-        }
-        .ok_or_else(|| match name {
-            Some(n) => format!("no board named `{n}`"),
-            None => "this project has no board, so a netclass or a layer cannot be checked".into(),
-        })
+        self.project.board(name).map(|b| &b.item)
     }
 
     pub fn classes(&self, board: Option<&str>) -> Result<Vec<String>, String> {
@@ -547,9 +551,11 @@ impl Session {
     }
 
     pub fn check_class(&self, board: Option<&str>, class: &str) -> Result<(), String> {
-        let Ok(mut names) = self.classes(board) else {
+        let p = &self.project;
+        if p.boards.is_empty() && p.unopened(Kind::Board).is_empty() {
             return Ok(());
-        };
+        }
+        let mut names = self.classes(board)?;
         if !names.iter().any(|c| c == class) {
             names.sort();
             return Err(format!(
@@ -675,7 +681,7 @@ impl Session {
         });
         if let Some((path, kind)) = target {
             out["target"] = json!({
-                "kind": kind_name(kind),
+                "kind": kind.name(),
                 "name": self.name_of(&path),
                 "file": path.display().to_string(),
             });
@@ -684,18 +690,7 @@ impl Session {
     }
 }
 
-pub fn kind_name(k: Kind) -> &'static str {
-    match k {
-        Kind::Board => "board",
-        Kind::Symbol => "symbol",
-        Kind::Footprint => "footprint",
-        Kind::Schematic => "schematic",
-        Kind::Layout => "layout",
-        Kind::Sim => "sim",
-    }
-}
-
-fn stem(kind: Kind) -> &'static str {
+pub fn stem(kind: Kind) -> &'static str {
     match kind {
         Kind::Schematic => "sch",
         Kind::Layout => "pcb",
@@ -773,7 +768,7 @@ fn run_line(
     let Some(handler) = handler(kind, cmd) else {
         return Err(format!(
             "no `{cmd}` command for a {}, there is {}",
-            kind_name(kind),
+            kind.name(),
             commands(kind).join(", ")
         ));
     };
@@ -792,12 +787,19 @@ pub fn only_item(root: &Path, kind: Kind) -> Result<String, String> {
             (p.clone(), n)
         })
         .collect();
+    let unparsed = s.unparsed(kind);
+    if !unparsed.is_empty() {
+        return Err(format!("{} `agentee edit {} NAME -`", unclear(kind, &unparsed), stem(kind)));
+    }
     match names.as_slice() {
         [(path, name)] => {
             s.target = Some((path.clone(), kind));
             Ok(name.clone())
         }
-        [] => Err(format!("the project has no {}", kind_name(kind))),
+        [] => {
+            let what = kind.name();
+            Err(format!("no {what} in the project, add one with `agentee new {what} NAME`"))
+        }
         many => {
             let mut names: Vec<String> = many.iter().map(|(_, n)| n.clone()).collect();
             names.sort();
@@ -805,7 +807,7 @@ pub fn only_item(root: &Path, kind: Kind) -> Result<String, String> {
             Err(format!(
                 "the project has {} {}s, name one before the script (`agentee edit {} NAME -`): {}",
                 many.len(),
-                kind_name(kind),
+                kind.name(),
                 stem(kind),
                 names.join(", ")
             ))
@@ -825,8 +827,8 @@ pub fn run_one(
         return Err(format!("give a command: {}", commands(kind).join(", ")));
     };
     let cmd = cmd.as_str();
-    let handler = handler(kind, cmd)
-        .ok_or_else(|| format!("no `{cmd}` command for a {}", kind_name(kind)))?;
+    let handler =
+        handler(kind, cmd).ok_or_else(|| format!("no `{cmd}` command for a {}", kind.name()))?;
     let opts = Opts::split(args, bools(kind, cmd))?;
     let report = handler(&mut s, &path, opts)?;
     s.finish(report.log, report.facts)

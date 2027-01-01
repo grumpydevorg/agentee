@@ -953,18 +953,26 @@ pub struct FieldQuery<'a> {
     pub sweep: Option<&'a str>,
 }
 
-pub fn field_solve(p: &Project, q: &FieldQuery) -> Result<Value, String> {
-    let board = match q.board {
-        Some(n) => match find(p, &format!("board:{n}"))? {
-            ItemRef::Board(i) => &p.boards[i].item,
-            _ => unreachable!(),
-        },
-        None => match p.boards.as_slice() {
-            [one] => &one.item,
-            [] => return Err("no board in the project".into()),
-            _ => return Err("several boards, name one with board".into()),
-        },
+/// The name of a file as the project has it, for one that can also be given as `KIND:NAME` and in any letter case.
+fn name_in<'a>(p: &'a Project, kind: Kind, name: &'a str) -> &'a str {
+    let short = crate::edit::stem(kind);
+    let name = match name.split_once(':') {
+        Some((k, n)) if k == short || k == kind.name() => n,
+        _ => name,
     };
+    p.find(&format!("{short}:{name}")).map_or(name, |r| p.name_of(r))
+}
+
+/// The board of a name, or the only one.
+fn board_of<'a>(
+    p: &'a Project,
+    name: Option<&'a str>,
+) -> Result<&'a agentee_core::board::Board, String> {
+    p.board(name.map(|n| name_in(p, Kind::Board, n))).map(|b| &b.item)
+}
+
+pub fn field_solve(p: &Project, q: &FieldQuery) -> Result<Value, String> {
+    let board = board_of(p, q.board)?;
     let class = q
         .netclass
         .map(|n| board.netclasses.iter().find(|c| c.name == n).ok_or(format!("no netclass `{n}`")))
@@ -1051,17 +1059,7 @@ pub fn impedance(q: &ImpedanceQuery) -> Result<Value, String> {
         },
         _ => {
             let p = q.project.ok_or("give a project with a board, or --h and --er")?;
-            let board = match q.board {
-                Some(n) => match find(p, n)? {
-                    ItemRef::Board(i) => &p.boards[i].item,
-                    _ => return Err(format!("`{n}` is not a board")),
-                },
-                None => match p.boards.as_slice() {
-                    [one] => &one.item,
-                    [] => return Err("no board in the project".into()),
-                    _ => return Err("several boards, name one with board".into()),
-                },
-            };
+            let board = board_of(p, q.board)?;
             let layer = q.layer.unwrap_or("F.Cu");
             board.stackup.geometry(layer).ok_or_else(|| {
                 format!(
@@ -2730,18 +2728,16 @@ pub struct TestplanOutput {
     pub text: Option<String>,
 }
 
-pub fn testplan(root: &Path, name: &str, format: Option<&str>) -> Result<TestplanOutput, String> {
+pub fn testplan(
+    root: &Path,
+    name: &str,
+    layout: Option<&str>,
+    format: Option<&str>,
+) -> Result<TestplanOutput, String> {
     use agentee_core::testplan as tp;
     let p = load(root)?;
-    let entry = p
-        .schematics
-        .iter()
-        .find(|s| s.name == name)
-        .or_else(|| p.schematics.iter().find(|s| s.name.eq_ignore_ascii_case(name)))
-        .ok_or_else(|| format!("no schematic named `{name}`"))?;
-    let layout = p.layouts.iter().find(|l| l.item.schematic == entry.name);
-    let board = layout.and_then(|l| p.boards.iter().find(|b| b.name == l.item.board));
-    let plan = tp::build(&entry.item, layout.map(|l| &l.item), board.map(|b| &b.item));
+    let entry = p.schematic(Some(name_in(&p, Kind::Schematic, name)))?;
+    let plan = tp::plan_for(&p, entry, layout.map(|n| name_in(&p, Kind::Layout, n)))?;
     if plan.rows.is_empty() {
         return Err(format!("`{name}` has no test points (TP parts or TestPoint footprints)"));
     }
@@ -2770,12 +2766,7 @@ pub fn testplan_measured(
 ) -> Result<agentee_core::testplan::Comparison, String> {
     use agentee_core::testplan as tp;
     let p = load(root)?;
-    let entry = p
-        .schematics
-        .iter()
-        .find(|s| s.name == name)
-        .or_else(|| p.schematics.iter().find(|s| s.name.eq_ignore_ascii_case(name)))
-        .ok_or_else(|| format!("no schematic named `{name}`"))?;
+    let entry = p.schematic(Some(name_in(&p, Kind::Schematic, name)))?;
     let path = tp::path_for(&entry.path, &entry.name);
     let src = std::fs::read_to_string(&path)
         .map_err(|e| format!("{}: {e}; run `agentee testplan {name}` first", path.display()))?;

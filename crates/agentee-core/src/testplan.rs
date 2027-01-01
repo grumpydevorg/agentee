@@ -3,7 +3,7 @@ use crate::circuit::is_ground;
 use crate::layout::Layout;
 use crate::logic::netlist_hash;
 use crate::logic::{Check, Level};
-use crate::project::Project;
+use crate::project::{Entry, Project};
 use crate::schematic::{PinRef, Schematic};
 use crate::sim::SimKind;
 use crate::symbol::PinType;
@@ -1410,6 +1410,13 @@ fn nearest_reference(l: &Layout, reference: &str) -> Option<String> {
         })
         .min_by(|a, b| a.0.total_cmp(&b.0))
         .map(|(d, q)| format!("{} ({:.1} mm)", q.reference, d))
+}
+
+/// The plan of a schematic with the spots of its pads, from the layout of a name or the only one that places it.
+pub fn plan_for(p: &Project, sch: &Entry<Schematic>, layout: Option<&str>) -> Result<Plan, String> {
+    let layout = p.layout_of(&sch.name, layout)?;
+    let board = layout.and_then(|l| p.boards.iter().find(|b| b.name == l.item.board));
+    Ok(build(&sch.item, layout.map(|l| &l.item), board.map(|b| &b.item)))
 }
 
 pub fn build(sch: &Schematic, layout: Option<&Layout>, board: Option<&Board>) -> Plan {

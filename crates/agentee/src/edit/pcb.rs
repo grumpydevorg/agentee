@@ -110,27 +110,19 @@ pub fn usage(name: &str) -> &'static str {
 }
 
 fn board_name(s: &Session, path: &Path) -> Result<String, String> {
-    named_or_only(s, path, "board", s.project.boards.iter().map(|b| b.name.as_str()).collect())
+    let named = text(s.read(path)?, "board");
+    let found = s.project.board(named.as_deref());
+    found.map(|b| b.name.clone()).map_err(|why| how_to_set(s, path, "board", why))
 }
 
 fn schematic_name(s: &Session, path: &Path) -> Result<String, String> {
-    let all = s.project.schematics.iter().map(|b| b.name.as_str()).collect();
-    named_or_only(s, path, "schematic", all)
+    let named = text(s.read(path)?, "schematic");
+    let found = s.project.schematic(named.as_deref());
+    found.map(|e| e.name.clone()).map_err(|why| how_to_set(s, path, "schematic", why))
 }
 
-fn named_or_only(s: &Session, path: &Path, key: &str, all: Vec<&str>) -> Result<String, String> {
-    if let Some(name) = s.read(path)?.get(key).and_then(|v| v.as_str()) {
-        return Ok(name.to_string());
-    }
-    match all.as_slice() {
-        [one] => Ok(one.to_string()),
-        [] => Err(format!("the project has no {key}, add one with `agentee new {key} NAME`")),
-        many => Err(format!(
-            "this layout names no {key}, set one first with `agentee edit pcb {} {key} NAME`: {}",
-            s.name_of(path),
-            many.join(", ")
-        )),
-    }
+fn how_to_set(s: &Session, path: &Path, key: &str, why: String) -> String {
+    format!("{why}; `agentee edit pcb {} {key} NAME` sets it", s.name_of(path))
 }
 
 impl Session {
@@ -254,10 +246,7 @@ fn place(s: &mut Session, path: &Path, mut o: Opts) -> Result<Report, String> {
         s.read(path)?.get("footprints").and_then(|v| v.as_array_of_tables()).and_then(|a| {
             a.iter().position(|t| text(t, "ref").as_deref() == Some(reference.as_str()))
         });
-    let outline = s
-        .board(Some(&board_name(s, path).unwrap_or_default()))
-        .ok()
-        .and_then(|b| b.outline.clone());
+    let outline = board_name(s, path).ok().and_then(|b| s.board(Some(&b)).ok()?.outline.clone());
     let mut bounds = agentee_core::graphic::Bounds::EMPTY;
     if let Some(b) = outline {
         for p in b.points() {

@@ -36,7 +36,7 @@ fn case(kind: Kind) -> Case {
     Case { example, file, from, to, error }
 }
 
-fn copy(from: &Path, to: &Path) {
+pub fn copy(from: &Path, to: &Path) {
     std::fs::create_dir_all(to).unwrap();
     for e in std::fs::read_dir(from).unwrap() {
         let e = e.unwrap();

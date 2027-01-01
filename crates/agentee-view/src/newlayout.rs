@@ -23,19 +23,30 @@ pub enum Outcome {
 
 impl Form {
     pub fn new(project: &Project) -> Form {
-        let schematic = tops(project).first().cloned().unwrap_or_default();
-        let board = project.boards.first().map(|b| b.name.clone()).unwrap_or_default();
-        let taken = |n: &str| project.layouts.iter().any(|l| l.name == n);
-        let name = (1..)
-            .map(|k| if k == 1 { schematic.clone() } else { format!("{schematic}-{k}") })
-            .find(|n| !n.is_empty() && !taken(n))
-            .unwrap_or_else(|| "layout".into());
+        let schematic = project.top_schematic(None).map(|s| s.name.clone()).unwrap_or_default();
+        let board = project.board(None).map(|b| b.name.clone()).unwrap_or_default();
+        let name = free_name(project, &schematic);
         Form { name, board, schematic, place: true, seed: 1, error: None, job: None }
     }
 
     pub fn busy(&self) -> bool {
         self.job.is_some()
     }
+}
+
+/// A name for a layout of a schematic, and none as long as that is not known.
+fn free_name(project: &Project, schematic: &str) -> String {
+    if schematic.is_empty() {
+        return String::new();
+    }
+    let taken = |n: &str| project.layouts.iter().any(|l| l.name == n);
+    let mut name = schematic.to_string();
+    let mut k = 2;
+    while taken(&name) {
+        name = format!("{schematic}-{k}");
+        k += 1;
+    }
+    name
 }
 
 fn tops(project: &Project) -> Vec<String> {
@@ -65,19 +76,11 @@ pub fn create(
     if path.exists() {
         return Err(format!("{} exists", path.display()));
     }
-    let board = project
-        .boards
-        .iter()
-        .find(|b| b.name == f.board)
-        .ok_or_else(|| format!("no board named `{}`", f.board))?;
-    let sch = project
-        .schematics
-        .iter()
-        .find(|s| s.name == f.schematic)
-        .ok_or_else(|| format!("no schematic named `{}`", f.schematic))?;
+    let board = project.board(Some(f.board.as_str()).filter(|n| !n.is_empty()))?;
+    let sch = project.top_schematic(Some(f.schematic.as_str()).filter(|n| !n.is_empty()))?;
     let text = agentee_layout::start::starter(name, &board.item, &sch.item);
     let inputs =
-        if f.place { Some(project.inputs_for(&path, &f.board, &f.schematic)?) } else { None };
+        if f.place { Some(project.inputs_for(&path, &board.name, &sch.name)?) } else { None };
     Ok((path, text, inputs))
 }
 
@@ -111,12 +114,15 @@ pub fn show(ctx: &egui::Context, project: &Project, root: &Path, f: &mut Form) -
                     );
                 });
                 row(ui, "schematic", |ui| {
-                    choice(
+                    let picked = choice(
                         ui,
                         "new-sch",
                         &mut f.schematic,
                         tops(project).into_iter().map(|s| (s.clone(), s)),
                     );
+                    if picked && f.name.trim().is_empty() {
+                        f.name = free_name(project, &f.schematic);
+                    }
                 });
                 ui.checkbox(&mut f.place, "place every part with the placer");
                 if f.place {

@@ -5,7 +5,7 @@ use agentee_core::board::{Board, LayerKind, Outline};
 use agentee_core::calc::TraceGeometry;
 use agentee_core::footprint::{Drill, Footprint, natural_cmp};
 use agentee_core::layout::Layout;
-use agentee_core::project::{ItemRef, Project};
+use agentee_core::project::{ItemRef, Kind, Project};
 use agentee_core::schematic::Schematic;
 use agentee_core::symbol::{PinType, Side, Symbol};
 use agentee_core::units::{Length, trim};
@@ -220,6 +220,45 @@ fn severity_color(s: Severity) -> Color32 {
         Severity::Warning => WARN,
         Severity::Info => LEGEND,
     }
+}
+
+/// A name in the list on the left.
+pub fn list_row(ui: &mut Ui, label: &str, on: bool) -> egui::Response {
+    let (rect, resp) =
+        ui.allocate_exact_size(Vec2::new(ui.available_width(), 24.0), Sense::click());
+    let p = ui.painter();
+    if on {
+        p.rect_filled(rect, 0.0, PANEL);
+        p.rect_filled(Rect::from_min_size(rect.min, Vec2::new(3.0, rect.height())), 0.0, READOUT);
+    } else if resp.hovered() {
+        p.rect_filled(rect, 0.0, BAND);
+    }
+    p.with_clip_rect(rect).text(
+        Pos2::new(rect.left() + 12.0, rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        label,
+        egui::FontId::proportional(13.0),
+        if on { VALUE } else { VALUE.gamma_multiply(0.85) },
+    );
+    resp
+}
+
+/// Why a page is empty.
+pub fn nothing_shown(ui: &mut Ui, why: &str) {
+    egui::Frame::NONE.inner_margin(egui::Margin::same(20)).show(ui, |ui| {
+        ui.add(egui::Label::new(egui::RichText::new(why).size(12.5).color(LEGEND)).wrap());
+    });
+}
+
+/// What to do when nothing is picked and it is not clear which file of these kinds is meant. Picking one in the list
+/// does not help when there is none to pick.
+pub fn pick_hint(project: &Project, kinds: &[Kind], pick_helps: bool) -> String {
+    let broken: Vec<String> = kinds.iter().flat_map(|k| project.unopened(*k)).collect();
+    if broken.is_empty() {
+        return "There are several. Pick one in the list.".into();
+    }
+    let what = if pick_helps { "Fix it, or pick one in the list." } else { "Fix it first." };
+    format!("`{}` did not load. {what}", broken.join("`, `"))
 }
 
 pub fn with_failures(project: &Project, diags: &[Diagnostic]) -> Vec<Diagnostic> {
