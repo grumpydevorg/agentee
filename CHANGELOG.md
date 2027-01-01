@@ -6,8 +6,32 @@ All notable changes to agentee are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `edit pcb untrack --layer F.Cu` keeps `untrack NET` or `untrack X,Y X,Y` to the tracks of one
+  layer.
+
+### Changed
+
+- `fab` refuses a layout when its board, its schematic, or a symbol or footprint it uses has errors,
+  not only the layout itself.
+- `edit pcb untrack X,Y X,Y` refuses a span that has tracks on more than one layer instead of
+  cutting all of them.
+
 ### Fixed
 
+- `route` and `layout` join tracks of a net that leave a pad the same way. They dropped one of them
+  for doubled copper, which left its connection open.
+- `route` and `layout` find the way out of a pad that is a little narrower than its track; they
+  could only leave it with a via.
+- `route` on a grid of 0.1 mm or coarser no longer counts two small pads that lie close together as
+  joined without drawing copper between them.
+- `route` and `layout` end tracks at the centre of large square and round pads again, not just
+  inside their edge.
+- `import board` keeps every net that has a pin or copper. It left out those with one pin or none, and
+  `check` then said their tracks and vias were on a net that is not in the schematic. KiCad's
+  `unconnected-...` nets stay out unless copper is drawn on them.
+- `import board` says how many tracks, vias and zones without a net it leaves out.
 - `check` gives an error for a pad or drawing on a layer that does not exist, like `F.mask`. It gave a
   warning, and nothing at all for `*.mask`, which leaves the pad under the solder mask. `Margin`,
   `Eco1.User` and `Eco2.User` are known now.
@@ -42,17 +66,11 @@ All notable changes to agentee are listed here. The format follows
 
 ### Changed
 
-- `fab` refuses a layout when its board, its schematic, or a symbol or footprint it uses has errors,
-  not only the layout itself.
 - `route` goes on up to four more times when at most eight connections are left over, and keeps the
   best result. Such a run takes longer.
 
 ### Fixed
 
-- `route` and `layout` find the way out of a pad that is a little narrower than its track; they
-  could only leave it with a via.
-- `route` on a grid of 0.1 mm or coarser no longer counts two small pads that lie close together as
-  joined without drawing copper between them.
 - `edit sch add REF SYMBOL` works without a value, and new parts no longer land on top of large
   symbols. A batch error names its line.
 - `edit pcb` takes the only board and schematic as `check` does, and `board` and `schematic` can
@@ -60,14 +78,8 @@ All notable changes to agentee are listed here. The format follows
 - Unrouted pads, dropped routes, unplaced parts, overlapping symbols and thin silk now say what
   to change.
 - `layout` lists the connections it left open, naming the pads.
-- `route` and `layout` end tracks at the centre of large square and round pads again, not just
-  inside their edge.
 - `route` and `layout` no longer leave a small pad open because a track of another net lies across
   its only way out; that track moves.
-- `import board` keeps every net that has a pin or copper. It left out those with one pin or none, and
-  `check` then said their tracks and vias were on a net that is not in the schematic. KiCad's
-  `unconnected-...` nets stay out unless copper is drawn on them.
-- `import board` says how many tracks, vias and zones without a net it leaves out.
 
 ## [0.6.0] - 2026-12-28
 
