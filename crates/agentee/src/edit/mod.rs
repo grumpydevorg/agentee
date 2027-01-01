@@ -690,7 +690,7 @@ impl Session {
     }
 }
 
-fn stem(kind: Kind) -> &'static str {
+pub fn stem(kind: Kind) -> &'static str {
     match kind {
         Kind::Schematic => "sch",
         Kind::Layout => "pcb",

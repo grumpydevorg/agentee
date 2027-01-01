@@ -452,6 +452,9 @@ enum Cmd {
         name: String,
         #[arg(short, long, default_value = ".")]
         project: PathBuf,
+        /// The layout that has the pads, when several place the schematic
+        #[arg(long)]
+        layout: Option<String>,
         /// Print a printable markdown procedure
         #[arg(long, conflicts_with = "csv")]
         md: bool,
@@ -460,7 +463,7 @@ enum Cmd {
         csv: bool,
         /// Compare readings from a CSV (ref and measured columns, as --csv writes) with the plan
         /// in NAME.testplan.toml: pass or fail per pad and by how much; exits 1 on any failure
-        #[arg(long, conflicts_with_all = ["md", "csv"])]
+        #[arg(long, conflicts_with_all = ["md", "csv", "layout"])]
         measured: Option<PathBuf>,
     },
     /// Work out the reflow profile of a board from every part's soldering limits, in NAME.reflow.toml
@@ -1376,13 +1379,12 @@ fn run(cli: Cli) -> Result<bool, String> {
             print_json(&r);
             Ok(ok)
         }
-        Cmd::Testplan { name, project, md, csv, measured: Some(file) } => {
-            let _ = (md, csv);
+        Cmd::Testplan { name, project, measured: Some(file), .. } => {
             let c = ops::testplan_measured(&project, &name, &file)?;
             print!("{}", c.to_text());
             Ok(c.ok())
         }
-        Cmd::Testplan { name, project, md, csv, measured: None } => {
+        Cmd::Testplan { name, project, layout, md, csv, measured: None } => {
             let format = if md {
                 Some("md")
             } else if csv {
@@ -1390,7 +1392,7 @@ fn run(cli: Cli) -> Result<bool, String> {
             } else {
                 None
             };
-            let r = ops::testplan(&project, &name, format)?;
+            let r = ops::testplan(&project, &name, layout.as_deref(), format)?;
             match r.text {
                 Some(t) => print!("{t}"),
                 None => print_json(&r.summary),

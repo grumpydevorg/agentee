@@ -42,7 +42,7 @@ fn project() -> Project {
 #[test]
 fn pads_list_in_bring_up_order_with_the_expected_reading() {
     let p = project();
-    let plan = plan_for(&p).unwrap();
+    let plan = plan_for(&p, None).unwrap();
     let rows = bring_up_order(&plan);
     let orders: Vec<u32> = rows.iter().map(|r| r.order).collect();
     assert!(orders.windows(2).all(|w| w[0] <= w[1]), "{orders:?}");

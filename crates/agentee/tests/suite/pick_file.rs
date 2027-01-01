@@ -388,3 +388,81 @@ fn a_file_that_does_not_open_is_named_with_the_line() {
     let why = "`preamp.pcb.toml` did not load: line ";
     assert!(said.text.contains(why) && said.text.contains("unclosed table"), "{}", said.text);
 }
+
+/// Writes the test plan of a schematic, with `J2` as its test point. It is right when the pad is where the layout of
+/// the preamp has it, at 3.5 mm. The other layout has it at 5.5 mm.
+fn testplan(dir: &Path, schematic: &str, layout: &[&str]) -> Said {
+    for (file, x) in
+        [("preamp.sch.toml", ""), ("preamp.pcb.toml", "3.5"), ("other.pcb.toml", "5.5")]
+    {
+        let path = dir.join(file);
+        if path.exists() {
+            edit(&path, |src| {
+                src.replace("J2", "TP9").replacen("at = [3.5,", &format!("at = [{x},"), 1)
+            });
+        }
+    }
+    let said = run(dir, &[&["testplan", schematic], layout].concat());
+    let plan = std::fs::read_to_string(dir.join("preamp.testplan.toml")).unwrap_or_default();
+    Said { works: said.works && plan.contains("x = 3.5\n"), ..said }
+}
+
+fn layout_named(name: Name) -> &'static [&'static str] {
+    match name {
+        Name::Unnamed => &[],
+        Name::Own => &["--layout", "preamp"],
+        Name::Missing => &["--layout", "nope"],
+    }
+}
+
+/// A schematic that nothing places yet has a plan too, without the spots of its pads.
+#[test]
+fn the_layout_of_a_test_plan() {
+    let none = [(Files::Nothing, Name::Unnamed)];
+    all_states(Kind::Layout, &none, |dir, name| testplan(dir, "preamp", layout_named(name)));
+    let dir = project(Kind::Layout, Files::Nothing, Name::Unnamed);
+    let said = testplan(&dir, "preamp", &[]);
+    let plan = std::fs::read_to_string(dir.join("preamp.testplan.toml")).expect(&said.text);
+    assert!(plan.contains("ref = \"TP9\"") && !plan.contains("location"), "{plan}");
+}
+
+/// The command always names it. Comparing readings with a plan finds it the same way.
+#[test]
+fn the_schematic_of_a_test_plan() {
+    let unnamed = STATES.map(|(files, ..)| (files, Name::Unnamed));
+    all_states(Kind::Schematic, &unnamed, |dir, name| {
+        let schematic = if name == Name::Missing { "nope" } else { "preamp" };
+        let said = testplan(dir, schematic, &[]);
+        if !said.works {
+            let measured = run(dir, &["testplan", schematic, "--measured", "readings.csv"]);
+            assert_eq!(measured.text, said.text);
+        }
+        said
+    });
+}
+
+#[test]
+fn a_test_plan_takes_no_layout_of_another_schematic() {
+    let dir = project(Kind::Layout, Files::Two, Name::Own);
+    let sch = std::fs::read_to_string(dir.join("preamp.sch.toml")).unwrap();
+    let sch = sch.replacen("name = \"preamp\"", "name = \"other\"", 1);
+    std::fs::write(dir.join("other.sch.toml"), sch).unwrap();
+    edit(&dir.join("other.pcb.toml"), |src| {
+        src.replacen("schematic = \"preamp\"", "schematic = \"other\"", 1)
+    });
+    let said = testplan(&dir, "preamp", &[]);
+    assert!(said.works, "{}", said.text);
+    let said = testplan(&dir, "preamp", &["--layout", "other"]);
+    assert!(!said.works && said.text.contains("layout `other` places `other`"), "{}", said.text);
+}
+
+#[test]
+fn a_test_plan_finds_its_files_by_kind_and_name_in_any_case() {
+    let dir = project(Kind::Layout, Files::Two, Name::Own);
+    for (schematic, layout) in
+        [("sch:preamp", "pcb:preamp"), ("schematic:preamp", "layout:preamp"), ("PREAMP", "PREAMP")]
+    {
+        let said = testplan(&dir, schematic, &["--layout", layout]);
+        assert!(said.works, "{schematic} {layout}: {}", said.text);
+    }
+}

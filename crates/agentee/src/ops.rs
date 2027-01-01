@@ -953,16 +953,22 @@ pub struct FieldQuery<'a> {
     pub sweep: Option<&'a str>,
 }
 
-/// The board of a name, also as `board:NAME` and in any letter case, or the only one.
+/// The name of a file as the project has it, for one that can also be given as `KIND:NAME` and in any letter case.
+fn name_in<'a>(p: &'a Project, kind: Kind, name: &'a str) -> &'a str {
+    let short = crate::edit::stem(kind);
+    let name = match name.split_once(':') {
+        Some((k, n)) if k == short || k == kind.name() => n,
+        _ => name,
+    };
+    p.find(&format!("{short}:{name}")).map_or(name, |r| p.name_of(r))
+}
+
+/// The board of a name, or the only one.
 fn board_of<'a>(
     p: &'a Project,
-    name: Option<&str>,
+    name: Option<&'a str>,
 ) -> Result<&'a agentee_core::board::Board, String> {
-    let name = name.map(|n| n.strip_prefix("board:").unwrap_or(n));
-    match name.and_then(|n| p.find(&format!("board:{n}"))) {
-        Some(ItemRef::Board(i)) => Ok(&p.boards[i].item),
-        _ => p.board(name).map(|b| &b.item),
-    }
+    p.board(name.map(|n| name_in(p, Kind::Board, n))).map(|b| &b.item)
 }
 
 pub fn field_solve(p: &Project, q: &FieldQuery) -> Result<Value, String> {
@@ -2722,18 +2728,16 @@ pub struct TestplanOutput {
     pub text: Option<String>,
 }
 
-pub fn testplan(root: &Path, name: &str, format: Option<&str>) -> Result<TestplanOutput, String> {
+pub fn testplan(
+    root: &Path,
+    name: &str,
+    layout: Option<&str>,
+    format: Option<&str>,
+) -> Result<TestplanOutput, String> {
     use agentee_core::testplan as tp;
     let p = load(root)?;
-    let entry = p
-        .schematics
-        .iter()
-        .find(|s| s.name == name)
-        .or_else(|| p.schematics.iter().find(|s| s.name.eq_ignore_ascii_case(name)))
-        .ok_or_else(|| format!("no schematic named `{name}`"))?;
-    let layout = p.layouts.iter().find(|l| l.item.schematic == entry.name);
-    let board = layout.and_then(|l| p.boards.iter().find(|b| b.name == l.item.board));
-    let plan = tp::build(&entry.item, layout.map(|l| &l.item), board.map(|b| &b.item));
+    let entry = p.schematic(Some(name_in(&p, Kind::Schematic, name)))?;
+    let plan = tp::plan_for(&p, entry, layout.map(|n| name_in(&p, Kind::Layout, n)))?;
     if plan.rows.is_empty() {
         return Err(format!("`{name}` has no test points (TP parts or TestPoint footprints)"));
     }
@@ -2762,12 +2766,7 @@ pub fn testplan_measured(
 ) -> Result<agentee_core::testplan::Comparison, String> {
     use agentee_core::testplan as tp;
     let p = load(root)?;
-    let entry = p
-        .schematics
-        .iter()
-        .find(|s| s.name == name)
-        .or_else(|| p.schematics.iter().find(|s| s.name.eq_ignore_ascii_case(name)))
-        .ok_or_else(|| format!("no schematic named `{name}`"))?;
+    let entry = p.schematic(Some(name_in(&p, Kind::Schematic, name)))?;
     let path = tp::path_for(&entry.path, &entry.name);
     let src = std::fs::read_to_string(&path)
         .map_err(|e| format!("{}: {e}; run `agentee testplan {name}` first", path.display()))?;

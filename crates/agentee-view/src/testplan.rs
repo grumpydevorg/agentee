@@ -1,27 +1,52 @@
-use agentee_core::project::Project;
+use crate::pages::{list_row, nothing_shown, pick_hint};
+use agentee_core::project::{Kind, Project};
 use agentee_core::testplan::{self, Expect, Plan, Row};
 use agentee_core::units::trim;
 use egui::{Pos2, Rect, RichText, Sense, Ui, Vec2};
 use egui_bench::prelude::*;
 use egui_bench::theme::{figure, legend_font};
 
+/// A schematic to plan for, and the layout that has its pads.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Choice {
+    pub schematic: String,
+    pub layout: Option<String>,
+}
+
+impl Choice {
+    fn label(&self) -> &str {
+        self.layout.as_ref().unwrap_or(&self.schematic)
+    }
+}
+
 #[derive(Default)]
 pub struct State {
     generation: Option<u64>,
-    plan: Option<Plan>,
+    choices: Vec<Choice>,
+    picked: Option<Choice>,
+    plan: Option<Result<Plan, String>>,
     pub selected: Option<String>,
 }
 
-pub fn plan_for(project: &Project) -> Option<Plan> {
-    let layout = project.layouts.first().map(|l| &l.item);
-    let sch = match layout {
-        Some(l) => project.schematics.iter().find(|s| s.name == l.schematic),
-        None => None,
+fn choices(project: &Project) -> Vec<Choice> {
+    let mut all = Vec::new();
+    for s in project.schematics.iter().filter(|s| s.item.parent.is_none()) {
+        let places = project.layouts.iter().filter(|l| l.item.schematic == s.name);
+        let before = all.len();
+        all.extend(
+            places.map(|l| Choice { schematic: s.name.clone(), layout: Some(l.name.clone()) }),
+        );
+        if all.len() == before {
+            all.push(Choice { schematic: s.name.clone(), layout: None });
+        }
     }
-    .or_else(|| project.schematics.iter().find(|s| s.item.parent.is_none()))
-    .map(|s| &s.item)?;
-    let board = layout.and_then(|l| project.boards.iter().find(|b| b.name == l.board));
-    Some(testplan::build(sch, layout, board.map(|b| &b.item)))
+    all
+}
+
+/// The plan for what is picked, or for the only schematic and its layout.
+pub fn plan_for(project: &Project, picked: Option<&Choice>) -> Result<Plan, String> {
+    let sch = project.top_schematic(picked.map(|c| c.schematic.as_str()))?;
+    testplan::plan_for(project, sch, picked.and_then(|c| c.layout.as_deref()))
 }
 
 pub fn bring_up_order(plan: &Plan) -> Vec<&Row> {
@@ -52,19 +77,37 @@ impl State {
             return;
         }
         self.generation = Some(project.generation);
-        self.plan = plan_for(project);
+        self.choices = choices(project);
+        let plan = plan_for(project, self.picked.as_ref());
+        // Without a layout picked there is a list to point at. What `plan_for` says names the options of a command.
+        let listed = match &self.picked {
+            None => !self.choices.is_empty(),
+            Some(c) => {
+                c.layout.is_none() && self.choices.iter().any(|o| o.schematic == c.schematic)
+            }
+        };
+        let helps = self.choices.iter().any(|c| c.layout.is_some())
+            || project.unopened(Kind::Layout).is_empty();
+        self.plan = Some(plan.map_err(|why| match listed {
+            true => pick_hint(project, &[Kind::Schematic, Kind::Layout], helps),
+            false => why,
+        }));
         if self.row().is_none() {
             self.selected = None;
         }
     }
 
+    fn plan(&self) -> Option<&Plan> {
+        self.plan.as_ref()?.as_ref().ok()
+    }
+
     fn row(&self) -> Option<&Row> {
         let name = self.selected.as_ref()?;
-        self.plan.as_ref()?.rows.iter().find(|r| &r.reference == name)
+        self.plan()?.rows.iter().find(|r| &r.reference == name)
     }
 
     fn current(&self) -> Option<&Row> {
-        self.row().or_else(|| self.plan.as_ref().and_then(|p| bring_up_order(p).first().copied()))
+        self.row().or_else(|| self.plan().and_then(|p| bring_up_order(p).first().copied()))
     }
 }
 
@@ -80,10 +123,27 @@ fn tint(row: &Row) -> egui::Color32 {
 
 pub fn list(ui: &mut Ui, st: &mut State, project: &Project) -> bool {
     st.load(project);
-    let Some(plan) = &st.plan else {
+    if st.choices.is_empty() {
         ui.add(egui::Label::new(legend("This project has no schematic to plan tests for.")).wrap());
         return false;
-    };
+    }
+    if st.choices.len() > 1 || st.picked.is_some() || st.plan().is_none() {
+        ui.label(legend("boards to test"));
+        ui.add_space(6.0);
+        let mut picked = None;
+        for c in &st.choices {
+            if list_row(ui, c.label(), st.picked.as_ref() == Some(c)).clicked() {
+                picked = Some(c.clone());
+            }
+        }
+        if picked.is_some() {
+            st.picked = picked;
+            st.generation = None;
+            return true;
+        }
+        ui.add_space(12.0);
+    }
+    let Some(plan) = st.plan() else { return false };
     ui.label(legend("pads in bring-up order"));
     ui.add_space(6.0);
     let current = st.current().map(|r| r.reference.clone());
@@ -143,7 +203,11 @@ pub fn list(ui: &mut Ui, st: &mut State, project: &Project) -> bool {
 
 pub fn page(ui: &mut Ui, st: &mut State, project: &Project, details: bool) {
     st.load(project);
-    let Some(plan) = &st.plan else { return };
+    let plan = match &st.plan {
+        Some(Ok(plan)) => plan,
+        Some(Err(why)) => return nothing_shown(ui, why),
+        None => return,
+    };
     let current = st.current().cloned();
     if details && let Some(row) = &current {
         crate::narrow::side_panel(ui, "test-plan-details", 380.0, 320.0, true, |ui| {

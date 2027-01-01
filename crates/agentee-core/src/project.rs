@@ -684,11 +684,9 @@ impl Project {
         }
     }
 
-    /// A sheet of another schematic is only simulated when it is named.
     fn sim_schematic(&self, file: &SimFile, d: &mut Diags) -> Option<&Entry<Schematic>> {
         let named = file.schematic.as_deref();
-        let all = self.schematics.iter().filter(|s| named.is_some() || s.item.parent.is_none());
-        self.pick(Kind::Schematic, all, named).map_err(|why| d.error("schematic", why)).ok()
+        self.top_schematic(named).map_err(|why| d.error("schematic", why)).ok()
     }
 
     fn load_circuit(&self, path: &Path, file: &SimFile, src: u64, d: &mut Diags) -> Option<Sim> {
@@ -986,6 +984,33 @@ impl Project {
 
     pub fn layout(&self, name: Option<&str>) -> Result<&Entry<Layout>, String> {
         self.pick(Kind::Layout, self.layouts.iter(), name)
+    }
+
+    /// As `schematic`, but a sheet of another one is only meant when it is named.
+    pub fn top_schematic(&self, name: Option<&str>) -> Result<&Entry<Schematic>, String> {
+        let all = self.schematics.iter().filter(|s| name.is_some() || s.item.parent.is_none());
+        self.pick(Kind::Schematic, all, name)
+    }
+
+    /// The layout that places a schematic: the one of a name, or the only one. None when nothing places it yet.
+    pub fn layout_of(
+        &self,
+        schematic: &str,
+        name: Option<&str>,
+    ) -> Result<Option<&Entry<Layout>>, String> {
+        if let Some(n) = name {
+            let layout = self.layout(name)?;
+            let places = &layout.item.schematic;
+            if places != schematic {
+                return Err(format!("layout `{n}` places `{places}`, not `{schematic}`"));
+            }
+            return Ok(Some(layout));
+        }
+        let mut all = self.layouts.iter().filter(|l| l.item.schematic == schematic).peekable();
+        if all.peek().is_none() && self.unopened(Kind::Layout).is_empty() {
+            return Ok(None);
+        }
+        self.pick(Kind::Layout, all, None).map(Some)
     }
 
     pub fn pick_board(&self, name: Option<&str>, d: &mut Diags) -> Option<&Board> {

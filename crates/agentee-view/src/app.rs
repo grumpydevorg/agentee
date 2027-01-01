@@ -260,14 +260,21 @@ impl App {
             Some("test plan") => Some(Tab::TestPlan),
             _ => None,
         };
-        app.open(path, select.filter(|_| tab.is_none()));
+        let select = select.filter(|_| tab.is_none());
+        app.open(path, select.clone());
         if let Some(t) = tab {
             app.tab = t;
         }
         if assemble {
             app.tab = Tab::Assembly;
-            app.assembly = match &app.selected {
-                Some((Kind::Layout, name)) => Some(name.clone()),
+            app.pending_select = None;
+            app.assembly = match (&app.selected, select) {
+                (Some((Kind::Layout, name)), Some(_)) => Some(name.clone()),
+                (_, Some(n)) => match n.split_once(':') {
+                    Some(("board" | "sch" | "schematic", _)) => None,
+                    Some((_, name)) => Some(name.to_string()),
+                    None => Some(n),
+                },
                 _ => None,
             };
         }
@@ -285,6 +292,7 @@ impl App {
         self.selected = None;
         self.assembly = None;
         self.guides.clear();
+        self.plan = Default::default();
         self.filter.clear();
         self.progress.clear();
         self.polled = Instant::now() - Duration::from_secs(5);
@@ -299,13 +307,18 @@ impl App {
         self.library = Default::default();
         let refs = self.project.all_refs();
         let first = |k: Kind| refs.iter().find(|r| r.kind() == k).copied();
-        let pick = select
-            .and_then(|n| self.project.find(&n))
-            .or_else(|| first(Kind::Layout))
-            .or_else(|| first(Kind::Schematic))
-            .or_else(|| refs.first().copied());
-        if let Some(r) = pick {
-            self.select(r);
+        let pick = match &select {
+            Some(n) => self.project.find(n),
+            None => first(Kind::Layout)
+                .or_else(|| first(Kind::Schematic))
+                .or_else(|| refs.first().copied()),
+        };
+        match pick {
+            Some(r) => self.select(r),
+            None => {
+                self.tab = Tab::Item(Kind::Layout);
+                self.pending_select = select;
+            }
         }
     }
 
@@ -333,11 +346,17 @@ impl App {
         }
     }
 
+    /// What is selected, or asked for and not there, as `open` takes it.
+    fn selection(&self) -> Option<String> {
+        let selected = self.selected.as_ref().map(|(k, n)| format!("{}:{n}", k.name()));
+        selected.or_else(|| self.pending_select.clone())
+    }
+
     fn view_revision(&mut self, r: egui_bench::revision::Revision) {
         let working = self.history_path();
         match egui_bench::revision::Snapshot::open(&working, &r.sha) {
             Ok(snapshot) => {
-                let select = self.selected.as_ref().map(|(_, n)| n.clone());
+                let select = self.selection();
                 agentee_core::vfs::set(Some(std::sync::Arc::new(crate::revision::Frozen(
                     snapshot,
                 ))));
@@ -351,7 +370,7 @@ impl App {
     fn back_to_working_copy(&mut self) {
         if let Some(v) = self.revision.take() {
             agentee_core::vfs::set(None);
-            let select = self.selected.as_ref().map(|(_, n)| n.clone());
+            let select = self.selection();
             self.open(v.working, select);
         }
     }
@@ -439,9 +458,8 @@ impl App {
                 self.error = None;
                 self.st.sync(&self.ctx, &self.project);
                 if let Some(n) = self.pending_select.clone()
-                    && let Some(r) = self.project.find(&format!("pcb:{n}"))
+                    && let Some(r) = self.project.find(&n)
                 {
-                    self.pending_select = None;
                     self.select(r);
                 }
             }
@@ -466,6 +484,7 @@ impl App {
         let name = self.project.name_of(r).to_string();
         self.last.insert(kind, name.clone());
         self.selected = Some((kind, name));
+        self.pending_select = None;
     }
 
     fn current(&self) -> Option<ItemRef> {
@@ -615,6 +634,7 @@ impl App {
     }
 
     fn switch(&mut self, tab: Tab) {
+        self.pending_select = None;
         self.tab = tab;
         let Tab::Item(kind) = tab else { return };
         if self.selected.as_ref().is_some_and(|(k, _)| *k == kind) {
@@ -638,32 +658,13 @@ impl App {
     fn assembly_list(&mut self, ui: &mut Ui) -> bool {
         ui.label(legend("boards to build"));
         ui.add_space(6.0);
-        let current = self.assembly_layout();
+        let current = self.assembly_layout().ok();
         let mut clicked = None;
         for (i, e) in self.project.layouts.iter().enumerate() {
-            let (rect, resp) =
-                ui.allocate_exact_size(Vec2::new(ui.available_width(), 24.0), Sense::click());
-            let on = current == Some(i);
-            let p = ui.painter();
-            if on {
-                p.rect_filled(rect, 0.0, PANEL);
-                p.rect_filled(
-                    Rect::from_min_size(rect.min, Vec2::new(3.0, rect.height())),
-                    0.0,
-                    READOUT,
-                );
-            } else if resp.hovered() {
-                p.rect_filled(rect, 0.0, BAND);
-            }
-            p.with_clip_rect(rect).text(
-                Pos2::new(rect.left() + 12.0, rect.center().y),
-                egui::Align2::LEFT_CENTER,
-                &e.name,
-                egui::FontId::proportional(13.0),
-                if on { VALUE } else { VALUE.gamma_multiply(0.85) },
-            );
+            let resp = crate::pages::list_row(ui, &e.name, current == Some(i));
+            let rect = resp.rect;
             if let Some((done, total)) = self.guides.get(&e.name).map(|g| g.progress()) {
-                p.text(
+                ui.painter().text(
                     Pos2::new(rect.right() - 8.0, rect.center().y),
                     egui::Align2::RIGHT_CENTER,
                     format!("{done}/{total}"),
@@ -682,9 +683,15 @@ impl App {
         picked
     }
 
-    fn assembly_layout(&self) -> Option<usize> {
-        let by_name = |n: &String| self.project.layouts.iter().position(|e| &e.name == n);
-        self.assembly.as_ref().and_then(by_name).or((!self.project.layouts.is_empty()).then_some(0))
+    fn assembly_layout(&self) -> Result<usize, String> {
+        let layouts = &self.project.layouts;
+        match self.project.layout(self.assembly.as_deref()) {
+            Ok(l) => Ok(layouts.iter().position(|e| e.name == l.name).unwrap_or_default()),
+            Err(_) if self.assembly.is_none() && !layouts.is_empty() => {
+                Err(crate::pages::pick_hint(&self.project, &[Kind::Layout], true))
+            }
+            Err(why) => Err(why),
+        }
     }
 
     fn list_page(&mut self, ui: &mut Ui) {
@@ -879,13 +886,9 @@ impl App {
 
 impl App {
     fn assembly_page(&mut self, ui: &mut Ui) {
-        let Some(i) = self.assembly_layout() else {
-            ui.add_space(20.0);
-            ui.horizontal(|ui| {
-                ui.add_space(20.0);
-                note(ui, "This project has no layouts to assemble.", LEGEND);
-            });
-            return;
+        let i = match self.assembly_layout() {
+            Ok(i) => i,
+            Err(why) => return crate::pages::nothing_shown(ui, &why),
         };
         let name = self.project.layouts[i].name.clone();
         let guide = self
@@ -913,7 +916,7 @@ impl eframe::App for App {
                 crate::newlayout::Outcome::Cancelled => self.new_layout = None,
                 crate::newlayout::Outcome::Created(name) => {
                     self.new_layout = None;
-                    self.pending_select = Some(name);
+                    self.pending_select = Some(format!("pcb:{name}"));
                     self.dirty = Some(Instant::now());
                 }
             }
@@ -997,11 +1000,11 @@ impl eframe::App for App {
                                 )
                             });
                     }
-                    ui.add_space(20.0);
-                    ui.horizontal(|ui| {
-                        ui.add_space(20.0);
-                        note(ui, "Nothing selected. Pick an item on the left.", LEGEND);
-                    });
+                    let why = match &self.pending_select {
+                        Some(n) => format!("`{n}` is not there. Pick an item in the list."),
+                        None => "Nothing selected. Pick an item in the list.".to_string(),
+                    };
+                    crate::pages::nothing_shown(ui, &why);
                 }
             }
         });
@@ -1181,6 +1184,306 @@ mod tests {
             assert!(!app.list_over);
         }
         assert!(app.show_list);
+    }
+
+    /// The files of a kind, its own `preamp` and a second one, each there and open, broken or missing. Then what is
+    /// meant when none is picked: its own, or a file that has to be fixed first.
+    const STATES: [(&str, &str, Option<&str>, &str); 6] = [
+        ("opens", "", Some("preamp"), ""),
+        ("opens", "opens", None, ""),
+        ("broken", "opens", None, "preamp"),
+        ("broken", "", None, "preamp"),
+        ("opens", "broken", None, "other"),
+        ("", "", None, ""),
+    ];
+
+    /// A copy of the preamp with its files of a kind in a state. `J2` is a test point, and the other layout has it at
+    /// 5.5 mm instead of 3.5.
+    fn preamp(kind: Kind, own: &str, other: &str) -> PathBuf {
+        static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let k = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("agentee-pick-{}-{k}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let from = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/preamp");
+        for sub in ["", "symbols", "footprints"] {
+            std::fs::create_dir_all(dir.join(sub)).unwrap();
+            for e in std::fs::read_dir(from.join(sub)).unwrap() {
+                let path = e.unwrap().path();
+                let name = path.file_name().unwrap().to_str().unwrap();
+                if name.ends_with(".toml") && !name.ends_with(".sim.toml") {
+                    let src = std::fs::read_to_string(&path).unwrap().replace("J2", "TP9");
+                    std::fs::write(dir.join(sub).join(name), src).unwrap();
+                }
+            }
+        }
+        let path = |name: &str| dir.join(format!("{name}{}", kind.ext()));
+        let src = std::fs::read_to_string(path("preamp")).unwrap();
+        std::fs::remove_file(path("preamp")).unwrap();
+        let second = src.replacen("name = \"preamp\"", "name = \"other\"", 1).replacen(
+            "at = [3.5,",
+            "at = [5.5,",
+            1,
+        );
+        for (name, state, src) in [("preamp", own, src), ("other", other, second)] {
+            match state {
+                "opens" => std::fs::write(path(name), src).unwrap(),
+                "broken" => std::fs::write(path(name), src + "\n[broken\n").unwrap(),
+                _ => {}
+            }
+        }
+        dir
+    }
+
+    struct Opened {
+        ctx: egui::Context,
+        app: App,
+        frame: eframe::Frame,
+    }
+
+    impl Opened {
+        fn new(dir: &std::path::Path, select: &str) -> Opened {
+            let (ctx, mut app, frame) = open(dir, select);
+            app.guides.clear();
+            app.st.show_details = true;
+            Opened { ctx, app, frame }
+        }
+
+        /// What the window says, in lower case.
+        fn text(&mut self) -> String {
+            let mut seen = Vec::new();
+            for _ in 0..3 {
+                seen = run(&self.ctx, &mut self.app, &mut self.frame, 1400.0, Vec::new());
+            }
+            let all: Vec<String> = seen.into_iter().map(|(t, ..)| t.to_lowercase()).collect();
+            all.join("\n")
+        }
+
+        /// Clicks an item in the list on the left.
+        fn pick(&mut self, name: &str) {
+            let seen = run(&self.ctx, &mut self.app, &mut self.frame, 1400.0, Vec::new());
+            let in_list = |r: &Rect| r.left() < 180.0 && r.top() > 60.0;
+            let Some((_, at, _)) = seen.iter().find(|(t, r, _)| t == name && in_list(r)) else {
+                return;
+            };
+            let pos = at.center();
+            for pressed in [true, false] {
+                let button = egui::PointerButton::Primary;
+                let modifiers = Default::default();
+                let click = egui::Event::PointerButton { pos, button, pressed, modifiers };
+                let events = vec![egui::Event::PointerMoved(pos), click];
+                run(&self.ctx, &mut self.app, &mut self.frame, 1400.0, events);
+            }
+        }
+
+        /// The layout of the page that is open, from what the page shows.
+        fn layout(&mut self, tab: &str) -> (Option<&'static str>, String) {
+            self.app.guides.clear();
+            let text = self.text();
+            let shows = |name: &str, x: &str| match tab {
+                "assembly" => self.app.guides.contains_key(name),
+                _ => text.contains(&format!("{x}, 20 mm")),
+            };
+            let layout =
+                [("preamp", "3.5"), ("other", "5.5")].into_iter().find(|(n, x)| shows(n, x));
+            (layout.map(|(n, _)| n), text)
+        }
+    }
+
+    /// The assembly page takes parts off the stock, and the test plan says where to put the probe.
+    #[test]
+    fn a_page_of_a_layout_shows_no_other_one() {
+        let mut wrong = Vec::new();
+        for tab in ["assembly", "test plan"] {
+            for (own, other, want, broken) in STATES {
+                let dir = preamp(Kind::Layout, own, other);
+                let mut o = Opened::new(&dir, tab);
+                let (got, text) = o.layout(tab);
+                let says = broken.is_empty() || text.contains(&format!("{broken}.pcb.toml"));
+                if got != want || !says {
+                    wrong.push(format!("{tab}, {own:?} and {other:?}: {got:?}, says {says}"));
+                }
+                // Each one that opens can be picked, and stays the one that is meant when it breaks.
+                for (name, state) in [("preamp", own), ("other", other)] {
+                    if state != "opens" {
+                        continue;
+                    }
+                    o.pick(name);
+                    let (got, _) = o.layout(tab);
+                    if got != Some(name) {
+                        wrong.push(format!("{tab}, {own:?} and {other:?}, {name} picked: {got:?}"));
+                    }
+                }
+                let last = if other == "opens" { "other" } else { "preamp" };
+                let path = dir.join(format!("{last}.pcb.toml"));
+                if path.exists() && !(own == "opens" && other.is_empty()) {
+                    std::fs::write(&path, "[broken\n").unwrap();
+                    o.app.reload();
+                    let (got, text) = o.layout(tab);
+                    if got.is_some() || !text.contains(&format!("{last}.pcb.toml")) {
+                        wrong.push(format!("{tab}, {own:?} and {other:?}, {last} breaks: {got:?}"));
+                    }
+                }
+                let _ = std::fs::remove_dir_all(&dir);
+            }
+        }
+        assert!(wrong.is_empty(), "{} states are wrong\n{}", wrong.len(), wrong.join("\n"));
+    }
+
+    #[test]
+    fn an_item_that_does_not_open_is_not_swapped_for_another() {
+        let mut wrong = Vec::new();
+        for kind in [Kind::Board, Kind::Schematic, Kind::Layout] {
+            for own in ["broken", ""] {
+                let dir = preamp(kind, own, "opens");
+                let mut o = Opened::new(&dir, &format!("{}:preamp", kind.name()));
+                if let Some(other) = &o.app.selected {
+                    wrong.push(format!("{} {own:?}: {other:?}", kind.name()));
+                }
+                let text = o.text();
+                if !text.contains(&format!("{}:preamp", kind.name())) {
+                    wrong.push(format!("{} {own:?}: does not say it is missing", kind.name()));
+                }
+                // It opens as soon as the file does.
+                let good = std::fs::read_to_string(dir.join(format!("other{}", kind.ext())));
+                let good = good.unwrap().replacen("name = \"other\"", "name = \"preamp\"", 1);
+                std::fs::write(dir.join(format!("preamp{}", kind.ext())), good).unwrap();
+                o.app.reload();
+                if o.app.selected != Some((kind, "preamp".to_string())) {
+                    wrong.push(format!("{} {own:?} mended: {:?}", kind.name(), o.app.selected));
+                }
+                let _ = std::fs::remove_dir_all(&dir);
+            }
+        }
+        assert!(wrong.is_empty(), "{} states are wrong\n{}", wrong.len(), wrong.join("\n"));
+    }
+
+    /// `view --assemble` with a layout that does not open, or without one.
+    #[test]
+    fn assembling_a_layout_that_does_not_open_shows_no_other_one() {
+        let dir = preamp(Kind::Layout, "broken", "opens");
+        let cc = eframe::CreationContext::_new_kittest(egui::Context::default());
+        for select in [Some("pcb:preamp"), Some("PCB:preamp"), None] {
+            let app = App::new(&cc, dir.clone(), select.map(String::from), false, true);
+            assert_eq!(app.assembly_layout().ok(), None, "{select:?}");
+        }
+        let gone = preamp(Kind::Layout, "", "opens");
+        for select in ["pcb:preamp", "preamp", "preapm", "PCB:preamp"] {
+            let app = App::new(&cc, gone.clone(), Some(select.into()), false, true);
+            assert_eq!(app.assembly_layout().ok(), None, "{select}");
+        }
+        let app = App::new(&cc, gone.clone(), Some("sch:preamp".into()), false, true);
+        let i = app.assembly_layout().ok().expect("its only layout");
+        assert_eq!(app.project.layouts[i].name, "other");
+        let _ = std::fs::remove_dir_all(&gone);
+        let app = App::new(&cc, dir.clone(), Some("pcb:OTHER".into()), false, true);
+        let i = app.assembly_layout().ok().unwrap();
+        assert_eq!(app.project.layouts[i].name, "other");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_mended_file_does_not_take_the_user_off_another_page() {
+        let dir = preamp(Kind::Layout, "broken", "opens");
+        let mend = || {
+            let src = std::fs::read_to_string(dir.join("other.pcb.toml")).unwrap();
+            let src = src.replacen("name = \"other\"", "name = \"preamp\"", 1);
+            std::fs::write(dir.join("preamp.pcb.toml"), src).unwrap();
+        };
+        let cc = eframe::CreationContext::_new_kittest(egui::Context::default());
+        let mut left = App::new(&cc, dir.clone(), Some("pcb:preamp".into()), false, false);
+        left.switch(Tab::Assembly);
+        let mut assembles = App::new(&cc, dir.clone(), Some("pcb:preamp".into()), false, true);
+        mend();
+        for app in [&mut left, &mut assembles] {
+            app.reload();
+            assert!(app.tab == Tab::Assembly);
+        }
+        let i = assembles.assembly_layout().ok().unwrap();
+        assert_eq!(assembles.project.layouts[i].name, "preamp");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn leaving_a_revision_stays_on_the_same_item() {
+        let back = |o: &mut Opened, dir: &std::path::Path| {
+            o.app.revision = Some(Viewing { label: String::new(), working: dir.to_path_buf() });
+            o.app.back_to_working_copy();
+        };
+        let dir = preamp(Kind::Layout, "opens", "");
+        let mut o = Opened::new(&dir, "sch:preamp");
+        back(&mut o, &dir);
+        assert_eq!(o.app.selected, Some((Kind::Schematic, "preamp".to_string())));
+        let _ = std::fs::remove_dir_all(&dir);
+
+        let dir = preamp(Kind::Layout, "broken", "opens");
+        let mut o = Opened::new(&dir, "pcb:preamp");
+        back(&mut o, &dir);
+        assert_eq!(o.app.selected, None);
+        assert!(o.text().contains("pcb:preamp"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn another_project_starts_without_the_board_that_was_picked() {
+        let dirs = [(); 2].map(|_| preamp(Kind::Layout, "opens", "opens"));
+        let mut o = Opened::new(&dirs[0], "test plan");
+        o.pick("other");
+        assert_eq!(o.layout("test plan").0, Some("other"));
+        o.app.open(dirs[1].clone(), None);
+        o.app.tab = Tab::TestPlan;
+        assert_eq!(o.layout("test plan").0, None);
+        dirs.iter().for_each(|d| drop(std::fs::remove_dir_all(d)));
+    }
+
+    /// The only layout does not open, so there is none to pick and no way round fixing it.
+    #[test]
+    fn a_test_plan_offers_no_pick_that_does_not_help() {
+        let dir = preamp(Kind::Layout, "broken", "");
+        let mut o = Opened::new(&dir, "test plan");
+        for _ in 0..2 {
+            let text = o.text();
+            assert!(text.contains("`preamp.pcb.toml` did not load"), "{text}");
+            assert!(!text.contains("pick one") && !text.contains("name one"), "{text}");
+            o.pick("preamp");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_new_layout_starts_with_the_only_board_and_schematic() {
+        use crate::newlayout::{Form, create};
+        let mut wrong = Vec::new();
+        for kind in [Kind::Board, Kind::Schematic] {
+            for (own, other, want, broken) in STATES {
+                let dir = preamp(kind, own, other);
+                let project = Project::load(&dir).unwrap();
+                let mut form = Form::new(&project);
+                (form.place, form.name) = (false, "fresh".to_string());
+                let got = match kind {
+                    Kind::Board => form.board.clone(),
+                    _ => form.schematic.clone(),
+                };
+                let why = create(&project, &dir, &form).err().unwrap_or_default();
+                let says = why.contains(&format!("{broken}{}", kind.ext()));
+                if got != want.unwrap_or_default()
+                    || want.is_some() != why.is_empty()
+                    || !(broken.is_empty() || says)
+                {
+                    let what = kind.name();
+                    wrong.push(format!("{what} {own:?} and {other:?}: starts with {got:?}, {why}"));
+                }
+                if other == "opens" {
+                    match kind {
+                        Kind::Board => form.board = "other".into(),
+                        _ => form.schematic = "other".into(),
+                    }
+                    let (_, text, _) = create(&project, &dir, &form).unwrap();
+                    assert!(text.contains(&format!("{} = \"other\"", kind.name())), "{text}");
+                }
+                let _ = std::fs::remove_dir_all(&dir);
+            }
+        }
+        assert!(wrong.is_empty(), "{} states are wrong\n{}", wrong.len(), wrong.join("\n"));
     }
 
     #[test]
