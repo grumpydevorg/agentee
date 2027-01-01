@@ -351,12 +351,14 @@ impl Levels {
 }
 
 fn quantity(s: &str, units: &[(&str, f64)]) -> Option<f64> {
-    let lower = s.trim().replace('µ', "u").replace('Ω', "").to_ascii_lowercase();
-    let (body, scale) = units
+    // Only the unit is matched in lower case: `M` is a million and `m` a thousandth.
+    let s = s.trim().replace('µ', "u").replace('Ω', "");
+    let lower = s.to_ascii_lowercase();
+    let (len, scale) = units
         .iter()
-        .find_map(|(u, k)| lower.strip_suffix(u).map(|b| (b.trim().to_string(), *k)))
-        .unwrap_or((lower.clone(), 1.0));
-    let v = crate::sim::parse_value(&body)?;
+        .find_map(|(u, k)| lower.strip_suffix(u).map(|b| (b.len(), *k)))
+        .unwrap_or((s.len(), 1.0));
+    let v = crate::sim::parse_value(&s[..len])?;
     (v.is_finite() && v >= 0.0).then_some(v * scale)
 }
 
@@ -786,5 +788,25 @@ side = "bottom"
         };
         assert!(!pinless("H") && !pinless("FID"));
         assert!(pinless("U"));
+    }
+
+    #[test]
+    fn a_megohm_is_not_a_milliohm() {
+        let read = |pull: &str| {
+            let f: SymbolFile = toml::from_str(&format!(
+                "name = \"X\"\nlevels = {{ pull_up = \"{pull}\", leakage = \"50nA\" }}\n"
+            ))
+            .unwrap();
+            let mut d = Diags::new("X");
+            let l = f.resolve(&mut d).levels.unwrap();
+            assert!(!d.has_errors(), "{:?}", d.list);
+            assert!((l.leakage.unwrap() - 50e-9).abs() < 1e-15);
+            l.pull_up.unwrap()
+        };
+        for (text, ohms) in
+            [("1M", 1e6), ("2M2", 2.2e6), ("1Mohm", 1e6), ("45K", 45e3), ("47kΩ", 47e3)]
+        {
+            assert!((read(text) / ohms - 1.0).abs() < 1e-9, "{text}: {}", read(text));
+        }
     }
 }
