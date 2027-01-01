@@ -1,3 +1,4 @@
+use crate::files::copy_some;
 use agentee_core::Project;
 use agentee_core::diag::Severity;
 use agentee_core::layout::LayoutFile;
@@ -155,19 +156,12 @@ fn connector_off_the_edge_is_a_notice() {
     assert!(rule(&edge, "placement-connector-not-at-edge").is_empty());
 }
 
-fn copy_dir(from: &Path, to: &Path, all: bool) {
-    std::fs::create_dir_all(to).unwrap();
-    for e in std::fs::read_dir(from).unwrap() {
-        let e = e.unwrap();
-        let name = e.file_name().to_string_lossy().to_string();
-        if e.file_type().unwrap().is_dir() {
-            if name == "symbols" || name == "footprints" {
-                copy_dir(&e.path(), &to.join(&name), true);
-            }
-        } else if all || name.ends_with(".board.toml") || name.ends_with(".sch.toml") {
-            std::fs::copy(e.path(), to.join(&name)).unwrap();
-        }
-    }
+/// The board and schematics of the example with their parts, and no layout.
+fn copy_unplaced(to: &Path) {
+    const KEPT: [&str; 4] = [".board.toml", ".sch.toml", ".sym.toml", ".fp.toml"];
+    copy_some(&lna(), to, &|name| {
+        name == "symbols" || name == "footprints" || KEPT.iter().any(|end| name.ends_with(end))
+    });
 }
 
 fn run_place(dir: &Path, opts: &PlaceOptions) -> place::PlaceResult {
@@ -222,7 +216,7 @@ fn write_placements(dir: &Path, extra: &str, r: &place::PlaceResult) {
 #[test]
 fn place_lna_is_legal_and_deterministic() {
     let dir = temp_dir("lna");
-    copy_dir(&lna(), &dir, false);
+    copy_unplaced(&dir);
     std::fs::write(
         dir.join("lna.pcb.toml"),
         "name = \"lna\"\nboard = \"lna\"\nschematic = \"lna\"\n",
@@ -267,7 +261,7 @@ fn place_lna_is_legal_and_deterministic() {
 #[test]
 fn locked_parts_and_pinned_edges_are_kept() {
     let dir = temp_dir("lock");
-    copy_dir(&lna(), &dir, false);
+    copy_unplaced(&dir);
     std::fs::write(
         dir.join("lna.pcb.toml"),
         "name = \"lna\"\nboard = \"lna\"\nschematic = \"lna\"\n\n[place]\nedges = { J1 = \"left\", J2 = \"right\" }\n\n[[footprints]]\nref = \"U1\"\nat = [18.0, 12.0]\nrotation = 90\nlocked = true\n",
@@ -295,7 +289,7 @@ fn courtyards(p: &agentee_core::layout::Placed) -> Vec<Vec<[f64; 2]>> {
 #[test]
 fn placement_keeps_parts_out_of_board_cutouts() {
     let dir = temp_dir("cutout");
-    copy_dir(&lna(), &dir, false);
+    copy_unplaced(&dir);
     let board = std::fs::read_to_string(dir.join("lna.board.toml")).unwrap();
     std::fs::write(
         dir.join("lna.board.toml"),
@@ -327,7 +321,7 @@ fn placement_keeps_parts_out_of_board_cutouts() {
 #[test]
 fn a_part_left_off_the_board_is_reported_failed() {
     let dir = temp_dir("nofit");
-    copy_dir(&lna(), &dir, false);
+    copy_unplaced(&dir);
     let board = std::fs::read_to_string(dir.join("lna.board.toml")).unwrap();
     std::fs::write(
         dir.join("lna.board.toml"),
@@ -351,7 +345,7 @@ fn a_part_left_off_the_board_is_reported_failed() {
 #[test]
 fn fiducials_go_to_corners_clear_of_the_edge_and_parts() {
     let dir = temp_dir("fid");
-    copy_dir(&lna(), &dir, false);
+    copy_unplaced(&dir);
     let hackrf = lna().join("../hackrf-pro");
     std::fs::copy(
         hackrf.join("footprints/Fiducial_1mm_Mask2mm.fp.toml"),
@@ -417,7 +411,7 @@ fn fiducials_go_to_corners_clear_of_the_edge_and_parts() {
 #[test]
 fn settled_labels_clear_the_silk_errors_of_a_fresh_placement() {
     let dir = temp_dir("labels");
-    copy_dir(&lna(), &dir, false);
+    copy_unplaced(&dir);
     std::fs::write(
         dir.join("lna.pcb.toml"),
         "name = \"lna\"\nboard = \"lna\"\nschematic = \"lna\"\n",
@@ -516,7 +510,7 @@ fn board_art(text: &str) -> String {
 #[test]
 fn parts_stay_off_board_silk_text() {
     let dir = temp_dir("boardsilk");
-    copy_dir(&lna(), &dir, false);
+    copy_unplaced(&dir);
     let art = board_art(&std::fs::read_to_string(lna().join("lna.pcb.toml")).unwrap())
         .replace("kind = \"text\"", "kind = \"text\"\nlocked = true");
     assert!(art.contains("RF OUT") && art.contains("locked = true"));
@@ -544,7 +538,7 @@ fn parts_stay_off_board_silk_text() {
 #[test]
 fn place_moves_unlocked_board_text_off_parts() {
     let dir = temp_dir("movetext");
-    copy_dir(&lna(), &dir, false);
+    copy_unplaced(&dir);
     let text = "[[graphics]]\nkind = \"text\"\nlayer = \"F.SilkS\"\nat = [18, 12]\ntext = \"MIDDLE\"\nsize = 1\n";
     std::fs::write(
         dir.join("lna.pcb.toml"),
@@ -579,7 +573,7 @@ fn place_moves_unlocked_board_text_off_parts() {
 #[test]
 fn roomy_boards_reserve_clear_reference_labels() {
     let dir = temp_dir("labelroom");
-    copy_dir(&lna(), &dir, false);
+    copy_unplaced(&dir);
     std::fs::write(
         dir.join("lna.pcb.toml"),
         "name = \"lna\"\nboard = \"lna\"\nschematic = \"lna\"\n",

@@ -16,6 +16,8 @@ All notable changes to agentee are listed here. The format follows
 - A pour no longer loses a whole piece where the clearance round a track, pad or via ends right beside the middle
   of that piece. `zone-islands` counts the pieces that were removed and not bits of them. Stored fills are stale;
   `agentee fill` refreshes them.
+- A layout that names no board no longer lands on another one when its own board file does not open. The same
+  holds for the schematic of a layout or a simulation, and for the layout of a simulation.
 - Zone fills cached in `~/.cache/agentee/fills` by a different build of the fill code are no longer
   reused. `AGENTEE_FILL_CACHE` moves the cache.
 - `view` works at phone width: the header and toolbars wrap, the details column sits below the
