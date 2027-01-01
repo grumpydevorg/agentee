@@ -1128,3 +1128,37 @@ fn a_file_that_does_not_load_is_not_edited() {
     assert!(err.contains("title"), "{err}");
     assert_eq!(before, sch(&d, "t.sch.toml"));
 }
+
+#[test]
+fn untrack_takes_one_layer_and_never_guesses_between_two() {
+    let d = dir("untrack-layer");
+    std::fs::write(
+        d.join("b.board.toml"),
+        "name = \"b\"\nfab = \"jlcpcb\"\n[outline]\nsize = [30, 20]\n[stackup]\npreset = \"jlcpcb-2l-1.6mm\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        d.join("t.sch.toml"),
+        "name = \"t\"\nboard = \"b\"\n[[parts]]\nref = \"R1\"\nsymbol = \"R\"\nvalue = \"1k\"\nat = [10.16, 20.32]\n\
+         [[nets]]\nname = \"A\"\npins = [\"R1.1\"]\n",
+    )
+    .unwrap();
+    let layout = "name = \"t\"\nboard = \"b\"\nschematic = \"t\"\n\
+         [[tracks]]\nnet = \"A\"\nlayer = \"F.Cu\"\npoints = [[1, 1], [2, 1]]\n\
+         [[tracks]]\nnet = \"A\"\nlayer = \"B.Cu\"\npoints = [[1, 1], [2, 1]]\n";
+    std::fs::write(d.join("t.pcb.toml"), layout).unwrap();
+    let untrack = |rest: &[&str]| run(&d, &[&["edit", "pcb", "t", "untrack"], rest].concat());
+
+    let (_, err, ok) = untrack(&["1,1", "2,1"]);
+    assert!(!ok && err.contains("F.Cu and B.Cu") && err.contains("--layer"), "{err}");
+    let (_, err, ok) = untrack(&["1,1", "2,1", "--layer", "Fr.Cu"]);
+    assert!(!ok && err.contains("not a copper layer"), "{err}");
+    assert_eq!(sch(&d, "t.pcb.toml"), layout, "a refused command writes nothing");
+
+    let (out, _, _) = untrack(&["1,1", "2,1", "--layer", "F.Cu"]);
+    assert!(out.contains("cut the span from 1 tracks"), "{out}");
+    let pcb = sch(&d, "t.pcb.toml");
+    assert!(!pcb.contains("F.Cu") && pcb.contains("B.Cu"), "{pcb}");
+    let (_, err, ok) = untrack(&["A", "--layer", "F.Cu"]);
+    assert!(!ok && err.contains("no track of net `A` on F.Cu"), "{err}");
+}
