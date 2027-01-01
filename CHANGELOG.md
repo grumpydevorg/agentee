@@ -13,6 +13,9 @@ All notable changes to agentee are listed here. The format follows
   `Eco1.User` and `Eco2.User` are known now.
 - `fab` keeps a piece of a pour that lies in a hole of the same pour, and copper of one zone where another of its
   net has a hole. It was missing from the Gerber file, while `check` counted it as there.
+- A pour no longer loses a whole piece where the clearance round a track, pad or via ends right beside the middle
+  of that piece. `zone-islands` counts the pieces that were removed and not bits of them. Stored fills are stale;
+  `agentee fill` refreshes them.
 - Zone fills cached in `~/.cache/agentee/fills` by a different build of the fill code are no longer
   reused. `AGENTEE_FILL_CACHE` moves the cache.
 - `view` works at phone width: the header and toolbars wrap, the details column sits below the

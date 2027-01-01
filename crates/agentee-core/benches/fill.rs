@@ -42,7 +42,7 @@ fn fill(c: &mut Criterion) {
         }
         for case in &cases {
             let filled = OnceCell::new();
-            let raster = || filled.get_or_init(|| case.fill());
+            let poured = || filled.get_or_init(|| case.fill());
             let clipped = OnceCell::new();
             let clip = || clipped.get_or_init(|| case.clip());
             let cut: OnceCell<Shapes> = OnceCell::new();
@@ -50,7 +50,7 @@ fn fill(c: &mut Criterion) {
             let label = case.name.replace('/', ".");
             let id = |f: &str| BenchmarkId::new(f, &label);
             g.bench_function(id("fill_zone"), |b| b.iter(|| case.fill()));
-            g.bench_function(id("vector_fill"), |b| b.iter(|| case.vector(black_box(raster()))));
+            g.bench_function(id("vector_fill"), |b| b.iter(|| case.vector()));
             g.bench_function(id("clip"), |b| b.iter(|| case.clip()));
             g.bench_function(id("overlay"), |b| {
                 b.iter(|| case.overlay(black_box(&clip().0), black_box(&clip().1)))
@@ -58,19 +58,12 @@ fn fill(c: &mut Criterion) {
             g.bench_function(id("min_width"), |b| {
                 b.iter_batched(|| overlaid().clone(), |s| case.open(s), BatchSize::LargeInput)
             });
-            g.bench_function(id("probe"), |b| {
-                b.iter_batched(
-                    || overlaid().clone(),
-                    |s| case.probe(s, raster()),
-                    BatchSize::LargeInput,
-                )
-            });
             g.bench_function(id("keep_connected"), |b| {
-                b.iter(|| case.keep_connected(black_box(&raster().rings)))
+                b.iter(|| case.keep_connected(black_box(&poured().rings)))
             });
             g.bench_function(id("rasterize"), |b| {
                 b.iter_batched_ref(
-                    || raster().clone(),
+                    || poured().clone(),
                     |f| case.rasterize(f),
                     BatchSize::LargeInput,
                 )
