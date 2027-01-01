@@ -57,6 +57,10 @@ All notable changes to agentee are listed here. The format follows
   lists the boards to pick from.
 - `view --select` with an item that does not open says so and shows it once it is fixed, and no longer opens another.
   Going to a revision and back stays on a schematic that shares its name with a layout.
+- `pinswap` also swaps a pin that the schematic gives by its name. It stayed where it was, so two
+  nets could end up on one pin. Text that only looks like a pin is left alone.
+- `[levels]` reads `pull_up = "1M"` as a million ohm. It was a thousandth of one, which is a short to
+  the rail.
 - Zone fills cached in `~/.cache/agentee/fills` by a different build of the fill code are no longer
   reused. `AGENTEE_FILL_CACHE` moves the cache.
 - `view` works at phone width: the header and toolbars wrap, the details column sits below the

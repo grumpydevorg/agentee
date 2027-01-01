@@ -157,6 +157,21 @@ pub struct PinRef {
     pub pin: usize,
 }
 
+/// The pins `pin` of part `reference` can mean: the one with that number, else all with that name.
+fn pins_called(parts: &[Part], reference: &str, pin: &str) -> Vec<PinRef> {
+    let of_part = || {
+        parts
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| p.reference == reference)
+            .flat_map(|(part, p)| p.pins().map(move |(pin, n)| (PinRef { part, pin }, n)))
+    };
+    match of_part().find(|(_, n)| n.number == pin) {
+        Some((r, _)) => vec![r],
+        None => of_part().filter(|(_, n)| n.name == pin).map(|(r, _)| r).collect(),
+    }
+}
+
 #[derive(Clone, Debug, Serialize)]
 pub struct Net {
     pub name: String,
@@ -352,34 +367,17 @@ impl SchematicFile {
                 d.error(at, format!("`{spec}` should be REF.PIN, like U1.3"));
                 return None;
             };
-            let candidates: Vec<(usize, usize)> = parts
-                .iter()
-                .enumerate()
-                .filter(|(_, p)| p.reference == r)
-                .flat_map(|(pi, p)| p.pins().map(move |(ni, n)| (pi, ni, n)))
-                .filter(|(_, _, n)| n.number == pin)
-                .map(|(pi, ni, _)| (pi, ni))
-                .collect();
-            let by_name: Vec<(usize, usize)> = parts
-                .iter()
-                .enumerate()
-                .filter(|(_, p)| p.reference == r)
-                .flat_map(|(pi, p)| p.pins().map(move |(ni, n)| (pi, ni, n)))
-                .filter(|(_, _, n)| n.name == pin)
-                .map(|(pi, ni, _)| (pi, ni))
-                .collect();
-            match (candidates.first(), by_name.as_slice()) {
-                (Some(&(part, pin)), _) => Some(PinRef { part, pin }),
-                (None, [(part, pin)]) => Some(PinRef { part: *part, pin: *pin }),
-                (None, []) if !parts.iter().any(|p| p.reference == r) => {
+            match pins_called(&parts, r, pin).as_slice() {
+                [one] => Some(*one),
+                [] if !parts.iter().any(|p| p.reference == r) => {
                     d.error(at, format!("no part `{r}`"));
                     None
                 }
-                (None, []) => {
+                [] => {
                     d.error(at, format!("`{r}` has no pin `{pin}`"));
                     None
                 }
-                (None, _) => {
+                _ => {
                     d.error(at, format!("`{r}` has several pins named `{pin}`, use the number"));
                     None
                 }
@@ -464,6 +462,12 @@ impl Schematic {
 
     pub fn net_of(&self, r: PinRef) -> Option<usize> {
         self.nets.iter().position(|n| n.pins.contains(&r))
+    }
+
+    /// The number of the pin a schematic file calls `pin` on part `reference`.
+    pub fn pin_number(&self, reference: &str, pin: &str) -> Option<&str> {
+        let [r] = pins_called(&self.parts, reference, pin)[..] else { return None };
+        Some(&self.parts[r.part].symbol.pins[r.pin].number)
     }
 
     pub fn pin_label(&self, r: PinRef) -> String {
