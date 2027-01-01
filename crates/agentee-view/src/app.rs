@@ -184,12 +184,14 @@ pub struct App {
     error: Option<String>,
     tab: Tab,
     selected: Option<(Kind, String)>,
+    /// The file of what is selected, as two can have the same name.
+    selected_file: PathBuf,
     assembly: Option<String>,
     show_list: bool,
     list_over: bool,
     library: crate::library::Shelf,
     plan: crate::testplan::State,
-    last: std::collections::HashMap<Kind, String>,
+    last: std::collections::HashMap<Kind, (PathBuf, String)>,
     guides: std::collections::HashMap<String, crate::assembly::Guide>,
     filter: String,
     st: PageState,
@@ -229,6 +231,7 @@ impl App {
             error: None,
             tab: Tab::Item(Kind::Symbol),
             selected: None,
+            selected_file: PathBuf::new(),
             assembly: None,
             show_list: true,
             list_over: false,
@@ -308,7 +311,7 @@ impl App {
         let refs = self.project.all_refs();
         let first = |k: Kind| refs.iter().find(|r| r.kind() == k).copied();
         let pick = match &select {
-            Some(n) => self.project.find(n),
+            Some(n) => self.named(n),
             None => first(Kind::Layout)
                 .or_else(|| first(Kind::Schematic))
                 .or_else(|| refs.first().copied()),
@@ -457,8 +460,9 @@ impl App {
                 self.project = p;
                 self.error = None;
                 self.st.sync(&self.ctx, &self.project);
+                self.follow();
                 if let Some(n) = self.pending_select.clone()
-                    && let Some(r) = self.project.find(&n)
+                    && let Some(r) = self.named(&n)
                 {
                     self.select(r);
                 }
@@ -478,21 +482,43 @@ impl App {
         self.loading = Some(rx);
     }
 
+    /// The item of a name, unless two files have it.
+    fn named(&self, name: &str) -> Option<ItemRef> {
+        self.project.find(name).filter(|r| self.project.shared_name(*r).is_none())
+    }
+
     fn select(&mut self, r: ItemRef) {
-        let kind = r.kind();
-        self.tab = Tab::Item(kind);
-        let name = self.project.name_of(r).to_string();
-        self.last.insert(kind, name.clone());
-        self.selected = Some((kind, name));
+        self.tab = Tab::Item(r.kind());
+        self.keep(r);
         self.pending_select = None;
     }
 
+    fn keep(&mut self, r: ItemRef) {
+        let (kind, name) = (r.kind(), self.project.name_of(r).to_string());
+        self.selected_file = self.project.path_of(r).to_path_buf();
+        self.last.insert(kind, (self.selected_file.clone(), name.clone()));
+        self.selected = Some((kind, name));
+    }
+
+    /// Stays on the selected item when its file has another name in it, or was moved. One that does not open waits.
+    fn follow(&mut self) {
+        let Some((kind, name)) = &self.selected else { return };
+        let failed = |d: &agentee_core::Diagnostic| d.file.as_ref() == Some(&self.selected_file);
+        let moved = || match self.project.failures.iter().any(failed) {
+            true => None,
+            false => self.named(&format!("{}:{name}", kind.name())),
+        };
+        if let Some(r) = self.current().or_else(moved) {
+            self.keep(r);
+        }
+    }
+
     fn current(&self) -> Option<ItemRef> {
-        let (kind, name) = self.selected.as_ref()?;
+        let (kind, _) = self.selected.as_ref()?;
         self.project
             .all_refs()
             .into_iter()
-            .find(|r| r.kind() == *kind && self.project.name_of(*r) == name)
+            .find(|r| r.kind() == *kind && self.project.path_of(*r) == self.selected_file)
     }
 
     fn poll_progress(&mut self, ctx: &egui::Context) {
@@ -643,10 +669,12 @@ impl App {
         let refs = self.project.all_refs();
         let of_kind = |r: &&ItemRef| r.kind() == kind;
         let last = self.last.get(&kind).cloned();
-        let pick = refs
-            .iter()
-            .filter(of_kind)
-            .find(|r| last.as_deref() == Some(self.project.name_of(**r)))
+        let of_last = |by: &dyn Fn(ItemRef, &(PathBuf, String)) -> bool| {
+            let last = last.as_ref()?;
+            refs.iter().filter(of_kind).find(|r| by(**r, last))
+        };
+        let pick = of_last(&|r, (file, _)| self.project.path_of(r) == file)
+            .or_else(|| of_last(&|r, (_, name)| self.project.name_of(r) == name))
             .or_else(|| refs.iter().find(of_kind))
             .copied();
         match pick {
@@ -762,6 +790,13 @@ impl App {
                 }
             }
             rows.sort_by(|a, b| a.1.cmp(&b.1));
+        }
+        for row in rows.iter_mut() {
+            if self.project.shared_name(row.0).is_some() {
+                let path = self.project.path_of(row.0);
+                let file = path.strip_prefix(&self.project.root).unwrap_or(path);
+                row.1 = format!("{} ({})", row.1, file.display());
+            }
         }
         let current = self.current();
         let mut clicked = None;
@@ -1001,7 +1036,12 @@ impl eframe::App for App {
                             });
                     }
                     let why = match &self.pending_select {
-                        Some(n) => format!("`{n}` is not there. Pick an item in the list."),
+                        Some(n) => {
+                            let shared =
+                                self.project.find(n).and_then(|r| self.project.shared_name(r));
+                            let why = shared.unwrap_or_else(|| format!("`{n}` is not there"));
+                            format!("{why}. Pick an item in the list.")
+                        }
                         None => "Nothing selected. Pick an item in the list.".to_string(),
                     };
                     crate::pages::nothing_shown(ui, &why);
@@ -1447,6 +1487,99 @@ mod tests {
             o.pick("preamp");
         }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Two layouts named `preamp`, in `other.pcb.toml` and `preamp.pcb.toml`.
+    fn copied() -> PathBuf {
+        let dir = preamp(Kind::Layout, "opens", "opens");
+        let other = dir.join("other.pcb.toml");
+        let src = std::fs::read_to_string(&other).unwrap();
+        std::fs::write(&other, src.replacen("name = \"other\"", "name = \"preamp\"", 1)).unwrap();
+        dir
+    }
+
+    /// The page of a layout edits its file.
+    #[test]
+    fn a_picked_layout_is_not_another_with_its_name() {
+        let dir = copied();
+        let mut o = Opened::new(&dir, "board:preamp");
+        for r in [ItemRef::Layout(0), ItemRef::Layout(1)] {
+            o.app.select(r);
+            assert_eq!(o.app.current(), Some(r));
+            o.app.reload();
+            assert_eq!(o.app.current(), Some(r), "after a reload");
+            o.app.switch(Tab::Item(Kind::Board));
+            o.app.switch(Tab::Item(Kind::Layout));
+            assert_eq!(o.app.current(), Some(r), "back on the tab");
+        }
+        let at = |o: &Opened| o.app.current().map(|r| o.app.project.path_of(r).to_path_buf());
+        let file = at(&o).unwrap();
+        let src = std::fs::read_to_string(&file).unwrap();
+        std::fs::write(&file, format!("{src}\n[broken\n")).unwrap();
+        o.app.reload();
+        assert_eq!(at(&o), None, "its file does not open");
+        std::fs::write(&file, src).unwrap();
+        o.app.reload();
+        assert_eq!(at(&o), Some(file));
+    }
+
+    #[test]
+    fn what_is_selected_follows_its_file_and_then_its_name() {
+        let dir = copied();
+        let other = dir.join("other.pcb.toml");
+        let mut o = Opened::new(&dir, "board:preamp");
+        o.app.select(ItemRef::Layout(0));
+        o.app.switch(Tab::Assembly);
+        let at = |o: &Opened| o.app.current().map(|r| o.app.project.path_of(r).to_path_buf());
+        assert!(at(&o).unwrap().ends_with("other.pcb.toml"));
+
+        // A copy gets its own name, and the history opens that one.
+        let src = std::fs::read_to_string(&other).unwrap();
+        let renamed = src.replacen("name = \"preamp\"", "name = \"second\"", 1);
+        std::fs::write(&other, renamed).unwrap();
+        o.app.reload();
+        assert!(at(&o).unwrap().ends_with("other.pcb.toml"));
+        assert_eq!(o.app.selection().as_deref(), Some("layout:second"));
+
+        // The file is moved, and what is in it stays.
+        std::fs::rename(&other, dir.join("second.pcb.toml")).unwrap();
+        o.app.reload();
+        assert!(at(&o).unwrap().ends_with("second.pcb.toml"));
+        assert!(o.app.tab == Tab::Assembly, "a reload leaves the tab");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_name_that_two_layouts_have_opens_once_it_is_the_name_of_one() {
+        let dir = copied();
+        let mut o = Opened::new(&dir, "pcb:preamp");
+        o.app.reload();
+        assert_eq!(o.app.current(), None);
+        let other = dir.join("other.pcb.toml");
+        let src = std::fs::read_to_string(&other).unwrap();
+        std::fs::write(&other, src.replacen("name = \"preamp\"", "name = \"other\"", 1)).unwrap();
+        o.app.reload();
+        let at = o.app.current().map(|r| o.app.project.path_of(r).to_path_buf());
+        assert!(at.unwrap().ends_with("preamp.pcb.toml"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_name_that_two_layouts_have_opens_neither() {
+        let dir = copied();
+        let mut o = Opened::new(&dir, "pcb:preamp");
+        assert_eq!(o.app.current(), None);
+        let text = o.text();
+        for file in ["other.pcb.toml", "preamp.pcb.toml"] {
+            assert!(text.contains(&format!("`{file}`")), "{text}");
+            assert!(
+                text.contains(&format!("preamp ({file})")),
+                "the list tells them apart: {text}"
+            );
+        }
+        o.app.switch(Tab::Assembly);
+        o.app.assembly = Some("preamp".into());
+        assert!(o.app.assembly_layout().is_err());
     }
 
     #[test]

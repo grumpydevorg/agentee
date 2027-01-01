@@ -3,7 +3,7 @@ pub mod pcb;
 pub mod sch;
 
 use agentee_core::Severity;
-use agentee_core::project::{Kind, Project, unclear};
+use agentee_core::project::{Kind, Project, shared, unclear};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -433,26 +433,27 @@ impl Session {
         Ok(Session { root, project, docs, broken, unparsed, target: None })
     }
 
-    pub fn item(&self, kind: Kind, name: &str) -> Option<(PathBuf, Kind)> {
+    pub fn item(&self, kind: Kind, name: &str) -> Result<Option<(PathBuf, Kind)>, String> {
         let name = name.rsplit(':').next().unwrap_or(name);
         let stem = |p: &Path| {
             p.file_name().map(|n| n.to_string_lossy().replace(kind.ext(), "")).unwrap_or_default()
         };
         let docs: Vec<(&PathBuf, &DocumentMut)> =
             self.docs.iter().filter(|(p, _)| Kind::of(p) == Some(kind)).collect();
-        for (path, doc) in &docs {
+        let named = docs.iter().filter(|(path, doc)| {
             let named = doc.get("name").and_then(|v| v.as_str()).unwrap_or_default();
-            if named == name || (named.is_empty() && stem(path) == name) {
-                return Some(((*path).clone(), kind));
-            }
+            named == name || (named.is_empty() && stem(path) == name)
+        });
+        let named: Vec<&PathBuf> = named.map(|(path, _)| *path).collect();
+        if named.len() > 1 {
+            return Err(shared(kind, name, &self.root, named.iter().map(|p| p.as_path())));
         }
-        docs.iter()
-            .find(|(p, _)| stem(p).eq_ignore_ascii_case(name))
-            .map(|(p, _)| ((*p).clone(), kind))
+        let by_file = || docs.iter().map(|(p, _)| *p).find(|p| stem(p).eq_ignore_ascii_case(name));
+        Ok(named.first().copied().or_else(by_file).map(|p| (p.clone(), kind)))
     }
 
     pub fn target(&mut self, kind: Kind, name: &str) -> Result<PathBuf, String> {
-        if let Some(found) = self.item(kind, name) {
+        if let Some(found) = self.item(kind, name)? {
             self.target = Some(found.clone());
             return Ok(found.0);
         }
@@ -799,6 +800,9 @@ pub fn only_item(root: &Path, kind: Kind) -> Result<String, String> {
         [] => {
             let what = kind.name();
             Err(format!("no {what} in the project, add one with `agentee new {what} NAME`"))
+        }
+        [(_, first), rest @ ..] if rest.iter().all(|(_, n)| n == first) => {
+            Err(shared(kind, first, &s.root, names.iter().map(|(p, _)| p.as_path())))
         }
         many => {
             let mut names: Vec<String> = many.iter().map(|(_, n)| n.clone()).collect();

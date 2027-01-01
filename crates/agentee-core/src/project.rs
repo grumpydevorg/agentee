@@ -161,6 +161,7 @@ pub fn parse<T: serde::de::DeserializeOwned>(src: &str) -> Result<T, (String, St
 }
 
 fn flatten(
+    root: &Path,
     file: &SchematicFile,
     all: &[(PathBuf, SchematicFile)],
     lib: &Library,
@@ -178,11 +179,21 @@ fn flatten(
             d.error("sheets", format!("sheet `{name}` includes itself"));
             continue;
         }
-        let Some((_, child)) = all.iter().find(|(_, s)| &s.name == name) else {
-            d.error("sheets", format!("no schematic named `{name}`"));
-            continue;
+        let mut named = all.iter().filter(|(_, s)| &s.name == name);
+        let child = match (named.next(), named.next()) {
+            (Some((_, child)), None) => child,
+            (None, _) => {
+                d.error("sheets", format!("no schematic named `{name}`"));
+                continue;
+            }
+            _ => {
+                let files = all.iter().filter(|(_, s)| &s.name == name);
+                let files = files.map(|(f, _)| f.as_path());
+                d.error("sheets", shared(Kind::Schematic, name, root, files));
+                continue;
+            }
         };
-        let (child, _) = flatten(child, all, lib, stack, &mut Diags::new(name), routed);
+        let (child, _) = flatten(root, child, all, lib, stack, &mut Diags::new(name), routed);
         let bounds = if routed {
             child.resolve(lib, &mut Diags::new(name)).bounds()
         } else {
@@ -224,6 +235,30 @@ pub fn unclear(kind: Kind, unopened: &[String]) -> String {
         "{} did not load, so it is not known which {what} is meant: fix it, or name one with",
         quoted(unopened)
     )
+}
+
+/// Why a name does not say which file of a kind is meant: all of these have it.
+pub fn shared<'a>(
+    kind: Kind,
+    name: &str,
+    root: &Path,
+    files: impl Iterator<Item = &'a Path>,
+) -> String {
+    let files: Vec<String> =
+        files.map(|f| f.strip_prefix(root).unwrap_or(f).display().to_string()).collect();
+    format!("several {}s are named `{name}`: {}; give each its own", kind.name(), quoted(&files))
+}
+
+/// Names are unique per kind, so each file that has the name of another says so.
+fn same_names<T>(kind: Kind, entries: &mut [Entry<T>]) {
+    let mut count = std::collections::HashMap::new();
+    for e in entries.iter() {
+        *count.entry(e.name.clone()).or_insert(0) += 1;
+    }
+    for e in entries.iter_mut().filter(|e| count[&e.name] > 1) {
+        let message = format!("another {} is also named `{}`", kind.name(), e.name);
+        push(e, Severity::Error, "name", message);
+    }
 }
 
 fn quoted(names: &[String]) -> String {
@@ -464,7 +499,7 @@ impl Project {
                 .or(maps.as_ref().and_then(|r| r.layout_hash))
                 .or(channel.as_ref().and_then(|r| r.layout_hash));
             item.copper_now = if cascade(&file) {
-                p.sims.iter().find(|s| s.name == item.board).and_then(|s| s.item.copper_now)
+                p.sim(&item.board).ok().and_then(|s| s.item.copper_now)
             } else {
                 p.boards
                     .iter()
@@ -484,6 +519,10 @@ impl Project {
             p.sims.push(Entry { name: item.name.clone(), diags: tag(d, &f), path: f, item });
         }
         p.measure_interfaces();
+        same_names(Kind::Board, &mut p.boards);
+        same_names(Kind::Schematic, &mut p.schematics);
+        same_names(Kind::Layout, &mut p.layouts);
+        same_names(Kind::Sim, &mut p.sims);
         Ok(p)
     }
 
@@ -583,7 +622,8 @@ impl Project {
                 footprints: self.footprints.iter().map(|e| (e.name.as_str(), &e.item)).collect(),
                 netclasses: board.map(|b| b.netclasses.iter().map(|n| n.name.clone()).collect()),
             };
-            let (whole, frames) = flatten(file, sch_files, &lib, &mut Vec::new(), &mut d, checked);
+            let (whole, frames) =
+                flatten(&self.root, file, sch_files, &lib, &mut Vec::new(), &mut d, checked);
             let mut item = if checked {
                 let mut item = whole.resolve(&lib, &mut d);
                 if let Some(b) = board {
@@ -662,8 +702,10 @@ impl Project {
         let sims: Vec<crate::interface::Measured> = self
             .sims
             .iter()
-            .map(|s| crate::interface::Measured {
+            .enumerate()
+            .map(|(i, s)| crate::interface::Measured {
                 name: &s.name,
+                shared: self.shared_name(ItemRef::Sim(i)),
                 stale: s.item.stale,
                 untracked: s.item.copper_then.is_none(),
                 fdtd: s.item.result.as_ref(),
@@ -748,13 +790,16 @@ impl Project {
         Some(item)
     }
 
+    /// The simulation whose result another one takes.
+    fn board_sim(&self, sim: &Sim, d: &mut Diags) -> Option<&Entry<Sim>> {
+        if sim.board.is_empty() {
+            return None;
+        }
+        self.sim(&sim.board).map_err(|why| d.error("board", why)).ok()
+    }
+
     fn check_pdn(&self, path: &Path, sim: &Sim, hash: u64, d: &mut Diags) -> u64 {
-        let Some(board) = self.sims.iter().find(|s| s.name == sim.board) else {
-            if !sim.board.is_empty() {
-                d.error("board", format!("no sim named `{}`", sim.board));
-            }
-            return hash;
-        };
+        let Some(board) = self.board_sim(sim, d) else { return hash };
         let Some(r) = &board.item.result else {
             d.error("board", format!("`{}` has not run yet", sim.board));
             return hash;
@@ -810,12 +855,7 @@ impl Project {
                 }
             }
         }
-        let Some(board) = self.sims.iter().find(|s| s.name == sim.board) else {
-            if !sim.board.is_empty() {
-                d.error("board", format!("no sim named `{}`", sim.board));
-            }
-            return hash;
-        };
+        let Some(board) = self.board_sim(sim, d) else { return hash };
         let Some(r) = &board.item.result else {
             d.error("board", format!("`{}` has not run yet", sim.board));
             return hash;
@@ -857,12 +897,7 @@ impl Project {
     }
 
     fn check_cascade(&self, path: &Path, sim: &Sim, hash: u64, d: &mut Diags) -> u64 {
-        let Some(board) = self.sims.iter().find(|s| s.name == sim.board) else {
-            if !sim.board.is_empty() {
-                d.error("board", format!("no FDTD sim named `{}`", sim.board));
-            }
-            return hash;
-        };
+        let Some(board) = self.board_sim(sim, d) else { return hash };
         if board.item.kind != crate::sim::SimKind::Fdtd {
             d.error("board", format!("`{}` is not an FDTD sim", sim.board));
             return hash;
@@ -951,14 +986,23 @@ impl Project {
         let what = kind.name();
         let unopened = self.unopened(kind);
         let loaded: Vec<&Entry<T>> = loaded.collect();
+        let shared = |name: &str| {
+            let named = loaded.iter().filter(|e| e.name == name);
+            shared(kind, name, &self.root, named.map(|e| e.path.as_path()))
+        };
         match (name, loaded.as_slice()) {
-            (Some(n), all) => all.iter().find(|e| e.name == n).copied().ok_or_else(|| {
-                let missing = format!("no {what} named `{n}`");
-                if unopened.is_empty() {
-                    return missing;
+            (Some(n), all) => {
+                let mut named = all.iter().filter(|e| e.name == n);
+                match (named.next(), named.next()) {
+                    (Some(one), None) => Ok(*one),
+                    (Some(_), Some(_)) => Err(shared(n)),
+                    (None, _) if unopened.is_empty() => Err(format!("no {what} named `{n}`")),
+                    (None, _) => Err(format!(
+                        "no {what} named `{n}`, and {} did not load",
+                        quoted(&unopened)
+                    )),
                 }
-                format!("{missing}, and {} did not load", quoted(&unopened))
-            }),
+            }
             (None, _) if !unopened.is_empty() => {
                 Err(format!("{} `{what}`", unclear(kind, &unopened)))
             }
@@ -966,8 +1010,13 @@ impl Project {
             (None, []) => {
                 Err(format!("no {what} in the project, add one with `agentee new {what} NAME`"))
             }
+            (None, [first, rest @ ..]) if rest.iter().all(|e| e.name == first.name) => {
+                Err(shared(&first.name))
+            }
             (None, all) => {
-                let names: Vec<&str> = all.iter().map(|e| e.name.as_str()).collect();
+                let mut names: Vec<&str> = all.iter().map(|e| e.name.as_str()).collect();
+                names.sort();
+                names.dedup();
                 let names = names.join(", ");
                 Err(format!("several {what}s in the project, name one with `{what}`: {names}"))
             }
@@ -984,6 +1033,10 @@ impl Project {
 
     pub fn layout(&self, name: Option<&str>) -> Result<&Entry<Layout>, String> {
         self.pick(Kind::Layout, self.layouts.iter(), name)
+    }
+
+    pub fn sim(&self, name: &str) -> Result<&Entry<Sim>, String> {
+        self.pick(Kind::Sim, self.sims.iter(), Some(name))
     }
 
     /// As `schematic`, but a sheet of another one is only meant when it is named.
@@ -1059,20 +1112,8 @@ impl Project {
     }
 
     fn cross_check(&mut self) {
-        let dupes = |names: Vec<&str>| -> Vec<String> {
-            let mut seen = std::collections::HashSet::new();
-            names.into_iter().filter(|n| !seen.insert(*n)).map(str::to_string).collect()
-        };
-        for n in dupes(self.symbols.iter().map(|s| s.item.name.as_str()).collect()) {
-            for s in self.symbols.iter_mut().filter(|s| s.item.name == n) {
-                push(s, Severity::Error, "name", format!("another symbol is also named `{n}`"));
-            }
-        }
-        for n in dupes(self.footprints.iter().map(|s| s.item.name.as_str()).collect()) {
-            for s in self.footprints.iter_mut().filter(|s| s.item.name == n) {
-                push(s, Severity::Error, "name", format!("another footprint is also named `{n}`"));
-            }
-        }
+        same_names(Kind::Symbol, &mut self.symbols);
+        same_names(Kind::Footprint, &mut self.footprints);
         let mut notes = Vec::new();
         for (i, s) in self.symbols.iter().enumerate() {
             let Some(fp_name) = &s.item.footprint else { continue };
@@ -1129,6 +1170,18 @@ impl Project {
             refs.iter().copied().find(|r| kind.is_none_or(|k| r.kind() == k) && f(self.name_of(*r)))
         };
         pick(&|n| n == name).or_else(|| pick(&|n| n.eq_ignore_ascii_case(name)))
+    }
+
+    /// Why the name of an item does not say which file is meant, when another board, schematic, layout or sim has it.
+    pub fn shared_name(&self, r: ItemRef) -> Option<String> {
+        let (kind, name) = (r.kind(), self.name_of(r));
+        if matches!(kind, Kind::Symbol | Kind::Footprint) {
+            return None;
+        }
+        let all = self.all_refs();
+        let named = all.iter().filter(|o| o.kind() == kind && self.name_of(**o) == name);
+        (named.clone().count() > 1)
+            .then(|| shared(kind, name, &self.root, named.map(|o| self.path_of(*o))))
     }
 
     pub fn name_of(&self, r: ItemRef) -> &str {

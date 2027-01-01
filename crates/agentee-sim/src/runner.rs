@@ -109,6 +109,9 @@ pub fn run(
         .find(&format!("sim:{name}"))
         .or_else(|| p.find(name))
         .ok_or_else(|| format!("no item named `{name}`"))?;
+    if let Some(why) = p.shared_name(r) {
+        return Err(why);
+    }
     let ItemRef::Sim(i) = r else {
         return Err(format!("`{name}` is not a simulation"));
     };
@@ -339,7 +342,7 @@ fn run_pdn(
     use crate::pdn::{Attach, Part};
     let spec = &entry.item;
     let ps = spec.pdn.as_ref().ok_or("the pdn spec has errors")?;
-    let board = p.sims.iter().find(|s| s.name == spec.board).ok_or("the board sim is missing")?;
+    let board = p.sim(&spec.board)?;
     let r = board.item.result.as_ref().ok_or("the board sim has not run")?;
     let port = |n: &String| r.ports.iter().position(|x| x == n).ok_or(format!("{n} is not a port"));
     let z0s: Vec<f64> = r
@@ -406,7 +409,7 @@ fn run_channel(
     use agentee_core::rf::Cx;
     let spec = &entry.item;
     let cs = spec.channel_spec.as_ref().ok_or("the channel spec has errors")?;
-    let board = p.sims.iter().find(|s| s.name == spec.board).ok_or("the board sim is missing")?;
+    let board = p.sim(&spec.board)?;
     let r = board.item.result.as_ref().ok_or("the board sim has not run")?;
     let port = |n: &String| r.ports.iter().position(|x| x == n).ok_or(format!("{n} is not a port"));
     let ids = cs.through.iter().map(port).collect::<Result<Vec<_>, _>>()?;
@@ -565,7 +568,7 @@ fn run_cascade(
     src: &str,
 ) -> Result<Value, String> {
     let spec = &entry.item;
-    let board = p.sims.iter().find(|s| s.name == spec.board).ok_or("the board sim is missing")?;
+    let board = p.sim(&spec.board)?;
     let result = board.item.result.as_ref().ok_or("the board sim has not run")?;
     let dir = entry.path.parent().unwrap_or(std::path::Path::new("."));
     let mut placed = Vec::new();

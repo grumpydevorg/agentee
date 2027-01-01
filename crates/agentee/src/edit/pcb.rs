@@ -1129,7 +1129,7 @@ fn test(s: &mut Session, path: &Path, mut o: Opts) -> Result<Report, String> {
 fn board_ref(s: &mut Session, path: &Path, mut o: Opts) -> Result<Report, String> {
     let name = o.word("a board name")?;
     o.done("board", 0)?;
-    if s.item(Kind::Board, &name).is_none() {
+    if s.item(Kind::Board, &name)?.is_none() {
         return Err(format!("no board named `{name}` in this project"));
     }
     set(s.parsed_doc(path)?, "board", name.clone());
@@ -1139,7 +1139,7 @@ fn board_ref(s: &mut Session, path: &Path, mut o: Opts) -> Result<Report, String
 fn schematic_ref(s: &mut Session, path: &Path, mut o: Opts) -> Result<Report, String> {
     let name = o.word("a schematic name")?;
     o.done("schematic", 0)?;
-    if s.item(Kind::Schematic, &name).is_none() {
+    if s.item(Kind::Schematic, &name)?.is_none() {
         return Err(format!("no schematic named `{name}` in this project"));
     }
     set(s.parsed_doc(path)?, "schematic", name.clone());

@@ -25,6 +25,10 @@ All notable changes to agentee are listed here. The format follows
   lists the boards to pick from.
 - `view --select` with an item that does not open says so and shows it once it is fixed, and no longer opens another.
   Going to a revision and back stays on a schematic that shares its name with a layout.
+- `check` reports boards, schematics, layouts and sims that share a name, as it does symbols and footprints. A command
+  that is given such a name, such as `fab`, `route` or `edit pcb`, lists the files and no longer takes the first one.
+  So does a file that names one, such as the `board` of a cascade.
+  `view` tells them apart in the list and opens the one that is clicked.
 - Zone fills cached in `~/.cache/agentee/fills` by a different build of the fill code are no longer
   reused. `AGENTEE_FILL_CACHE` moves the cache.
 - `view` works at phone width: the header and toolbars wrap, the details column sits below the
