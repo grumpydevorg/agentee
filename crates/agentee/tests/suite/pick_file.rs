@@ -24,6 +24,10 @@ enum Files {
     OtherBroken,
     /// Its own and a copy of it in `other`, which still has its name.
     Copied,
+    /// As `Copied`, and its own does not open.
+    CopiedBroken,
+    /// As `Copied`, and the copy does not open.
+    CopyBroken,
     Nothing,
 }
 
@@ -51,7 +55,7 @@ enum Want {
     Missing(&'static str),
 }
 
-const STATES: [(Files, Name, Want); 21] = [
+const STATES: [(Files, Name, Want); 27] = [
     (Files::Own, Name::Unnamed, Want::Works),
     (Files::Own, Name::Own, Want::Works),
     (Files::Own, Name::Missing, Want::Missing("nope")),
@@ -70,6 +74,12 @@ const STATES: [(Files, Name, Want); 21] = [
     (Files::Copied, Name::Unnamed, Want::Shared),
     (Files::Copied, Name::Own, Want::Shared),
     (Files::Copied, Name::Missing, Want::Missing("nope")),
+    (Files::CopiedBroken, Name::Unnamed, Want::Broken("preamp")),
+    (Files::CopiedBroken, Name::Own, Want::Broken("preamp")),
+    (Files::CopiedBroken, Name::Missing, Want::Missing("nope")),
+    (Files::CopyBroken, Name::Unnamed, Want::Broken("other")),
+    (Files::CopyBroken, Name::Own, Want::Broken("other")),
+    (Files::CopyBroken, Name::Missing, Want::Missing("nope")),
     (Files::Nothing, Name::Unnamed, Want::Nothing),
     (Files::Nothing, Name::Own, Want::Missing("preamp")),
     (Files::Nothing, Name::Missing, Want::Missing("nope")),
@@ -122,11 +132,11 @@ fn project(kind: Kind, files: Files, name: Name) -> PathBuf {
 
     let ext = kind.ext();
     let (own, other) = (dir.join(format!("preamp{ext}")), dir.join(format!("other{ext}")));
-    if matches!(files, Files::Two | Files::OwnBroken | Files::OtherBroken | Files::Copied) {
+    if !matches!(files, Files::Own | Files::OnlyBroken | Files::Nothing) {
         // The other board has four layers and no class `Power`, so that what it is used for comes out different.
         let src = std::fs::read_to_string(&own).unwrap();
         let src = match files {
-            Files::Copied => src,
+            Files::Copied | Files::CopiedBroken | Files::CopyBroken => src,
             _ => src.replacen("name = \"preamp\"", "name = \"other\"", 1),
         };
         let src = match kind {
@@ -138,8 +148,10 @@ fn project(kind: Kind, files: Files, name: Name) -> PathBuf {
         std::fs::write(&other, src).unwrap();
     }
     match files {
-        Files::OwnBroken | Files::OnlyBroken => edit(&own, |src| src + "\n[broken\n"),
-        Files::OtherBroken => edit(&other, |src| src + "\n[broken\n"),
+        Files::OwnBroken | Files::OnlyBroken | Files::CopiedBroken => {
+            edit(&own, |src| src + "\n[broken\n")
+        }
+        Files::OtherBroken | Files::CopyBroken => edit(&other, |src| src + "\n[broken\n"),
         Files::Nothing => std::fs::remove_file(&own).unwrap(),
         Files::Own | Files::Two | Files::Copied => {}
     }
@@ -556,68 +568,116 @@ const COMMANDS: [&[&str]; 24] = [
     &["edit", "pcb", "preamp", "track", "OUT", "F.Cu", "1,1", "2,2"],
 ];
 
+/// The states in which two files have the name, and one of them may not open.
+const SAME_NAME: [(Files, Want); 3] = [
+    (Files::Copied, Want::Shared),
+    (Files::CopiedBroken, Want::Broken("preamp")),
+    (Files::CopyBroken, Want::Broken("other")),
+];
+
 #[test]
 fn a_command_for_a_layout_does_not_take_one_of_two_with_its_name() {
-    let dir = project(Kind::Layout, Files::Copied, Name::Own);
-    std::fs::write(dir.join("keys.toml"), "[mouser]\napi_key = \"none\"\n").unwrap();
-    let oven = "name = \"oven\"\nlayout = \"preamp\"\n\n[paste]\nalloy = \"SAC305\"\n";
-    std::fs::write(dir.join("oven.reflow.toml"), oven).unwrap();
     let mut wrong = Vec::new();
-    for args in COMMANDS {
-        let said = run(&dir, args);
-        if !right(Kind::Layout, Want::Shared, &said) {
-            wrong.push(format!(
-                "{args:?}: {} {}",
-                said.works,
-                said.text.chars().take(300).collect::<String>()
-            ));
+    for (files, want) in SAME_NAME {
+        let dir = project(Kind::Layout, files, Name::Own);
+        std::fs::write(dir.join("keys.toml"), "[mouser]\napi_key = \"none\"\n").unwrap();
+        let oven = "name = \"oven\"\nlayout = \"preamp\"\n\n[paste]\nalloy = \"SAC305\"\n";
+        std::fs::write(dir.join("oven.reflow.toml"), oven).unwrap();
+        for args in COMMANDS {
+            let said = run(&dir, args);
+            if !right(Kind::Layout, want, &said) {
+                let text: String = said.text.chars().take(300).collect();
+                wrong.push(format!("{files:?} {args:?}: {} {text}", said.works));
+            }
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    assert!(wrong.is_empty(), "{} are wrong\n{}", wrong.len(), wrong.join("\n"));
+}
+
+/// A file of any kind that the layout is made of stops both, and nothing is written.
+#[test]
+fn fab_and_edit_pcb_stop_when_one_of_two_with_a_name_does_not_open() {
+    let mut wrong = Vec::new();
+    for kind in [Kind::Board, Kind::Schematic, Kind::Layout] {
+        for (files, want) in SAME_NAME {
+            let dir = project(kind, files, Name::Own);
+            let layouts = || {
+                ["preamp", "other"]
+                    .map(|n| std::fs::read_to_string(dir.join(format!("{n}.pcb.toml"))).ok())
+            };
+            let before = layouts();
+            let fab = run(&dir, &["fab", "preamp", "--out", "out"]);
+            let track = ["edit", "pcb", "preamp", "track", "OUT", "F.Cu", "1,1", "2,2"];
+            let track = run(&dir, &track);
+            for (what, said) in [("fab", fab), ("edit pcb", track)] {
+                if !right(kind, want, &said) {
+                    let text: String = said.text.chars().take(300).collect();
+                    wrong.push(format!("{kind:?} {files:?} {what}: {} {text}", said.works));
+                }
+            }
+            if dir.join("out").exists() || layouts() != before {
+                wrong.push(format!("{kind:?} {files:?}: IT WROTE FILES"));
+            }
+            let _ = std::fs::remove_dir_all(&dir);
         }
     }
-    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    assert!(wrong.is_empty(), "{} are wrong\n{}", wrong.len(), wrong.join("\n"));
+}
+
+/// The preamp with two simulations named `field`, and why neither is used. One of them may not open.
+fn two_fields(broken: &str) -> (PathBuf, String) {
+    let dir = project(Kind::Board, Files::Own, Name::Own);
+    std::fs::copy(dir.join("field.sim.toml"), dir.join("copy.sim.toml")).unwrap();
+    if broken.is_empty() {
+        return (dir, "several sims are named `field`: `copy.sim.toml`, `field.sim.toml`".into());
+    }
+    edit(&dir.join(broken), |src| src + "\n[broken\n");
+    (dir, format!("`{broken}` did not load"))
 }
 
 #[test]
 fn a_simulation_to_run_is_not_one_of_two_with_its_name() {
-    let dir = project(Kind::Board, Files::Own, Name::Own);
-    std::fs::copy(dir.join("field.sim.toml"), dir.join("copy.sim.toml")).unwrap();
-    for args in [["sim", "field"], ["sparam", "field"]] {
-        let said = run(&dir, &args);
-        let why = "several sims are named `field`: `copy.sim.toml`, `field.sim.toml`";
-        assert!(!said.works && said.text.contains(why), "{args:?}: {}", said.text);
+    for broken in ["", "field.sim.toml", "copy.sim.toml"] {
+        let (dir, why) = two_fields(broken);
+        for args in [["sim", "field"], ["sparam", "field"]] {
+            let said = run(&dir, &args);
+            assert!(!said.works && said.text.contains(&why), "{broken} {args:?}: {}", said.text);
+        }
     }
 }
 
 /// A simulation that takes the result of another, and a layout that measures one.
 #[test]
 fn a_simulation_is_not_used_when_two_have_its_name() {
-    let why = "several sims are named `field`: `copy.sim.toml`, `field.sim.toml`";
-    let dir = project(Kind::Board, Files::Own, Name::Own);
-    std::fs::copy(dir.join("field.sim.toml"), dir.join("copy.sim.toml")).unwrap();
-    for kind in ["cascade", "channel", "pdn"] {
-        let user = format!("name = \"{kind}\"\nkind = \"{kind}\"\nboard = \"field\"\n");
-        std::fs::write(dir.join(format!("{kind}.sim.toml")), user).unwrap();
-    }
-    edit(&dir.join("preamp.pcb.toml"), |src| {
-        src + "\n[[interfaces]]\nname = \"out\"\npreset = \"cmos\"\nnets = [\"OUT\"]\n\n[[interfaces.measure]]\nsim = \"field\"\n"
-    });
-    let report: serde_json::Value =
-        serde_json::from_str(&run(&dir, &["check", "--json"]).text).unwrap();
-    let all = report["diagnostics"].as_array().unwrap();
-    for (file, at) in [
-        ("cascade.sim.toml", "board"),
-        ("channel.sim.toml", "board"),
-        ("pdn.sim.toml", "board"),
-        ("preamp.pcb.toml", "interface out"),
-    ] {
-        let of_file =
-            || all.iter().filter(|d| d["file"].as_str().is_some_and(|f| f.ends_with(file)));
-        let said = of_file().any(|d| {
-            d["severity"] == "error"
-                && d["at"] == at
-                && d["message"].as_str().unwrap().contains(why)
+    for broken in ["", "field.sim.toml", "copy.sim.toml"] {
+        let (dir, why) = two_fields(broken);
+        for kind in ["cascade", "channel", "pdn"] {
+            let user = format!("name = \"{kind}\"\nkind = \"{kind}\"\nboard = \"field\"\n");
+            std::fs::write(dir.join(format!("{kind}.sim.toml")), user).unwrap();
+        }
+        edit(&dir.join("preamp.pcb.toml"), |src| {
+            src + "\n[[interfaces]]\nname = \"out\"\npreset = \"cmos\"\nnets = [\"OUT\"]\n\n[[interfaces.measure]]\nsim = \"field\"\n"
         });
-        let errors: Vec<_> = of_file().filter(|d| d["severity"] == "error").collect();
-        assert!(said, "{file}: {errors:#?}");
+        let report: serde_json::Value =
+            serde_json::from_str(&run(&dir, &["check", "--json"]).text).unwrap();
+        let all = report["diagnostics"].as_array().unwrap();
+        for (file, at) in [
+            ("cascade.sim.toml", "board"),
+            ("channel.sim.toml", "board"),
+            ("pdn.sim.toml", "board"),
+            ("preamp.pcb.toml", "interface out"),
+        ] {
+            let of_file =
+                || all.iter().filter(|d| d["file"].as_str().is_some_and(|f| f.ends_with(file)));
+            let said = of_file().any(|d| {
+                d["severity"] == "error"
+                    && d["at"] == at
+                    && d["message"].as_str().unwrap().contains(&why)
+            });
+            let errors: Vec<_> = of_file().filter(|d| d["severity"] == "error").collect();
+            assert!(said, "{broken} {file}: {errors:#?}");
+        }
     }
 }
 
@@ -634,23 +694,128 @@ fn an_edit_finds_a_copy_by_its_file_name() {
 
 #[test]
 fn a_sheet_is_not_one_of_two_with_its_name() {
-    let dir = project(Kind::Schematic, Files::Copied, Name::Own);
-    std::fs::write(
-        dir.join("top.sch.toml"),
-        "name = \"top\"\nboard = \"preamp\"\nsheets = [\"preamp\"]\n",
-    )
-    .unwrap();
-    let report: serde_json::Value =
-        serde_json::from_str(&run(&dir, &["check", "--json"]).text).unwrap();
-    let all = report["diagnostics"].as_array().unwrap();
-    let said = all
-        .iter()
-        .find(|d| d["at"] == "sheets" && d["file"].as_str().unwrap().ends_with("top.sch.toml"));
-    let said = said.map(|d| d["message"].as_str().unwrap()).unwrap_or_default();
-    assert!(
-        said.contains("several schematics are named `preamp`") && said.contains("`other.sch.toml`"),
-        "{said}"
+    for (files, want) in SAME_NAME {
+        let dir = project(Kind::Schematic, files, Name::Own);
+        std::fs::write(
+            dir.join("top.sch.toml"),
+            "name = \"top\"\nboard = \"preamp\"\nsheets = [\"preamp\"]\n",
+        )
+        .unwrap();
+        let report: serde_json::Value =
+            serde_json::from_str(&run(&dir, &["check", "--json"]).text).unwrap();
+        let all = report["diagnostics"].as_array().unwrap();
+        let said = all
+            .iter()
+            .find(|d| d["at"] == "sheets" && d["file"].as_str().unwrap().ends_with("top.sch.toml"));
+        let said = said.map(|d| d["message"].as_str().unwrap()).unwrap_or_default();
+        let said = Said { works: said.is_empty(), text: said.to_string() };
+        assert!(right(Kind::Schematic, want, &said), "{files:?}: {}", said.text);
+    }
+}
+
+/// These write to the sheet that has the part, and not to one of two with its name.
+#[test]
+fn an_edit_of_a_sheet_does_not_take_one_of_two_with_its_name() {
+    let mut wrong = Vec::new();
+    let commands: [&[&str]; 3] = [
+        &["edit", "sch", "top", "net", "EXTRA", "R1.1", "R2.1"],
+        &["edit", "pcb", "preamp", "place", "R1", "20,20"],
+        &["testpoints", "preamp", "--nets", "OUT"],
+    ];
+    for (files, want) in SAME_NAME {
+        for args in commands {
+            let dir = project(Kind::Schematic, files, Name::Own);
+            // The nets of the layout come from the second sheet.
+            let top = "name = \"top\"\nboard = \"preamp\"\nsheets = [\"preamp\", \"second\"]\n";
+            std::fs::write(dir.join("top.sch.toml"), top).unwrap();
+            let src = std::fs::read_to_string(dir.join("preamp.sch.toml")).unwrap();
+            let src = src.replace("\n[broken\n", "");
+            let src = src.replacen("name = \"preamp\"", "name = \"second\"", 1);
+            std::fs::write(dir.join("second.sch.toml"), src).unwrap();
+            edit(&dir.join("preamp.pcb.toml"), |src| {
+                src.replacen("schematic = \"preamp\"", "schematic = \"top\"", 1)
+            });
+            let read = || {
+                let sheets = ["top", "preamp", "other", "second"].map(|n| format!("{n}.sch.toml"));
+                [&sheets[..], &["preamp.pcb.toml".to_string()]]
+                    .concat()
+                    .into_iter()
+                    .map(|f| std::fs::read_to_string(dir.join(f)).unwrap())
+                    .collect::<Vec<_>>()
+            };
+            let before = read();
+            let said = run(&dir, args);
+            if !right(Kind::Schematic, want, &said) || read() != before {
+                let text: String = said.text.chars().take(300).collect();
+                wrong.push(format!("{files:?} {args:?}: {} {text}", said.works));
+            }
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+    assert!(wrong.is_empty(), "{} are wrong\n{}", wrong.len(), wrong.join("\n"));
+}
+
+/// A net of a sheet can be in the schematic above it, which is not one of two either.
+#[test]
+fn an_edit_of_a_sheet_does_not_go_up_to_one_of_two_with_a_name() {
+    let mut wrong = Vec::new();
+    let commands: [&[&str]; 2] = [
+        &["edit", "sch", "child", "net", "EXTRA", "R1.1", "R2.1"],
+        &["edit", "sch", "child", "net", "OUT", "--class", "Power"],
+    ];
+    for (files, want) in SAME_NAME {
+        for args in commands {
+            let dir = project(Kind::Schematic, files, Name::Own);
+            let child = "name = \"child\"\nboard = \"preamp\"\n";
+            std::fs::write(dir.join("child.sch.toml"), child).unwrap();
+            for file in ["preamp.sch.toml", "other.sch.toml"] {
+                edit(&dir.join(file), |src| src.replacen('\n', "\nsheets = [\"child\"]\n", 1));
+            }
+            let read = || {
+                ["preamp", "other", "child"]
+                    .map(|n| std::fs::read_to_string(dir.join(format!("{n}.sch.toml"))).unwrap())
+            };
+            let before = read();
+            let said = run(&dir, args);
+            if !right(Kind::Schematic, want, &said) || read() != before {
+                let text: String = said.text.chars().take(300).collect();
+                wrong.push(format!("{files:?} {args:?}: {} {text}", said.works));
+            }
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+    assert!(wrong.is_empty(), "{} are wrong\n{}", wrong.len(), wrong.join("\n"));
+}
+
+/// A copy that is no sheet of another is the one whose file name is given.
+#[test]
+fn an_edit_of_a_net_finds_a_copy_by_its_file_name() {
+    for files in [Files::Copied, Files::CopiedBroken] {
+        let dir = project(Kind::Schematic, files, Name::Own);
+        let args = ["edit", "sch", "other", "net", "EXTRA", "--class", "Power"];
+        let own = std::fs::read_to_string(dir.join("preamp.sch.toml")).unwrap();
+        let said = change(&dir, "other.sch.toml", &args);
+        assert!(said.works, "{files:?}: {}", said.text);
+        assert_eq!(std::fs::read_to_string(dir.join("preamp.sch.toml")).unwrap(), own);
+    }
+}
+
+/// It opens and says what its name is, so its file name does not count.
+#[test]
+fn a_layout_without_its_board_has_only_the_name_in_it() {
+    let dir = project(Kind::Layout, Files::Own, Name::Own);
+    std::fs::create_dir(dir.join("next")).unwrap();
+    let src = std::fs::read_to_string(dir.join("preamp.pcb.toml")).unwrap();
+    let src = src.replacen("name = \"preamp\"", "name = \"next\"", 1).replacen(
+        "board = \"preamp\"",
+        "board = \"nope\"",
+        1,
     );
+    assert!(src.contains("board = \"nope\""));
+    std::fs::write(dir.join("next/preamp.pcb.toml"), src).unwrap();
+    assert!(check(&dir, "field.sim.toml", Kind::Layout).works);
+    let said = add_track(&dir, "F.Cu");
+    assert!(said.works, "{}", said.text);
 }
 
 /// Two copies in folders of their own have the same file name too, so the message has the folder.
@@ -665,4 +830,52 @@ fn files_of_the_same_name_are_told_apart_by_their_folder() {
         "{}",
         said.text
     );
+}
+
+/// A file that does not open is known by its `name` line or its file name.
+#[test]
+fn a_file_that_does_not_open_has_the_name_it_says() {
+    let same = [
+        ("draft", "name = \"preamp\"\n[broken\n"),
+        ("draft", "[broken\n\n  name='preamp' # the old one\n"),
+        ("draft", "# a note\nname = \"preamp\ncopper = 2\n"),
+        ("draft", "name = \"PREAMP\"\n[broken\n"),
+        ("old/preamp", "[broken\n"),
+        ("old/preamp", "name = \"draft\"\n[broken\n"),
+    ];
+    let unrelated = [
+        ("draft", "[broken\n"),
+        ("draft", "name = \"preamp-2\"\n[broken\n"),
+        ("draft", "name = \"draft\"\n\n[[netclasses]]\nname = \"preamp\"\n[broken\n"),
+        ("draft", "[[netclasses]]\nname = \"preamp\"\n[broken\n"),
+        ("draft", "names = \"preamp\"\n[broken\n"),
+    ];
+    let dir = project(Kind::Board, Files::Own, Name::Own);
+    std::fs::create_dir(dir.join("old")).unwrap();
+    std::fs::rename(dir.join("preamp.board.toml"), dir.join("copy.board.toml")).unwrap();
+    for (file, src) in same {
+        let path = format!("{file}.board.toml");
+        std::fs::write(dir.join(&path), src).unwrap();
+        let said = calc(&dir, "impedance", Name::Own);
+        let names = said.text.contains(&format!("`{path}` did not load"))
+            && said.text.contains("`copy.board.toml`");
+        assert!(!said.works && names, "{file} {src:?}: {}", said.text);
+        std::fs::remove_file(dir.join(&path)).unwrap();
+    }
+    for (file, src) in unrelated {
+        let path = dir.join(format!("{file}.board.toml"));
+        std::fs::write(&path, src).unwrap();
+        let said = calc(&dir, "impedance", Name::Own);
+        assert!(said.works, "{file} {src:?}: {}", said.text);
+        std::fs::remove_file(&path).unwrap();
+    }
+}
+
+/// So that the copy can be given a name of its own while the other one does not open.
+#[test]
+fn an_edit_finds_a_copy_by_its_file_name_beside_one_that_does_not_open() {
+    let dir = project(Kind::Layout, Files::CopiedBroken, Name::Own);
+    let args = ["edit", "pcb", "other", "track", "OUT", "F.Cu", "1,1", "2,2"];
+    let said = change(&dir, "other.pcb.toml", &args);
+    assert!(said.works, "{}", said.text);
 }

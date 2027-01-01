@@ -651,7 +651,8 @@ fn sheet_name(s: &Session, path: &Path) -> String {
         .unwrap_or_default()
 }
 
-fn family(s: &Session, path: &Path) -> Vec<PathBuf> {
+fn family(s: &Session, path: &Path) -> Result<Vec<PathBuf>, String> {
+    let mut file = path;
     let mut root = sheet_name(s, path);
     let mut seen = vec![root.clone()];
     while let Some(parent) = s
@@ -664,17 +665,18 @@ fn family(s: &Session, path: &Path) -> Vec<PathBuf> {
         if seen.contains(&name) {
             break;
         }
+        s.item(Kind::Schematic, &name)?;
         seen.push(name.clone());
         root = name;
+        file = parent;
     }
-    let tree: Vec<PathBuf> = s.sheet_tree(&root).into_iter().map(|(_, p)| p).collect();
     let mut out = vec![path.to_path_buf()];
-    out.extend(tree.into_iter().filter(|p| p != path));
-    out
+    out.extend(s.sheet_tree(file)?.into_iter().filter(|p| p != path));
+    Ok(out)
 }
 
 fn net_sheet(s: &Session, path: &Path, net: &str, pins: &[String]) -> Result<PathBuf, String> {
-    let family = family(s, path);
+    let family = family(s, path)?;
     let holder = |r: &str| {
         family.iter().find(|p| s.read(p).is_ok_and(|d| part_index(d, r).is_ok())).cloned()
     };

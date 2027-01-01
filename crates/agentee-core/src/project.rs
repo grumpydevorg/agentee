@@ -125,6 +125,8 @@ pub struct Project {
     pub layouts: Vec<Entry<Layout>>,
     pub sims: Vec<Entry<Sim>>,
     pub failures: Vec<Diagnostic>,
+    /// The names in the files that are not valid, as far as they can be read.
+    names: std::collections::HashMap<PathBuf, String>,
 }
 
 static GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
@@ -160,6 +162,16 @@ pub fn parse<T: serde::de::DeserializeOwned>(src: &str) -> Result<T, (String, St
     })
 }
 
+/// The name in a file that is not valid: its first `name = "..."` line above the tables.
+fn name_line(src: &str) -> Option<&str> {
+    let table = |l: &&str| l.starts_with('[') && l.contains(']');
+    src.lines().map(str::trim).take_while(|l| !table(l)).find_map(|l| {
+        let value = l.strip_prefix("name")?.trim_start().strip_prefix('=')?.trim_start();
+        let quote = value.chars().next().filter(|c| matches!(c, '"' | '\''))?;
+        value[1..].split(quote).next()
+    })
+}
+
 fn includes(file: &SchematicFile, all: &[(PathBuf, SchematicFile)]) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     let mut open: Vec<&String> = file.sheets.iter().collect();
@@ -174,7 +186,7 @@ fn includes(file: &SchematicFile, all: &[(PathBuf, SchematicFile)]) -> Vec<Strin
 }
 
 fn flatten(
-    root: &Path,
+    p: &Project,
     file: &SchematicFile,
     all: &[(PathBuf, SchematicFile)],
     lib: &Library,
@@ -193,8 +205,9 @@ fn flatten(
             continue;
         }
         let mut named = all.iter().filter(|(_, s)| &s.name == name);
+        let unopened = p.unopened_as(Kind::Schematic, name);
         let child = match (named.next(), named.next()) {
-            (Some((_, child)), None) => child,
+            (Some((_, child)), None) if unopened.is_empty() => child,
             (None, _) => {
                 d.error("sheets", format!("no schematic named `{name}`"));
                 continue;
@@ -202,11 +215,11 @@ fn flatten(
             _ => {
                 let files = all.iter().filter(|(_, s)| &s.name == name);
                 let files = files.map(|(f, _)| f.as_path());
-                d.error("sheets", shared(Kind::Schematic, name, root, files));
+                d.error("sheets", shared(Kind::Schematic, name, &p.root, files, &unopened));
                 continue;
             }
         };
-        let (child, _) = flatten(root, child, all, lib, stack, &mut Diags::new(name), routed);
+        let (child, _) = flatten(p, child, all, lib, stack, &mut Diags::new(name), routed);
         let bounds = if routed {
             child.resolve(lib, &mut Diags::new(name)).bounds()
         } else {
@@ -250,16 +263,27 @@ pub fn unclear(kind: Kind, unopened: &[String]) -> String {
     )
 }
 
-/// Why a name does not say which file of a kind is meant: all of these have it.
+/// Why a name does not say which file of a kind is meant: all of these have it, and so may those that did not load.
 pub fn shared<'a>(
     kind: Kind,
     name: &str,
     root: &Path,
     files: impl Iterator<Item = &'a Path>,
+    unopened: &[&Path],
 ) -> String {
-    let files: Vec<String> =
-        files.map(|f| f.strip_prefix(root).unwrap_or(f).display().to_string()).collect();
-    format!("several {}s are named `{name}`: {}; give each its own", kind.name(), quoted(&files))
+    let what = kind.name();
+    let list = |files: &mut dyn Iterator<Item = &Path>| {
+        let files = files.map(|f| f.strip_prefix(root).unwrap_or(f).display().to_string());
+        quoted(&files.collect::<Vec<_>>())
+    };
+    let files = list(&mut files.into_iter());
+    if unopened.is_empty() {
+        return format!("several {what}s are named `{name}`: {files}; give each its own");
+    }
+    format!(
+        "{} did not load, so it is not known if that or {files} is the {what} `{name}`: fix it, or give each its own name",
+        list(&mut unopened.iter().copied())
+    )
 }
 
 /// Names are unique per kind, so each file that has the name of another says so.
@@ -271,6 +295,22 @@ fn same_names<T>(kind: Kind, entries: &mut [Entry<T>]) {
     for e in entries.iter_mut().filter(|e| count[&e.name] > 1) {
         let message = format!("another {} is also named `{}`", kind.name(), e.name);
         push(e, Severity::Error, "name", message);
+    }
+}
+
+/// A name that can also be given as `KIND:NAME`.
+fn split_kind(name: &str) -> (Option<Kind>, &str) {
+    match name.split_once(':') {
+        Some((k, n)) => match k {
+            "board" => (Some(Kind::Board), n),
+            "symbol" | "sym" => (Some(Kind::Symbol), n),
+            "footprint" | "fp" => (Some(Kind::Footprint), n),
+            "schematic" | "sch" => (Some(Kind::Schematic), n),
+            "layout" | "pcb" => (Some(Kind::Layout), n),
+            "sim" => (Some(Kind::Sim), n),
+            _ => (None, n),
+        },
+        None => (None, name),
     }
 }
 
@@ -326,7 +366,7 @@ impl Project {
             let src = match crate::vfs::read_to_string(&f) {
                 Ok(s) => s,
                 Err(e) => {
-                    p.fail(&f, "", e.to_string());
+                    p.fail(&f, "", "", e.to_string());
                     continue;
                 }
             };
@@ -343,27 +383,27 @@ impl Project {
                             item,
                         });
                     }
-                    Err((at, msg)) => p.fail(&f, &at, msg),
+                    Err((at, msg)) => p.fail(&f, &src, &at, msg),
                 },
                 Some(Kind::Symbol) => match parse::<SymbolFile>(&src) {
                     Ok(s) => out.symbols.push((f, s)),
-                    Err((at, msg)) => p.fail(&f, &at, msg),
+                    Err((at, msg)) => p.fail(&f, &src, &at, msg),
                 },
                 Some(Kind::Footprint) => match parse::<FootprintFile>(&src) {
                     Ok(s) => out.footprints.push((f, s)),
-                    Err((at, msg)) => p.fail(&f, &at, msg),
+                    Err((at, msg)) => p.fail(&f, &src, &at, msg),
                 },
                 Some(Kind::Schematic) => match parse::<SchematicFile>(&src) {
                     Ok(s) => out.schematics.push((f, s)),
-                    Err((at, msg)) => p.fail(&f, &at, msg),
+                    Err((at, msg)) => p.fail(&f, &src, &at, msg),
                 },
                 Some(Kind::Layout) => match parse::<LayoutFile>(&src) {
                     Ok(s) => out.layouts.push((f, s)),
-                    Err((at, msg)) => p.fail(&f, &at, msg),
+                    Err((at, msg)) => p.fail(&f, &src, &at, msg),
                 },
                 Some(Kind::Sim) => match parse::<SimFile>(&src) {
                     Ok(s) => out.sims.push((f, s, crate::sim::hash(&src))),
-                    Err((at, msg)) => p.fail(&f, &at, msg),
+                    Err((at, msg)) => p.fail(&f, &src, &at, msg),
                 },
                 None => {}
             }
@@ -636,7 +676,7 @@ impl Project {
                 netclasses: board.map(|b| b.netclasses.iter().map(|n| n.name.clone()).collect()),
             };
             let (whole, frames) =
-                flatten(&self.root, file, sch_files, &lib, &mut Vec::new(), &mut d, checked);
+                flatten(self, file, sch_files, &lib, &mut Vec::new(), &mut d, checked);
             let mut item = if checked {
                 let mut item = whole.resolve(&lib, &mut d);
                 if let Some(b) = board {
@@ -1000,16 +1040,17 @@ impl Project {
         let what = kind.name();
         let unopened = self.unopened(kind);
         let loaded: Vec<&Entry<T>> = loaded.collect();
-        let shared = |name: &str| {
+        let shared = |name: &str, unopened: &[&Path]| {
             let named = loaded.iter().filter(|e| e.name == name);
-            shared(kind, name, &self.root, named.map(|e| e.path.as_path()))
+            shared(kind, name, &self.root, named.map(|e| e.path.as_path()), unopened)
         };
         match (name, loaded.as_slice()) {
             (Some(n), all) => {
                 let mut named = all.iter().filter(|e| e.name == n);
+                let same = self.unopened_as(kind, n);
                 match (named.next(), named.next()) {
-                    (Some(one), None) => Ok(*one),
-                    (Some(_), Some(_)) => Err(shared(n)),
+                    (Some(one), None) if same.is_empty() => Ok(*one),
+                    (Some(_), _) => Err(shared(n, &same)),
                     (None, _) if unopened.is_empty() => Err(format!("no {what} named `{n}`")),
                     (None, _) => Err(format!(
                         "no {what} named `{n}`, and {} did not load",
@@ -1025,7 +1066,7 @@ impl Project {
                 Err(format!("no {what} in the project, add one with `agentee new {what} NAME`"))
             }
             (None, [first, rest @ ..]) if rest.iter().all(|e| e.name == first.name) => {
-                Err(shared(&first.name))
+                Err(shared(&first.name, &[]))
             }
             (None, all) => {
                 let mut names: Vec<&str> = all.iter().map(|e| e.name.as_str()).collect();
@@ -1101,7 +1142,44 @@ impl Project {
         names
     }
 
-    fn fail(&mut self, path: &Path, at: &str, message: String) {
+    /// The files of a kind that did not load and may be the one of a name: it is in the file, or in the file name when
+    /// the file is not valid. The case is left out, as `find` does.
+    pub fn unopened_as(&self, kind: Kind, name: &str) -> Vec<&Path> {
+        let has = |d: &&Diagnostic| {
+            let Some(f) = d.file.as_deref().filter(|f| Kind::of(f) == Some(kind)) else {
+                return false;
+            };
+            let file = f.file_name().unwrap_or_default().to_string_lossy();
+            // What is wrong with a file that is valid has the name of the item.
+            let of_file = if d.item == file { file.strip_suffix(kind.ext()) } else { None };
+            self.names.get(f).unwrap_or(&d.item).eq_ignore_ascii_case(name)
+                || of_file.is_some_and(|s| s.eq_ignore_ascii_case(name))
+        };
+        let mut files: Vec<&Path> =
+            self.failures.iter().filter(has).filter_map(|d| d.file.as_deref()).collect();
+        files.sort();
+        files.dedup();
+        files
+    }
+
+    /// Why the file of a name did not load, for a name that `find` does not know.
+    pub fn why_unopened(&self, name: &str) -> Option<String> {
+        let (kind, name) = split_kind(name);
+        let kinds = Kind::ALL.into_iter().filter(|k| kind.is_none_or(|kind| kind == *k));
+        let file = kinds.flat_map(|k| self.unopened_as(k, name)).next()?;
+        let why = self
+            .failures
+            .iter()
+            .find(|d| d.file.as_deref() == Some(file) && d.severity == Severity::Error)?;
+        let file = file.strip_prefix(&self.root).unwrap_or(file).display();
+        let at = if why.at.is_empty() { String::new() } else { format!("{}: ", why.at) };
+        Some(format!("`{file}` did not load: {at}{}", why.message))
+    }
+
+    fn fail(&mut self, path: &Path, src: &str, at: &str, message: String) {
+        if let Some(name) = name_line(src) {
+            self.names.insert(path.to_path_buf(), name.to_string());
+        }
         let item = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         self.failures.push(Diagnostic {
             severity: Severity::Error,
@@ -1224,18 +1302,7 @@ impl Project {
     }
 
     pub fn find(&self, name: &str) -> Option<ItemRef> {
-        let (kind, name) = match name.split_once(':') {
-            Some((k, n)) => match k {
-                "board" => (Some(Kind::Board), n),
-                "symbol" | "sym" => (Some(Kind::Symbol), n),
-                "footprint" | "fp" => (Some(Kind::Footprint), n),
-                "schematic" | "sch" => (Some(Kind::Schematic), n),
-                "layout" | "pcb" => (Some(Kind::Layout), n),
-                "sim" => (Some(Kind::Sim), n),
-                _ => (None, n),
-            },
-            None => (None, name),
-        };
+        let (kind, name) = split_kind(name);
         let refs = self.all_refs();
         let pick = |f: &dyn Fn(&str) -> bool| {
             refs.iter().copied().find(|r| kind.is_none_or(|k| r.kind() == k) && f(self.name_of(*r)))
@@ -1243,7 +1310,8 @@ impl Project {
         pick(&|n| n == name).or_else(|| pick(&|n| n.eq_ignore_ascii_case(name)))
     }
 
-    /// Why the name of an item does not say which file is meant, when another board, schematic, layout or sim has it.
+    /// Why the name of an item does not say which file is meant, when another board, schematic, layout or sim has it,
+    /// or may have it and did not load.
     pub fn shared_name(&self, r: ItemRef) -> Option<String> {
         let (kind, name) = (r.kind(), self.name_of(r));
         if matches!(kind, Kind::Symbol | Kind::Footprint) {
@@ -1251,8 +1319,9 @@ impl Project {
         }
         let all = self.all_refs();
         let named = all.iter().filter(|o| o.kind() == kind && self.name_of(**o) == name);
-        (named.clone().count() > 1)
-            .then(|| shared(kind, name, &self.root, named.map(|o| self.path_of(*o))))
+        let unopened = self.unopened_as(kind, name);
+        (named.clone().count() + unopened.len() > 1)
+            .then(|| shared(kind, name, &self.root, named.map(|o| self.path_of(*o)), &unopened))
     }
 
     pub fn name_of(&self, r: ItemRef) -> &str {

@@ -36,10 +36,13 @@ pub fn load_checked(path: &Path) -> Result<Project, String> {
     Ok(p)
 }
 
-/// The item of a name, of the first of these kinds that has one, or else of any kind.
+/// The item of a name, of the first of these kinds that has one. An item of any other kind has to do when no file of
+/// these may be the one, and did not load.
 pub fn find_as(p: &Project, kinds: &[&str], name: &str) -> Result<ItemRef, String> {
-    let named = kinds.iter().map(|k| format!("{k}:{name}")).find(|n| p.find(n).is_some());
-    find(p, named.as_deref().unwrap_or(name))
+    let names: Vec<String> = kinds.iter().map(|k| format!("{k}:{name}")).collect();
+    let named = names.iter().find(|n| p.find(n).is_some());
+    let named = named.or_else(|| names.iter().find(|n| p.why_unopened(n).is_some()));
+    find(p, named.map_or(name, String::as_str))
 }
 
 /// The item of a name, unless two files have it.
@@ -49,6 +52,9 @@ pub fn find(p: &Project, name: &str) -> Result<ItemRef, String> {
         return Err(why);
     }
     found.ok_or_else(|| {
+        if let Some(why) = p.why_unopened(name) {
+            return why;
+        }
         let mut names: Vec<&str> = p.all_refs().into_iter().map(|r| p.name_of(r)).collect();
         names.sort();
         let near: Vec<&str> = names
@@ -1427,7 +1433,7 @@ fn layout_index(p: &Project, name: &str) -> Result<usize, String> {
     }
 }
 
-fn design_sheets(p: &Project, root: &str) -> Vec<PathBuf> {
+fn design_sheets(p: &Project, root: &str) -> Result<Vec<PathBuf>, String> {
     let mut names = vec![root.to_string()];
     let mut k = 0;
     while k < names.len() {
@@ -1438,10 +1444,7 @@ fn design_sheets(p: &Project, root: &str) -> Vec<PathBuf> {
         }
         k += 1;
     }
-    names
-        .iter()
-        .filter_map(|n| p.schematics.iter().find(|e| &e.name == n).map(|e| e.path.clone()))
-        .collect()
+    names.iter().map(|n| p.schematic(Some(n)).map(|e| e.path.clone())).collect()
 }
 
 fn edit_toml(path: &Path) -> Result<toml_edit::DocumentMut, String> {
@@ -1655,7 +1658,7 @@ pub fn testpoints(root: &Path, name: &str, o: &TestpointOptions) -> Result<Value
         used.push(n);
         format!("TP{n}")
     };
-    let sheets = design_sheets(&p, &layout.schematic);
+    let sheets = design_sheets(&p, &layout.schematic)?;
     let mut placed = Vec::new();
     let mut failed = Vec::new();
     for s in &spots {
@@ -1914,15 +1917,25 @@ fn solve_place(root: &Path, name: &str, a: &PlaceArgs) -> Result<Solved, String>
     let short = name.strip_prefix("pcb:").unwrap_or(name);
     let named: Vec<&(PathBuf, _)> =
         g.layouts.iter().filter(|(_, f)| f.name == name || f.name == short).collect();
+    let unopened = p.unopened_as(Kind::Layout, short);
     let (path, file) = match named.as_slice() {
-        [one] => *one,
+        [one] if unopened.is_empty() => *one,
         [] => {
+            if let Some(why) = p.why_unopened(&format!("pcb:{short}")) {
+                return Err(why);
+            }
             let names: Vec<&str> = g.layouts.iter().map(|(_, f)| f.name.as_str()).collect();
             return Err(format!("no layout named `{name}`, there is {}", names.join(", ")));
         }
         many => {
             let files = many.iter().map(|(f, _)| f.as_path());
-            return Err(agentee_core::project::shared(Kind::Layout, short, &p.root, files));
+            return Err(agentee_core::project::shared(
+                Kind::Layout,
+                short,
+                &p.root,
+                files,
+                &unopened,
+            ));
         }
     };
     let mut d = agentee_core::diag::Diags::new(&file.name);

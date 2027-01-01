@@ -445,11 +445,16 @@ impl Session {
             named == name || (named.is_empty() && stem(path) == name)
         });
         let named: Vec<&PathBuf> = named.map(|(path, _)| *path).collect();
-        if named.len() > 1 {
-            return Err(shared(kind, name, &self.root, named.iter().map(|p| p.as_path())));
-        }
         let by_file = || docs.iter().map(|(p, _)| *p).find(|p| stem(p).eq_ignore_ascii_case(name));
-        Ok(named.first().copied().or_else(by_file).map(|p| (p.clone(), kind)))
+        let Some(found) = named.first().copied().or_else(by_file) else { return Ok(None) };
+        let mut unopened = self.project.unopened_as(kind, name);
+        unopened.retain(|p| *p != found && !named.iter().any(|n| n == p));
+        if named.len() > 1 || !unopened.is_empty() {
+            let files = if named.is_empty() { vec![found] } else { named };
+            let files = files.iter().map(|p| p.as_path());
+            return Err(shared(kind, name, &self.root, files, &unopened));
+        }
+        Ok(Some((found.clone(), kind)))
     }
 
     pub fn target(&mut self, kind: Kind, name: &str) -> Result<PathBuf, String> {
@@ -802,7 +807,7 @@ pub fn only_item(root: &Path, kind: Kind) -> Result<String, String> {
             Err(format!("no {what} in the project, add one with `agentee new {what} NAME`"))
         }
         [(_, first), rest @ ..] if rest.iter().all(|(_, n)| n == first) => {
-            Err(shared(kind, first, &s.root, names.iter().map(|(p, _)| p.as_path())))
+            Err(shared(kind, first, &s.root, names.iter().map(|(p, _)| p.as_path()), &[]))
         }
         many => {
             let mut names: Vec<String> = many.iter().map(|(_, n)| n.clone()).collect();

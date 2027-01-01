@@ -669,6 +669,13 @@ impl App {
         let refs = self.project.all_refs();
         let of_kind = |r: &&ItemRef| r.kind() == kind;
         let last = self.last.get(&kind).cloned();
+        if let Some((file, name)) = &last
+            && self.project.failures.iter().any(|d| d.file.as_ref() == Some(file))
+        {
+            self.pending_select = Some(format!("{}:{name}", kind.name()));
+            self.selected = None;
+            return;
+        }
         let of_last = |by: &dyn Fn(ItemRef, &(PathBuf, String)) -> bool| {
             let last = last.as_ref()?;
             refs.iter().filter(of_kind).find(|r| by(**r, last))
@@ -1562,6 +1569,59 @@ mod tests {
         let at = o.app.current().map(|r| o.app.project.path_of(r).to_path_buf());
         assert!(at.unwrap().ends_with("preamp.pcb.toml"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Either of them can be the broken one.
+    #[test]
+    fn a_layout_is_not_opened_for_one_with_its_name_that_is_broken() {
+        for broken in ["preamp", "other"] {
+            let dir = copied();
+            let file = format!("{broken}.pcb.toml");
+            let src = std::fs::read_to_string(dir.join(&file)).unwrap();
+            std::fs::write(dir.join(&file), src + "\n[broken\n").unwrap();
+            let mut o = Opened::new(&dir, "pcb:preamp");
+            assert_eq!(o.app.current(), None, "{file}");
+            let text = o.text();
+            assert!(text.contains(&format!("`{file}` did not load")), "{text}");
+            o.app.assembly = Some("preamp".into());
+            assert!(o.app.assembly_layout().is_err(), "{file}");
+            o.app.select(ItemRef::Layout(0));
+            assert_eq!(o.app.current(), Some(ItemRef::Layout(0)), "a click says which one");
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    #[test]
+    fn a_tab_does_not_open_another_item_for_one_that_broke() {
+        for other in ["preamp", "other"] {
+            let dir = copied();
+            edit_name(&dir.join("other.pcb.toml"), other);
+            let mut o = Opened::new(&dir, "board:preamp");
+            let own = dir.join("preamp.pcb.toml");
+            let at = |o: &Opened| o.app.current().map(|r| o.app.project.path_of(r).to_path_buf());
+            o.app.select(ItemRef::Layout(1));
+            assert_eq!(at(&o), Some(own.clone()));
+            o.app.switch(Tab::Item(Kind::Board));
+            let src = std::fs::read_to_string(&own).unwrap();
+            std::fs::write(&own, format!("{src}\n[broken\n")).unwrap();
+            o.app.reload();
+            o.app.switch(Tab::Item(Kind::Layout));
+            assert_eq!(at(&o), None, "beside `{other}`");
+            let text = o.text();
+            assert!(text.contains("preamp") && text.contains("pick an item in the list"), "{text}");
+            std::fs::write(&own, src).unwrap();
+            edit_name(&dir.join("other.pcb.toml"), "other");
+            o.app.reload();
+            assert_eq!(at(&o), Some(own), "once it is fixed");
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    fn edit_name(path: &std::path::Path, name: &str) {
+        let src = std::fs::read_to_string(path).unwrap();
+        let rest = src.split_once('\n').unwrap().1;
+        assert!(src.starts_with("name = "));
+        std::fs::write(path, format!("name = \"{name}\"\n{rest}")).unwrap();
     }
 
     #[test]

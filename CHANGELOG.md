@@ -10,7 +10,8 @@ All notable changes to agentee are listed here. The format follows
 
 - `check` reports boards, schematics, layouts and sims that share a name, as it does symbols and footprints. A command
   that is given such a name, such as `fab`, `route` or `edit pcb`, lists the files and no longer takes the first one.
-  So does a file that names one, such as the `board` of a cascade.
+  So does a file that names one, such as the `board` of a cascade or the `sheets` of a schematic. One that does not
+  load counts too, by the `name` in it or its file name, and the message says which file to fix.
   `view` tells them apart in the list and opens the one that is clicked.
 
 ## [0.7.0] - 2027-01-01
