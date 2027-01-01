@@ -49,6 +49,10 @@ All notable changes to agentee are listed here. The format follows
 
 ### Fixed
 
+- `route` and `layout` find the way out of a pad that is a little narrower than its track; they
+  could only leave it with a via.
+- `route` on a grid of 0.1 mm or coarser no longer counts two small pads that lie close together as
+  joined without drawing copper between them.
 - `edit sch add REF SYMBOL` works without a value, and new parts no longer land on top of large
   symbols. A batch error names its line.
 - `edit pcb` takes the only board and schematic as `check` does, and `board` and `schematic` can
