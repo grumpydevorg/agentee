@@ -67,7 +67,7 @@ fn a_layout_does_not_take_the_other_schematic_when_its_own_does_not_open() {
     let p = project("sch", true);
     assert!(p.layouts.is_empty(), "it places `{}`", p.layouts[0].item.schematic);
     let said = p.failures.iter().find(|f| f.item == "preamp" && f.at == "schematic").unwrap();
-    assert!(said.message.starts_with("a schematic file did not load"), "{}", said.message);
+    assert!(said.message.starts_with("`preamp.sch.toml` did not load"), "{}", said.message);
 }
 
 /// The layout file opens here, and only its board does not.
@@ -75,7 +75,7 @@ fn a_layout_does_not_take_the_other_schematic_when_its_own_does_not_open() {
 fn a_simulation_does_not_say_that_a_layout_does_not_open_when_its_board_does_not() {
     let p = project("board", true);
     let said = p.failures.iter().find(|f| f.item == "field" && f.at == "layout").unwrap();
-    assert!(said.message.starts_with("a layout file did not load"), "{}", said.message);
+    assert!(said.message.starts_with("`preamp.pcb.toml` did not load"), "{}", said.message);
 }
 
 #[test]

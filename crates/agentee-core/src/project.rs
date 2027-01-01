@@ -50,6 +50,17 @@ impl Kind {
         }
     }
 
+    pub fn name(self) -> &'static str {
+        match self {
+            Kind::Board => "board",
+            Kind::Symbol => "symbol",
+            Kind::Footprint => "footprint",
+            Kind::Schematic => "schematic",
+            Kind::Layout => "layout",
+            Kind::Sim => "sim",
+        }
+    }
+
     pub fn ext(self) -> &'static str {
         match self {
             Kind::Board => BOARD_EXT,
@@ -206,11 +217,17 @@ pub struct Geometry {
     pub sims: Vec<SimFile>,
 }
 
-/// What to say when a file of a kind did not load and another names none of that kind.
-fn unclear(what: &str) -> String {
+/// Why it is not known which file of a kind is meant: one that names none could mean one of these, which did not load.
+pub fn unclear(kind: Kind, unopened: &[String]) -> String {
+    let what = kind.name();
     format!(
-        "a {what} file did not load, so it is not known which {what} is meant: fix it, or name one with `{what}`"
+        "{} did not load, so it is not known which {what} is meant: fix it, or name one with",
+        quoted(unopened)
     )
+}
+
+fn quoted(names: &[String]) -> String {
+    names.iter().map(|n| format!("`{n}`")).collect::<Vec<_>>().join(", ")
 }
 
 impl Project {
@@ -396,19 +413,13 @@ impl Project {
             } else {
                 file.layout.clone()
             };
-            let layout = match &own {
-                Some(n) => p.layouts.iter().find(|l| &l.name == n),
-                None if p.has_unopened(Kind::Layout) => {
-                    d.error("layout", unclear("layout"));
+            let layout = match p.layout(own.as_deref()) {
+                Ok(layout) => layout,
+                Err(why) => {
+                    d.error("layout", why);
                     p.failures.extend(tag(d, &f));
                     continue;
                 }
-                None => p.layouts.first().filter(|_| p.layouts.len() == 1),
-            };
-            let Some(layout) = layout else {
-                d.error("layout", "name the layout to simulate with `layout`");
-                p.failures.extend(tag(d, &f));
-                continue;
             };
             let copper = layout.item.copper.clone();
             let board = p.boards.iter().find(|b| b.name == layout.item.board).map(|b| &b.item);
@@ -561,7 +572,8 @@ impl Project {
             sch_files.iter().flat_map(|(_, s)| s.sheets.iter().cloned()).collect();
         for (f, file) in sch_files {
             let mut d = Diags::new(&file.name);
-            let board = if file.board.is_none() && self.boards.is_empty() {
+            let no_board = self.boards.is_empty() && self.unopened(Kind::Board).is_empty();
+            let board = if file.board.is_none() && no_board {
                 None
             } else {
                 self.pick_board(file.board.as_deref(), &mut d)
@@ -672,24 +684,11 @@ impl Project {
         }
     }
 
+    /// A sheet of another schematic is only simulated when it is named.
     fn sim_schematic(&self, file: &SimFile, d: &mut Diags) -> Option<&Entry<Schematic>> {
-        let tops: Vec<&Entry<Schematic>> =
-            self.schematics.iter().filter(|s| s.item.parent.is_none()).collect();
-        let sch = match &file.schematic {
-            Some(n) => self.schematics.iter().find(|s| &s.name == n),
-            None if self.has_unopened(Kind::Schematic) => {
-                d.error("schematic", unclear("schematic"));
-                return None;
-            }
-            None => match tops.as_slice() {
-                [one] => Some(*one),
-                _ => None,
-            },
-        };
-        if sch.is_none() {
-            d.error("schematic", "name the schematic to simulate with `schematic`");
-        }
-        sch
+        let named = file.schematic.as_deref();
+        let all = self.schematics.iter().filter(|s| named.is_some() || s.item.parent.is_none());
+        self.pick(Kind::Schematic, all, named).map_err(|why| d.error("schematic", why)).ok()
     }
 
     fn load_circuit(&self, path: &Path, file: &SimFile, src: u64, d: &mut Diags) -> Option<Sim> {
@@ -943,58 +942,71 @@ impl Project {
         hash
     }
 
-    pub fn pick_board(&self, name: Option<&str>, d: &mut Diags) -> Option<&Board> {
-        match name {
-            Some(n) => {
-                let b = self.boards.iter().find(|b| b.name == n).map(|b| &b.item);
-                if b.is_none() {
-                    d.error("board", format!("no board named `{n}`"));
+    /// The file of a kind that is meant: the one of a name, or the only one when none is named. One that did not
+    /// load counts, since it can be the one that is meant.
+    fn pick<'a, T>(
+        &self,
+        kind: Kind,
+        loaded: impl Iterator<Item = &'a Entry<T>>,
+        name: Option<&str>,
+    ) -> Result<&'a Entry<T>, String> {
+        let what = kind.name();
+        let unopened = self.unopened(kind);
+        let loaded: Vec<&Entry<T>> = loaded.collect();
+        match (name, loaded.as_slice()) {
+            (Some(n), all) => all.iter().find(|e| e.name == n).copied().ok_or_else(|| {
+                let missing = format!("no {what} named `{n}`");
+                if unopened.is_empty() {
+                    return missing;
                 }
-                b
+                format!("{missing}, and {} did not load", quoted(&unopened))
+            }),
+            (None, _) if !unopened.is_empty() => {
+                Err(format!("{} `{what}`", unclear(kind, &unopened)))
             }
-            None if self.has_unopened(Kind::Board) => {
-                d.error("board", unclear("board"));
-                None
+            (None, [one]) => Ok(*one),
+            (None, []) => {
+                Err(format!("no {what} in the project, add one with `agentee new {what} NAME`"))
             }
-            None => match self.boards.as_slice() {
-                [one] => Some(&one.item),
-                [] => {
-                    d.error(
-                        "board",
-                        "no board in the project, add one with `agentee new board NAME`",
-                    );
-                    None
-                }
-                _ => {
-                    d.error("board", "several boards in the project, name one with `board`");
-                    None
-                }
-            },
+            (None, all) => {
+                let names: Vec<&str> = all.iter().map(|e| e.name.as_str()).collect();
+                let names = names.join(", ");
+                Err(format!("several {what}s in the project, name one with `{what}`: {names}"))
+            }
         }
+    }
+
+    pub fn board(&self, name: Option<&str>) -> Result<&Entry<Board>, String> {
+        self.pick(Kind::Board, self.boards.iter(), name)
+    }
+
+    pub fn schematic(&self, name: Option<&str>) -> Result<&Entry<Schematic>, String> {
+        self.pick(Kind::Schematic, self.schematics.iter(), name)
+    }
+
+    pub fn layout(&self, name: Option<&str>) -> Result<&Entry<Layout>, String> {
+        self.pick(Kind::Layout, self.layouts.iter(), name)
+    }
+
+    pub fn pick_board(&self, name: Option<&str>, d: &mut Diags) -> Option<&Board> {
+        self.board(name).map(|b| &b.item).map_err(|why| d.error("board", why)).ok()
     }
 
     pub fn pick_schematic(&self, name: Option<&str>, d: &mut Diags) -> Option<&Schematic> {
-        let found = match name {
-            Some(n) => self.schematics.iter().find(|b| b.name == n).map(|b| &b.item),
-            None if self.has_unopened(Kind::Schematic) => {
-                d.error("schematic", unclear("schematic"));
-                return None;
-            }
-            None => match self.schematics.as_slice() {
-                [one] => Some(&one.item),
-                _ => None,
-            },
-        };
-        if found.is_none() {
-            d.error("schematic", "name the schematic this layout places with `schematic`");
-        }
-        found
+        self.schematic(name).map(|s| &s.item).map_err(|why| d.error("schematic", why)).ok()
     }
 
-    /// Whether a file of this kind did not load. The one that did is then not the only one. A layout that opens does
-    /// not load either when its board or schematic is not known.
-    fn has_unopened(&self, kind: Kind) -> bool {
-        self.failures.iter().any(|f| f.file.as_deref().and_then(Kind::of) == Some(kind))
+    /// The names of the files of a kind that did not load. A layout that opens does not load either when its board
+    /// or schematic is not known.
+    pub fn unopened(&self, kind: Kind) -> Vec<String> {
+        let files = self.failures.iter().filter_map(|f| f.file.as_deref());
+        let mut names: Vec<String> = files
+            .filter(|f| Kind::of(f) == Some(kind))
+            .filter_map(|f| Some(f.file_name()?.to_string_lossy().into_owned()))
+            .collect();
+        names.sort();
+        names.dedup();
+        names
     }
 
     fn fail(&mut self, path: &Path, at: &str, message: String) {

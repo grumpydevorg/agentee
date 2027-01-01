@@ -6,6 +6,7 @@ mod edit;
 mod layout_search;
 mod library_find;
 mod manifest;
+mod pick_file;
 mod reflow;
 mod show;
 mod sim_polarity;

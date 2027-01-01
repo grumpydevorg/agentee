@@ -953,18 +953,20 @@ pub struct FieldQuery<'a> {
     pub sweep: Option<&'a str>,
 }
 
+/// The board of a name, also as `board:NAME` and in any letter case, or the only one.
+fn board_of<'a>(
+    p: &'a Project,
+    name: Option<&str>,
+) -> Result<&'a agentee_core::board::Board, String> {
+    let name = name.map(|n| n.strip_prefix("board:").unwrap_or(n));
+    match name.and_then(|n| p.find(&format!("board:{n}"))) {
+        Some(ItemRef::Board(i)) => Ok(&p.boards[i].item),
+        _ => p.board(name).map(|b| &b.item),
+    }
+}
+
 pub fn field_solve(p: &Project, q: &FieldQuery) -> Result<Value, String> {
-    let board = match q.board {
-        Some(n) => match find(p, &format!("board:{n}"))? {
-            ItemRef::Board(i) => &p.boards[i].item,
-            _ => unreachable!(),
-        },
-        None => match p.boards.as_slice() {
-            [one] => &one.item,
-            [] => return Err("no board in the project".into()),
-            _ => return Err("several boards, name one with board".into()),
-        },
-    };
+    let board = board_of(p, q.board)?;
     let class = q
         .netclass
         .map(|n| board.netclasses.iter().find(|c| c.name == n).ok_or(format!("no netclass `{n}`")))
@@ -1051,17 +1053,7 @@ pub fn impedance(q: &ImpedanceQuery) -> Result<Value, String> {
         },
         _ => {
             let p = q.project.ok_or("give a project with a board, or --h and --er")?;
-            let board = match q.board {
-                Some(n) => match find(p, n)? {
-                    ItemRef::Board(i) => &p.boards[i].item,
-                    _ => return Err(format!("`{n}` is not a board")),
-                },
-                None => match p.boards.as_slice() {
-                    [one] => &one.item,
-                    [] => return Err("no board in the project".into()),
-                    _ => return Err("several boards, name one with board".into()),
-                },
-            };
+            let board = board_of(p, q.board)?;
             let layer = q.layer.unwrap_or("F.Cu");
             board.stackup.geometry(layer).ok_or_else(|| {
                 format!(
