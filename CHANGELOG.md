@@ -42,6 +42,8 @@ All notable changes to agentee are listed here. The format follows
 
 ### Changed
 
+- `fab` refuses a layout when its board, its schematic, or a symbol or footprint it uses has errors,
+  not only the layout itself.
 - `route` goes on up to four more times when at most eight connections are left over, and keeps the
   best result. Such a run takes longer.
 
