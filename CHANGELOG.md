@@ -8,6 +8,9 @@ All notable changes to agentee are listed here. The format follows
 
 ### Fixed
 
+- `check` gives an error for a pad or drawing on a layer that does not exist, like `F.mask`. It gave a
+  warning, and nothing at all for `*.mask`, which leaves the pad under the solder mask. `Margin`,
+  `Eco1.User` and `Eco2.User` are known now.
 - Zone fills cached in `~/.cache/agentee/fills` by a different build of the fill code are no longer
   reused. `AGENTEE_FILL_CACHE` moves the cache.
 - `view` works at phone width: the header and toolbars wrap, the details column sits below the
