@@ -477,6 +477,109 @@ fn pads_keep_off_the_edge_unless_marked() {
     assert!(hits(&p, "pad-to-edge").is_empty() && hits(&p, "edge-pad-reach").is_empty());
 }
 
+/// The round end of its clearance is then right beside the middle of the pour.
+#[test]
+fn a_pour_stays_where_a_track_ends_near_its_middle() {
+    let zone = "\n[[zones]]\nnet = \"A\"\nlayers = [\"F.Cu\"]\n\
+                outline = [[10, 5], [20, 5], [20, 15], [10, 15]]\n";
+    for end in [15.26, 15.27, 15.28, 15.5] {
+        let track = format!(
+            "\n[[tracks]]\nnet = \"B\"\nlayer = \"F.Cu\"\nwidth = 0.2\npoints = [[25, 10], [{end}, 10]]\n"
+        );
+        let pcb = track + zone;
+        let parts = &[("R1", "TWO", [12.0, 7.0])];
+        let p = load(&Fixture { pcb: &pcb, parts, ..Default::default() });
+        let rings = &p.layouts[0].item.zones[0].rings;
+        let area: f64 = rings.iter().map(|r| agentee_core::geom::signed_area(r)).sum();
+        assert!(area > 90.0, "{area} mm2 of 100 with a track that ends at {end}");
+        assert!(hits(&p, "zone-clearance").is_empty());
+    }
+}
+
+/// Between the clearances of two tracks it is less than 5 cells of 0.02 mm wide, and still more than `min_width`. The
+/// pad is thin, so that all of the pour is this strip.
+#[test]
+fn a_strip_of_a_pour_between_two_tracks_stays_when_it_is_wide_enough() {
+    let pads = TWO_PADS.replace("[1.0, 1.0]", "[1.0, 0.05]");
+    let area = |strip: f64| {
+        let mut pcb = String::new();
+        for side in [-1.0, 1.0] {
+            // Half of the strip, the clearance and half of the track.
+            let y = 5.0 + side * (strip / 2.0 + 0.15 + 0.1);
+            pcb += &format!(
+                "\n[[tracks]]\nnet = \"B\"\nlayer = \"F.Cu\"\nwidth = 0.2\npoints = [[0.4, {y}], [4.2, {y}]]\n"
+            );
+        }
+        pcb += "\n[[zones]]\nnet = \"A\"\nlayers = [\"F.Cu\"]\nmin_width = 0.06\nmin_island_area = 0\n\
+                outline = [[0.5, 4.8], [4, 4.8], [4, 5.2], [0.5, 5.2]]\n";
+        let footprints = &[("TWO", pads.as_str())];
+        let p = load(&Fixture { footprints, pcb: &pcb, ..Default::default() });
+        assert!(hits(&p, "short").is_empty() && hits(&p, "clearance").is_empty());
+        let rings = &p.layouts[0].item.zones[0].rings;
+        rings.iter().map(|r| agentee_core::geom::signed_area(r)).sum::<f64>()
+    };
+    for strip in [0.07, 0.08] {
+        // The clearances are rounded up by a few micrometres.
+        let (area, want) = (area(strip), strip * 3.5);
+        assert!(area > want - 0.02 && area < want, "{area} mm2 of {want}, {strip} mm wide");
+    }
+    assert!(area(0.055) < 0.01, "narrower than `min_width`");
+}
+
+/// The left side of R1.1 is at 3.5.
+#[test]
+fn a_pour_that_only_touches_the_edge_of_a_pad_is_joined_to_it() {
+    let removed = |right: f64| {
+        let zone = format!(
+            "\n[[zones]]\nnet = \"A\"\nlayers = [\"F.Cu\"]\n\
+             outline = [[1, 2], [{right}, 2], [{right}, 8], [1, 8]]\n"
+        );
+        let p = load(&Fixture { pcb: &zone, ..Default::default() });
+        let is_gone = p.layouts[0].item.zones[0].rings.is_empty();
+        assert_eq!(is_gone, !hits(&p, "zone-islands").is_empty(), "at {right}");
+        is_gone
+    };
+    assert!(!removed(3.5), "it touches the pad");
+    assert!(removed(3.45), "it does not reach it");
+}
+
+#[test]
+fn a_pour_that_reaches_nothing_of_its_net_is_removed() {
+    let zone = "\n[[zones]]\nnet = \"A\"\nlayers = [\"F.Cu\"]\n\
+                outline = [[10, 5], [20, 5], [20, 15], [10, 15]]\n";
+    let p = load(&Fixture { pcb: zone, ..Default::default() });
+    assert!(p.layouts[0].item.zones[0].rings.is_empty());
+    let found = hits(&p, "zone-islands");
+    assert!(found.len() == 1 && found[0].1.starts_with("1 copper islands on F.Cu"), "{found:?}");
+}
+
+/// The outline of a pad on the back goes round the other way, and one that somebody drew can too. Pieces made inside
+/// reach nothing of their net, so they are counted as removed.
+#[test]
+fn no_piece_of_a_pour_is_made_inside_a_pad_of_another_net_or_a_cutout() {
+    let zone = "\n[[zones]]\nnet = \"A\"\nlayers = [\"F.Cu\", \"B.Cu\"]\nmin_width = 0.1\n";
+    let removed = |f: &Fixture, layer: &str| {
+        let found = hits(&load(f), "zone-islands");
+        found.into_iter().any(|(_, m)| m.contains(&format!("islands on {layer}")))
+    };
+    let pads = TWO_PADS.replace("[1.0, 1.0]", "[1.8, 1.8]");
+    let footprints = &[("TWO", pads.as_str())];
+    for (side, layer) in [("top", "F.Cu"), ("bottom", "B.Cu")] {
+        let pcb = format!("side = \"{side}\"\n{zone}");
+        let f = Fixture { footprints, pcb: &pcb, ..Default::default() };
+        assert!(!removed(&f, layer), "a pad on the {side}");
+    }
+    for points in ["[[5, 4], [7, 4], [7, 6], [5, 6]]", "[[5, 6], [7, 6], [7, 4], [5, 4]]"] {
+        // Across the clearance of R1.2.
+        let pcb = format!("{zone}\n[[cutouts]]\nlayers = [\"F.Cu\"]\npoints = {points}\n");
+        assert!(!removed(&Fixture { pcb: &pcb, ..Default::default() }, "F.Cu"), "cutout {points}");
+        let points = points.replace('5', "15").replace('7', "17");
+        let board = format!("[[outline.cutouts]]\npoints = {points}\n");
+        let f = Fixture { board: &board, pcb: zone, ..Default::default() };
+        assert!(!removed(&f, "F.Cu"), "board cutout {points}");
+    }
+}
+
 #[test]
 fn a_pad_on_a_thin_neck_of_its_pour_is_starved() {
     let zone = r#"
@@ -1486,6 +1589,59 @@ fn the_router_picks_the_cheapest_class_via_that_spans_the_layer_change() {
     assert!(!uv.is_empty() && uv.iter().all(|v| v == "uv"), "{uv:?}");
     assert!(chosen(&["std"]).unwrap().iter().all(|v| v == "std"));
     assert!(chosen(&["std", "nope"]).unwrap_err().contains("nope"));
+}
+
+#[test]
+fn doubled_tracks_of_a_net_are_joined_and_not_dropped() {
+    let p = load(&Fixture {
+        parts: &[("R1", "TWO", [5.0, 5.0]), ("R2", "TWO", [15.0, 5.0]), ("R3", "TWO", [10.0, 9.0])],
+        nets: &[("A", &["R1.2", "R2.1", "R3.1"]), ("B", &["R1.1"])],
+        ..Default::default()
+    });
+    let (layout, board) = (&p.layouts[0].item, &p.boards[0].item);
+    let new = |width: Option<f64>, points: &[[f64; 2]]| agentee_core::route::RoutedTrack {
+        net: "A".into(),
+        layer: "F.Cu".into(),
+        width,
+        points: points.to_vec(),
+    };
+    for (first, second) in [(None, None), (Some(0.5), None), (None, Some(0.5))] {
+        let r = agentee_core::route::RouteResult {
+            connections: 2,
+            routed: 2,
+            tracks: vec![
+                new(first, &[[6.0, 5.0], [9.0, 5.0], [9.0, 9.0]]),
+                new(second, &[[6.0, 5.0], [14.0, 5.0]]),
+            ],
+            ..Default::default()
+        };
+        let r = agentee_core::route::hold_to_rules(layout, board, r);
+        assert_eq!((r.routed, r.failed.len()), (2, 0), "{first:?}, {second:?}: {:?}", r.failed);
+        let length: f64 = r
+            .tracks
+            .iter()
+            .flat_map(|t| t.points.windows(2))
+            .map(|w| agentee_core::geom::dist(w[0], w[1]))
+            .sum();
+        assert!((length - 12.0).abs() < 1e-6, "{first:?}, {second:?}: {:?}", r.tracks);
+    }
+    let across = agentee_core::route::RoutedTrack {
+        net: "B".into(),
+        ..new(None, &[[8.0, 7.0], [10.0, 7.0]])
+    };
+    let r = agentee_core::route::RouteResult {
+        connections: 3,
+        routed: 3,
+        tracks: vec![
+            across,
+            new(None, &[[6.0, 5.0], [9.0, 5.0], [9.0, 9.0]]),
+            new(None, &[[6.0, 5.0], [14.0, 5.0]]),
+        ],
+        ..Default::default()
+    };
+    let r = agentee_core::route::hold_to_rules(layout, board, r);
+    let whole = |t: &agentee_core::route::RoutedTrack| t.points == [[6.0, 5.0], [14.0, 5.0]];
+    assert!(r.tracks.iter().any(whole), "it is cut for a track that is dropped: {:?}", r.tracks);
 }
 
 #[test]

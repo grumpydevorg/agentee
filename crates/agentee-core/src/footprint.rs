@@ -24,12 +24,15 @@ pub const KNOWN_LAYERS: &[&str] = &[
     "Cmts.User",
     "F.Adhes",
     "B.Adhes",
+    "Margin",
+    "Eco1.User",
+    "Eco2.User",
 ];
 
 pub fn is_known_layer(l: &str) -> bool {
     KNOWN_LAYERS.contains(&l)
         || l.starts_with("User.")
-        || l.starts_with("*.")
+        || l.strip_prefix("*.").is_some_and(|on| KNOWN_LAYERS.contains(&format!("F.{on}").as_str()))
         || (l.starts_with("In") && l.ends_with(".Cu"))
 }
 
@@ -536,7 +539,7 @@ impl Footprint {
             }
             for l in &p.layers {
                 if !is_known_layer(l) {
-                    d.warn(&at, format!("unknown layer `{l}`"));
+                    d.error(&at, format!("unknown layer `{l}`"));
                 }
             }
             match (p.kind, p.drill) {
@@ -705,7 +708,7 @@ impl Footprint {
         for (i, g) in self.graphics.iter().enumerate() {
             let at = format!("graphics[{i}]");
             if !is_known_layer(&g.layer) {
-                d.warn(&at, format!("unknown layer `{}`", g.layer));
+                d.error(&at, format!("unknown layer `{}`", g.layer));
             }
             let Some(side) = g.layer.strip_suffix(".SilkS") else { continue };
             match &g.shape {
@@ -791,6 +794,7 @@ pub fn natural_cmp(a: &str, b: &str) -> std::cmp::Ordering {
 mod tests {
     use super::*;
     use crate::board::fab_rules;
+    use crate::diag::Severity;
 
     fn custom(points: &str) -> Footprint {
         let f: FootprintFile = toml::from_str(&format!(
@@ -937,5 +941,41 @@ size = [0.6, 1.14]
     fn stepping_keeps_prefixes() {
         assert_eq!(step_number("A1", 2).as_deref(), Some("A3"));
         assert_eq!(step_number("EP", 1), None);
+    }
+
+    #[test]
+    fn a_layer_that_does_not_exist_is_an_error() {
+        let errors = |pad: &str, drawing: &str| {
+            let f: FootprintFile = toml::from_str(&format!(
+                r#"
+name = "X"
+[[pads]]
+number = "1"
+kind = "smd"
+shape = "rect"
+at = [0, 0]
+size = [1, 1]
+layers = ["{pad}", "F.Mask"]
+[[graphics]]
+kind = "line"
+start = [0, 3]
+end = [1, 3]
+layer = "{drawing}"
+"#
+            ))
+            .unwrap();
+            let mut d = Diags::new("X");
+            f.resolve(&mut d).check(&fab_rules("generic").unwrap(), &mut d);
+            let unknown = d.list.iter().filter(|x| x.message.starts_with("unknown layer"));
+            unknown.filter(|x| x.severity == Severity::Error).count()
+        };
+        // The names KiCad has, `Margin` and `Eco1.User` too, which its footprints use.
+        for known in ["F.Cu", "*.Cu", "In2.Cu", "*.Mask", "User.3", "Margin", "Eco1.User"] {
+            assert_eq!(errors(known, known), 0, "{known}");
+        }
+        for unknown in ["F.cu", "Cu", "*.Copper", "F.Msk"] {
+            assert_eq!(errors(unknown, "F.Fab"), 1, "{unknown}");
+            assert_eq!(errors("F.Cu", unknown), 1, "{unknown}");
+        }
     }
 }

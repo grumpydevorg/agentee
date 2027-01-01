@@ -1,13 +1,13 @@
 use super::{
     Item, LayoutNet, Owner, Shape, ZoneFill, check_zones, clip_overlay, fill_clip, fill_zone,
-    keep_connected, open_to_width, probe_shapes, rasterize, vector_fill,
+    keep_connected, open_to_width, rasterize, vector_fill,
 };
 use crate::geom::P;
 use crate::graphic::Bounds;
 use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
 
-const FILL_VERSION: u64 = 6;
+const FILL_VERSION: u64 = 7;
 const STORE_GRID: f64 = 1e4;
 pub(super) const SNAP_MARGIN: f64 = 1.0 / STORE_GRID;
 
@@ -406,11 +406,12 @@ impl FillCase {
         .0
     }
 
-    pub fn vector(&self, raster: &ZoneFill) -> Vec<Vec<P>> {
+    pub fn vector(&self) -> Vec<Vec<P>> {
         let cutouts: Vec<&Vec<P>> = self.cutouts.iter().collect();
         let blockers: Vec<&ZoneFill> = self.blockers.iter().collect();
         vector_fill(
-            raster,
+            self.net,
+            &self.layer,
             &self.poly,
             crate::geom::BoardEdge::new(&self.board, &self.board_cutouts),
             self.edge_clear,
@@ -447,10 +448,6 @@ impl FillCase {
 
     pub fn open(&self, shapes: Vec<Vec<Vec<P>>>) -> Vec<Vec<Vec<P>>> {
         open_to_width(shapes, self.min_width)
-    }
-
-    pub fn probe(&self, shapes: Vec<Vec<Vec<P>>>, raster: &ZoneFill) -> Vec<Vec<P>> {
-        probe_shapes(shapes, raster)
     }
 
     pub fn keep_connected(&self, rings: &[Vec<P>]) -> usize {

@@ -9,6 +9,7 @@ mod fit;
 mod footprint_clearance;
 mod keepout;
 mod locked;
+mod pad_ends;
 mod pairs;
 mod pin_exits;
 mod rf;

@@ -160,6 +160,19 @@ pub fn parse<T: serde::de::DeserializeOwned>(src: &str) -> Result<T, (String, St
     })
 }
 
+fn includes(file: &SchematicFile, all: &[(PathBuf, SchematicFile)]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut open: Vec<&String> = file.sheets.iter().collect();
+    while let Some(name) = open.pop() {
+        if out.contains(name) {
+            continue;
+        }
+        out.push(name.clone());
+        open.extend(all.iter().filter(|(_, s)| &s.name == name).flat_map(|(_, s)| &s.sheets));
+    }
+    out
+}
+
 fn flatten(
     root: &Path,
     file: &SchematicFile,
@@ -640,6 +653,7 @@ impl Project {
                 whole.resolve_netlist(&lib, &mut d)
             };
             item.sheets = frames;
+            item.includes = includes(file, sch_files);
             item.parent = sch_files
                 .iter()
                 .find(|(_, s)| s.sheets.contains(&file.name))
@@ -1109,6 +1123,63 @@ impl Project {
     pub fn footprint(&self, name: &str) -> Option<&Entry<Footprint>> {
         let short = name.rsplit(':').next().unwrap_or(name);
         self.footprints.iter().find(|f| f.item.name == name || f.item.name == short)
+    }
+
+    /// The errors that stand between a layout and its fabrication: its own, and those of the
+    /// board, schematic, sheets, symbols and footprints it is made of. A footprint is held to the
+    /// rules of this layout's board only, whatever other boards of the project make of it.
+    pub fn layout_faults(&self, i: usize) -> Vec<String> {
+        fn add(out: &mut Vec<String>, whose: &str, d: &Diagnostic) {
+            let text = if whose.is_empty() {
+                d.message.clone()
+            } else {
+                format!("{whose}: {}", d.message)
+            };
+            if d.severity == Severity::Error && !out.contains(&text) {
+                out.push(text);
+            }
+        }
+        let l = &self.layouts[i];
+        let mut out = Vec::new();
+        l.diags.iter().for_each(|d| add(&mut out, "", d));
+        let board = self.boards.iter().find(|b| b.name == l.item.board);
+        if let Some(b) = board {
+            b.diags.iter().for_each(|d| add(&mut out, &format!("board {}", b.name), d));
+        }
+        if let Some(s) = self.schematics.iter().find(|s| s.name == l.item.schematic) {
+            let part_of = |n: &String| *n == s.name || s.item.includes.contains(n);
+            for e in self.schematics.iter().filter(|e| part_of(&e.name)) {
+                e.diags.iter().for_each(|d| add(&mut out, &format!("schematic {}", e.name), d));
+            }
+            let used: std::collections::BTreeSet<&str> =
+                s.item.parts.iter().map(|p| p.symbol_name.as_str()).collect();
+            // A symbol's default footprint does not matter here: the schematic checks each part
+            // against the footprint it really has.
+            for e in self.symbols.iter().filter(|e| used.contains(e.name.as_str())) {
+                let own = e.diags.iter().filter(|d| d.at != "footprint");
+                own.for_each(|d| add(&mut out, &format!("symbol {}", e.name), d));
+            }
+        }
+        let used: std::collections::BTreeSet<&str> =
+            l.item.parts.iter().map(|p| p.footprint_name.as_str()).collect();
+        for f in used.into_iter().filter_map(|n| self.footprint(n)) {
+            let under = |rules: &Rules| {
+                let mut d = Diags::new(&f.name);
+                f.item.check(rules, &mut d);
+                d.list
+            };
+            let by_some_board: Vec<Diagnostic> =
+                self.boards.iter().flat_map(|b| under(&b.item.rules)).collect();
+            let whose = format!("footprint {}", f.name);
+            let same = |a: &Diagnostic, b: &Diagnostic| a.at == b.at && a.message == b.message;
+            for d in f.diags.iter().filter(|d| !by_some_board.iter().any(|x| same(x, d))) {
+                add(&mut out, &whose, d);
+            }
+            for d in board.iter().flat_map(|b| under(&b.item.rules)) {
+                add(&mut out, &whose, &d);
+            }
+        }
+        out
     }
 
     fn cross_check(&mut self) {

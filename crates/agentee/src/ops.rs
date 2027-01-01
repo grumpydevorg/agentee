@@ -849,12 +849,7 @@ pub fn fab(p: &Project, name: &str, out: &std::path::Path) -> Result<Value, Stri
         return Err(format!("`{name}` is not a layout"));
     };
     let entry = &p.layouts[i];
-    let errors: Vec<String> = entry
-        .diags
-        .iter()
-        .filter(|d| d.severity == Severity::Error)
-        .map(|d| d.message.clone())
-        .collect();
+    let errors = p.layout_faults(i);
     if !errors.is_empty() {
         return Err(format!("{} has errors, fix them first: {}", entry.name, errors.join("; ")));
     }
@@ -2295,14 +2290,19 @@ pub fn pinswap(
     if write && !r.swaps.is_empty() {
         let mut edited = Vec::new();
         for s in &p.schematics {
-            let Ok(src) = std::fs::read_to_string(&s.path) else { continue };
-            let out = agentee_layout::pinswap::rewrite(&src, part, &r.swaps);
-            if out != src {
-                std::fs::write(&s.path, &out).map_err(|e| format!("{}: {e}", s.path.display()))?;
-                edited.push(s.path.display().to_string());
+            let at = |e: String| format!("{}: {e}", s.path.display());
+            let src = std::fs::read_to_string(&s.path).map_err(|e| at(e.to_string()))?;
+            if let Some(out) =
+                agentee_layout::pinswap::rewrite(&src, sch, part, &r.swaps).map_err(at)?
+            {
+                edited.push((&s.path, out));
             }
         }
-        v["written"] = json!(edited);
+        for (path, out) in &edited {
+            std::fs::write(path, out).map_err(|e| format!("{}: {e}", path.display()))?;
+        }
+        let written: Vec<_> = edited.iter().map(|(path, _)| path.display().to_string()).collect();
+        v["written"] = json!(written);
     }
     Ok(v)
 }

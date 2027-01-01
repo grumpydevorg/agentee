@@ -775,6 +775,18 @@ pub struct SilkBox {
 }
 
 impl Layout {
+    /// The copper that is poured on a layer, each piece with its holes behind it. All zones of the layer are
+    /// joined, whatever their net. Those of one net can overlap, and no hole of one is then in the copper of
+    /// another. Those of different nets only overlap in a short, which is drawn as it is.
+    pub fn poured(&self, layer: &str) -> Vec<Vec<Vec<P>>> {
+        use i_overlay::core::fill_rule::FillRule;
+        use i_overlay::core::overlay_rule::OverlayRule;
+        use i_overlay::float::single::SingleFloatOverlay;
+        let on_layer = self.zones.iter().filter(|z| z.layer == layer);
+        let rings: Vec<Vec<P>> = on_layer.flat_map(|z| z.rings.iter().cloned()).collect();
+        rings.overlay(&Vec::<Vec<P>>::new(), OverlayRule::Subject, FillRule::NonZero)
+    }
+
     pub fn board_texts(&self) -> Vec<SilkText> {
         let mut out = board_texts(&self.graphics);
         out.extend(self.title.clone());
@@ -3478,44 +3490,6 @@ impl ZoneFill {
     }
 }
 
-fn scan_spans(
-    poly: &[P],
-    origin: P,
-    cell: f64,
-    w: usize,
-    h: usize,
-    mut span: impl FnMut(usize, usize, usize),
-) {
-    let mut rows: Vec<Vec<f64>> = vec![Vec::new(); h];
-    for (a, c) in edges(poly) {
-        let lo = (((a[1].min(c[1]) - origin[1]) / cell) - 0.5).ceil().max(0.0) as usize;
-        let hi = (((a[1].max(c[1]) - origin[1]) / cell) - 0.5).floor();
-        if hi < 0.0 {
-            continue;
-        }
-        for (y, row) in rows.iter_mut().enumerate().take((hi as usize + 1).min(h)).skip(lo) {
-            let py = origin[1] + (y as f64 + 0.5) * cell;
-            if (a[1] > py) != (c[1] > py) {
-                row.push(a[0] + (py - a[1]) / (c[1] - a[1]) * (c[0] - a[0]));
-            }
-        }
-    }
-    for (y, xs) in rows.iter_mut().enumerate() {
-        xs.sort_by(|a, b| a.total_cmp(b));
-        for pair in xs.chunks(2) {
-            if pair.len() < 2 {
-                continue;
-            }
-            let x0 = (((pair[0] - origin[0]) / cell) - 0.5).ceil().max(0.0) as usize;
-            let x1 = (((pair[1] - origin[0]) / cell) - 0.5).floor().min(w as f64 - 1.0);
-            if x1 < 0.0 || x0 > x1 as usize {
-                continue;
-            }
-            span(y, x0, x1 as usize);
-        }
-    }
-}
-
 #[allow(clippy::too_many_arguments)]
 fn fill_zone(
     net: usize,
@@ -3531,169 +3505,9 @@ fn fill_zone(
     min_width: f64,
     min_island_area: f64,
 ) -> (ZoneFill, Vec<Vec<usize>>) {
-    let (origin, cell, w, h) = pour::raster_grid(poly);
-    let center = |x: usize, y: usize| {
-        [origin[0] + (x as f64 + 0.5) * cell, origin[1] + (y as f64 + 0.5) * cell]
-    };
-    let mut mask = vec![0u8; w * h];
-    scan_spans(poly, origin, cell, w, h, |y, x0, x1| mask[y * w + x0..=y * w + x1].fill(1));
-    let margin = 1.75 * cell;
-    let clear_near = |mask: &mut Vec<u8>, bb: Bounds, grow: f64, test: &dyn Fn(P) -> bool| {
-        let grow = grow + margin;
-        let x0 = (((bb.min[0] - grow - origin[0]) / cell).floor().max(0.0)) as usize;
-        let y0 = (((bb.min[1] - grow - origin[1]) / cell).floor().max(0.0)) as usize;
-        let x1 =
-            ((((bb.max[0] + grow - origin[0]) / cell).ceil()) as usize).min(w.saturating_sub(1));
-        let y1 =
-            ((((bb.max[1] + grow - origin[1]) / cell).ceil()) as usize).min(h.saturating_sub(1));
-        for y in y0..=y1 {
-            for x in x0..=x1 {
-                if mask[y * w + x] != 0 && test(center(x, y)) {
-                    mask[y * w + x] = 0;
-                }
-            }
-        }
-    };
-    if board.is_closed() {
-        for (a, c) in board.segments() {
-            let mut bb = Bounds::EMPTY;
-            bb.add(a);
-            bb.add(c);
-            clear_near(&mut mask, bb, edge_clear, &|p| {
-                geom::point_segment_distance(p, a, c) < edge_clear + margin
-            });
-        }
-        let mut on_board = vec![0u8; w * h];
-        scan_spans(board.outline, origin, cell, w, h, |y, x0, x1| {
-            on_board[y * w + x0..=y * w + x1].fill(1)
-        });
-        for c in board.cutouts.iter().filter(|c| c.len() >= 3) {
-            scan_spans(c, origin, cell, w, h, |y, x0, x1| {
-                on_board[y * w + x0..=y * w + x1].fill(0)
-            });
-        }
-        mask.iter_mut().zip(&on_board).for_each(|(m, b)| *m &= b);
-    }
-    for c in cutouts {
-        let mut bb = Bounds::EMPTY;
-        c.iter().for_each(|p| bb.add(*p));
-        clear_near(&mut mask, bb, 0.0, &|p| {
-            geom::point_in_polygon(p, c)
-                || edges(c).any(|(a, b)| geom::point_segment_distance(p, a, b) < margin)
-        });
-    }
-    for it in items.iter().filter(|it| it.layers.iter().any(|l| l == layer)) {
-        if it.net == Some(net) && it.owner != Owner::Hole {
-            continue;
-        }
-        let gap = clearance.max(clearance_of(it.net)).max(it.pour_gap);
-        let shape = &it.shape;
-        clear_near(&mut mask, it.bounds, gap, &|p| shape.point_distance(p) < gap + margin);
-    }
-    for z in blockers {
-        let gap = clearance.max(clearance_of(Some(z.net)));
-        let mut bb = Bounds::EMPTY;
-        z.rings.iter().flatten().for_each(|p| bb.add(*p));
-        if bb.is_empty() {
-            continue;
-        }
-        clear_near(&mut mask, bb, 0.0, &|p| z.filled(p));
-        for (a, c) in z.rings.iter().flat_map(|r| edges(r)) {
-            let mut eb = Bounds::EMPTY;
-            eb.add(a);
-            eb.add(c);
-            clear_near(&mut mask, eb, gap, &|p| {
-                geom::point_segment_distance(p, a, c) < gap + margin
-            });
-        }
-    }
-
-    let mut label = vec![0u32; w * h];
-    let mut next = 0u32;
-    let mut stack = Vec::new();
-    for start in 0..w * h {
-        if mask[start] == 0 || label[start] != 0 {
-            continue;
-        }
-        next += 1;
-        label[start] = next;
-        stack.push(start);
-        while let Some(i) = stack.pop() {
-            let (x, y) = (i % w, i / w);
-            let mut visit = |j: usize| {
-                if mask[j] != 0 && label[j] == 0 {
-                    label[j] = next;
-                    stack.push(j);
-                }
-            };
-            if x > 0 {
-                visit(i - 1);
-            }
-            if x + 1 < w {
-                visit(i + 1);
-            }
-            if y > 0 {
-                visit(i - w);
-            }
-            if y + 1 < h {
-                visit(i + w);
-            }
-        }
-    }
-    let mut island_items: HashMap<u32, Vec<usize>> = HashMap::new();
-    for (ii, it) in items.iter().enumerate() {
-        if it.net != Some(net) || !it.layers.iter().any(|l| l == layer) {
-            continue;
-        }
-        let bb = it.bounds;
-        let x0 = (((bb.min[0] - origin[0]) / cell).floor().max(0.0)) as usize;
-        let y0 = (((bb.min[1] - origin[1]) / cell).floor().max(0.0)) as usize;
-        let x1 = ((((bb.max[0] - origin[0]) / cell).ceil()) as usize).min(w.saturating_sub(1));
-        let y1 = ((((bb.max[1] - origin[1]) / cell).ceil()) as usize).min(h.saturating_sub(1));
-        if bb.max[0] < origin[0] || bb.max[1] < origin[1] {
-            continue;
-        }
-        let mut seen = Vec::new();
-        for y in y0..=y1 {
-            for x in x0..=x1 {
-                let l = label[y * w + x];
-                if l != 0 && !seen.contains(&l) && it.shape.point_distance(center(x, y)) <= 0.0 {
-                    seen.push(l);
-                }
-            }
-        }
-        for l in seen {
-            island_items.entry(l).or_default().push(ii);
-        }
-    }
-    let mut removed = 0;
-    for l in 1..=next {
-        if !island_items.contains_key(&l) {
-            removed += 1;
-        }
-    }
-    for i in 0..w * h {
-        if label[i] != 0 && !island_items.contains_key(&label[i]) {
-            mask[i] = 0;
-        }
-    }
-    let touched: Vec<Vec<usize>> = island_items.into_values().collect();
-    let mut fill = ZoneFill {
+    let mut rings = vector_fill(
         net,
-        layer: layer.to_string(),
-        origin,
-        cell,
-        width: w,
-        height: h,
-        mask,
-        islands_removed: removed,
-        min_width,
-        rings: Vec::new(),
-        triangles: Vec::new(),
-        floating: Vec::new(),
-    };
-    fill.rings = vector_fill(
-        &fill,
+        layer,
         poly,
         board,
         edge_clear,
@@ -3704,11 +3518,24 @@ fn fill_zone(
         blockers,
         min_width,
     );
-    let _ = touched;
-    pour::snap(&mut fill.rings);
-    let (rings, touched, dropped) = keep_connected(&fill.rings, net, layer, items, min_island_area);
-    fill.rings = rings;
-    fill.islands_removed += dropped;
+    pour::snap(&mut rings);
+    let (rings, touched, islands_removed) =
+        keep_connected(&rings, net, layer, items, min_island_area);
+    let (origin, cell, width, height) = pour::raster_grid(poly);
+    let mut fill = ZoneFill {
+        net,
+        layer: layer.to_string(),
+        origin,
+        cell,
+        width,
+        height,
+        mask: vec![0; width * height],
+        islands_removed,
+        min_width,
+        rings,
+        triangles: Vec::new(),
+        floating: Vec::new(),
+    };
     rasterize(&mut fill);
     fill.triangles = crate::contour::triangles(&fill.rings);
     (fill, touched)
@@ -3889,56 +3716,6 @@ fn rasterize(fill: &mut ZoneFill) {
     }
 }
 
-fn spans(shape: &[Vec<P>], at: f64, axis: usize) -> Vec<(f64, f64)> {
-    let o = 1 - axis;
-    let mut cross: Vec<(f64, i32)> = Vec::new();
-    for r in shape {
-        for (a, c) in edges(r) {
-            if (a[o] > at) != (c[o] > at) {
-                let v = a[axis] + (at - a[o]) / (c[o] - a[o]) * (c[axis] - a[axis]);
-                cross.push((v, if c[o] > a[o] { 1 } else { -1 }));
-            }
-        }
-    }
-    cross.sort_by(|a, b| a.0.total_cmp(&b.0));
-    let mut wind = 0;
-    let mut out = Vec::new();
-    for w in cross.windows(2) {
-        wind += w[0].1;
-        if wind != 0 && w[1].0 > w[0].0 {
-            out.push((w[0].0, w[1].0));
-        }
-    }
-    out
-}
-
-fn interior_point(shape: &[Vec<P>]) -> Option<P> {
-    let b = ring_bounds(&shape[..1.min(shape.len())]);
-    if b.is_empty() {
-        return None;
-    }
-    let mut best: Option<(f64, P)> = None;
-    let lines = 16;
-    for k in 0..lines {
-        let y = b.min[1] + (b.max[1] - b.min[1]) * (k as f64 + 0.5) / lines as f64;
-        let mut row = spans(shape, y, 0);
-        row.sort_by(|a, b| (b.1 - b.0).total_cmp(&(a.1 - a.0)));
-        for (x0, x1) in row.into_iter().take(4) {
-            let x = (x0 + x1) / 2.0;
-            let Some((y0, y1)) = spans(shape, x, 1).into_iter().find(|s| s.0 <= y && y <= s.1)
-            else {
-                continue;
-            };
-            let p = [x, (y0 + y1) / 2.0];
-            let depth = ((x1 - x0) / 2.0).min((y1 - y0) / 2.0);
-            if best.is_none_or(|(d, _)| depth > d) {
-                best = Some((depth, p));
-            }
-        }
-    }
-    best.map(|(_, p)| p)
-}
-
 fn ring_shapes(rings: &[Vec<P>]) -> Vec<Vec<Vec<P>>> {
     let mut shapes: Vec<Vec<Vec<P>>> = Vec::new();
     for r in rings {
@@ -3991,12 +3768,6 @@ fn relief_cutouts(
     use i_overlay::mesh::float::style::{LineJoin, OutlineStyle};
     let mut zone = Bounds::EMPTY;
     poly.iter().for_each(|p| zone.add(*p));
-    let ccw = |mut r: Vec<P>| {
-        if geom::signed_area(&r) < 0.0 {
-            r.reverse();
-        }
-        r
-    };
     let mut out = Vec::new();
     for it in items {
         let (Owner::Pad(pi, k), Shape::Poly(rings)) = (it.owner, &it.shape) else { continue };
@@ -4017,11 +3788,11 @@ fn relief_cutouts(
         if gap <= 0.0 {
             continue;
         }
-        let pad: Vec<Vec<P>> = rings.iter().cloned().map(ccw).collect();
+        let pad: Vec<Vec<P>> = rings.iter().cloned().map(counterclockwise).collect();
         let step = 2.0 * (1.0 - 0.002f64.min(gap * 0.5) / gap).acos();
         let ring = pad.outline(&OutlineStyle::new(gap).line_join(LineJoin::Round(step)));
         if connection == PadConnection::None {
-            out.extend(ring.into_iter().flatten().filter(|r| r.len() >= 3).map(ccw));
+            out.extend(ring.into_iter().flatten().filter(|r| r.len() >= 3).map(counterclockwise));
             continue;
         }
         let pad_rotation = part.footprint.pads.get(k).map(|f| f.rotation).unwrap_or(0.0);
@@ -4032,7 +3803,7 @@ fn relief_cutouts(
         let reach = w.max(h) + gap + 1.0;
         let half = spec.spoke / 2.0;
         let bar = |d: P, n: P| {
-            ccw(vec![
+            counterclockwise(vec![
                 [c[0] - d[0] * reach - n[0] * half, c[1] - d[1] * reach - n[1] * half],
                 [c[0] + d[0] * reach - n[0] * half, c[1] + d[1] * reach - n[1] * half],
                 [c[0] + d[0] * reach + n[0] * half, c[1] + d[1] * reach + n[1] * half],
@@ -4043,7 +3814,7 @@ fn relief_cutouts(
         clip.push(bar(u, v));
         clip.push(bar(v, u));
         let pieces = ring.overlay(&clip, OverlayRule::Difference, FillRule::NonZero);
-        out.extend(pieces.into_iter().flatten().filter(|r| r.len() >= 3).map(ccw));
+        out.extend(pieces.into_iter().flatten().filter(|r| r.len() >= 3).map(counterclockwise));
     }
     out
 }
@@ -4062,6 +3833,15 @@ fn capsule(a: P, b: P, r: f64) -> Vec<P> {
         }
     }
     out
+}
+
+/// What is cut out of a pour all goes round this way, or two that overlap cancel each other out. The outline of a pad
+/// on the back of the board and one that somebody drew can go round either way.
+fn counterclockwise(mut ring: Vec<P>) -> Vec<P> {
+    if geom::signed_area(&ring) < 0.0 {
+        ring.reverse();
+    }
+    ring
 }
 
 fn inflated(shape: &Shape, gap: f64) -> Vec<Vec<P>> {
@@ -4083,7 +3863,7 @@ fn inflated(shape: &Shape, gap: f64) -> Vec<Vec<P>> {
         Shape::Poly(rings) => {
             let mut out = Vec::new();
             for ring in rings {
-                out.push(ring.clone());
+                out.push(counterclockwise(ring.clone()));
                 if gap > 0.0 {
                     for (a, b) in edges(ring) {
                         out.push(capsule(a, b, gap));
@@ -4143,12 +3923,12 @@ fn fill_clip(
     if board.is_closed() {
         for c in board.cutouts.iter().filter(|c| c.len() >= 3) {
             if near(ring_bounds(std::slice::from_ref(c)), 0.0) {
-                clip.push(c.to_vec());
+                clip.push(counterclockwise(c.to_vec()));
             }
         }
     }
     for c in cutouts.iter().filter(|c| near(ring_bounds(std::slice::from_ref(*c)), 0.0)) {
-        clip.push(c.to_vec());
+        clip.push(counterclockwise(c.to_vec()));
     }
     let keepouts: Vec<(&Shape, f64)> = items
         .iter()
@@ -4210,7 +3990,8 @@ fn fill_clip(
 
 #[allow(clippy::too_many_arguments)]
 fn vector_fill(
-    raster: &ZoneFill,
+    net: usize,
+    layer: &str,
     poly: &[P],
     board: geom::BoardEdge,
     edge_clear: f64,
@@ -4222,8 +4003,8 @@ fn vector_fill(
     min_width: f64,
 ) -> Vec<Vec<P>> {
     let (subject, clip) = fill_clip(
-        &raster.layer,
-        raster.net,
+        layer,
+        net,
         poly,
         board,
         edge_clear,
@@ -4235,8 +4016,7 @@ fn vector_fill(
         min_width,
     );
     let shapes = clip_overlay(&subject, &clip);
-    let shapes = open_to_width(shapes, min_width);
-    probe_shapes(shapes, raster)
+    wound(open_to_width(shapes, min_width))
 }
 
 #[allow(clippy::ptr_arg)]
@@ -4268,16 +4048,12 @@ fn open_to_width(shapes: Vec<Vec<Vec<P>>>, min_width: f64) -> Vec<Vec<Vec<P>>> {
     opened.overlay(&within, OverlayRule::Intersect, FillRule::NonZero)
 }
 
-fn probe_shapes(shapes: Vec<Vec<Vec<P>>>, raster: &ZoneFill) -> Vec<Vec<P>> {
-    let area_of = |r: &[P]| crate::contour::area(r);
+/// The rings of all shapes, outlines counterclockwise and the holes of each behind it clockwise.
+fn wound(shapes: Vec<Vec<Vec<P>>>) -> Vec<Vec<P>> {
     let mut rings = Vec::new();
     for shape in shapes {
-        if !interior_point(&shape).is_some_and(|p| raster.filled(p)) {
-            continue;
-        }
         for (k, mut r) in shape.into_iter().enumerate() {
-            let outer = k == 0;
-            if (area_of(&r) > 0.0) != outer {
+            if (crate::contour::area(&r) > 0.0) != (k == 0) {
                 r.reverse();
             }
             rings.push(r);

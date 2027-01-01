@@ -8,6 +8,47 @@ All notable changes to agentee are listed here. The format follows
 
 ### Fixed
 
+- `check` reports boards, schematics, layouts and sims that share a name, as it does symbols and footprints. A command
+  that is given such a name, such as `fab`, `route` or `edit pcb`, lists the files and no longer takes the first one.
+  So does a file that names one, such as the `board` of a cascade.
+  `view` tells them apart in the list and opens the one that is clicked.
+
+## [0.7.0] - 2027-01-01
+
+### Added
+
+- `edit pcb untrack --layer F.Cu` keeps `untrack NET` or `untrack X,Y X,Y` to the tracks of one
+  layer.
+
+### Changed
+
+- `fab` refuses a layout when its board, its schematic, or a symbol or footprint it uses has errors,
+  not only the layout itself.
+- `edit pcb untrack X,Y X,Y` refuses a span that has tracks on more than one layer instead of
+  cutting all of them.
+
+### Fixed
+
+- `route` and `layout` join tracks of a net that leave a pad the same way. They dropped one of them
+  for doubled copper, which left its connection open.
+- `route` and `layout` find the way out of a pad that is a little narrower than its track; they
+  could only leave it with a via.
+- `route` on a grid of 0.1 mm or coarser no longer counts two small pads that lie close together as
+  joined without drawing copper between them.
+- `route` and `layout` end tracks at the centre of large square and round pads again, not just
+  inside their edge.
+- `import board` keeps every net that has a pin or copper. It left out those with one pin or none, and
+  `check` then said their tracks and vias were on a net that is not in the schematic. KiCad's
+  `unconnected-...` nets stay out unless copper is drawn on them.
+- `import board` says how many tracks, vias and zones without a net it leaves out.
+- `check` gives an error for a pad or drawing on a layer that does not exist, like `F.mask`. It gave a
+  warning, and nothing at all for `*.mask`, which leaves the pad under the solder mask. `Margin`,
+  `Eco1.User` and `Eco2.User` are known now.
+- `fab` keeps a piece of a pour that lies in a hole of the same pour, and copper of one zone where another of its
+  net has a hole. It was missing from the Gerber file, while `check` counted it as there.
+- A pour no longer loses a whole piece where the clearance round a track, pad or via ends right beside the middle
+  of that piece. `zone-islands` counts the pieces that were removed and not bits of them. Stored fills are stale;
+  `agentee fill` refreshes them.
 - A layout that names no board no longer lands on another one when its own board file does not open. The same
   holds for the schematic of a layout or a simulation, and for the layout of a simulation.
 - `edit pcb -`, `edit sch -` and `edit board -` without a name no longer change another file when the right one does
@@ -25,10 +66,10 @@ All notable changes to agentee are listed here. The format follows
   lists the boards to pick from.
 - `view --select` with an item that does not open says so and shows it once it is fixed, and no longer opens another.
   Going to a revision and back stays on a schematic that shares its name with a layout.
-- `check` reports boards, schematics, layouts and sims that share a name, as it does symbols and footprints. A command
-  that is given such a name, such as `fab`, `route` or `edit pcb`, lists the files and no longer takes the first one.
-  So does a file that names one, such as the `board` of a cascade.
-  `view` tells them apart in the list and opens the one that is clicked.
+- `pinswap` also swaps a pin that the schematic gives by its name. It stayed where it was, so two
+  nets could end up on one pin. Text that only looks like a pin is left alone.
+- `[levels]` reads `pull_up = "1M"` as a million ohm. It was a thousandth of one, which is a short to
+  the rail.
 - Zone fills cached in `~/.cache/agentee/fills` by a different build of the fill code are no longer
   reused. `AGENTEE_FILL_CACHE` moves the cache.
 - `view` works at phone width: the header and toolbars wrap, the details column sits below the
@@ -248,7 +289,8 @@ First release.
 - An MCP server and an agent skill.
 - Demo, LNA, HDI and HackRF Pro examples.
 
-[Unreleased]: https://github.com/v0l/agentee/compare/v0.6.1...HEAD
+[Unreleased]: https://github.com/v0l/agentee/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/v0l/agentee/compare/v0.6.1...v0.7.0
 [0.6.1]: https://github.com/v0l/agentee/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/v0l/agentee/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/v0l/agentee/compare/v0.4.1...v0.5.0

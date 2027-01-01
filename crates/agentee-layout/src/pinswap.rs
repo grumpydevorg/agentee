@@ -6,6 +6,7 @@ use agentee_core::layout::{Layout, LayoutFile};
 use agentee_core::schematic::Schematic;
 use serde::Serialize;
 use std::collections::HashMap;
+use toml_edit::{DocumentMut, Item, Value};
 
 #[derive(Clone, Debug, Serialize)]
 pub struct Swap {
@@ -313,8 +314,15 @@ pub fn run(
     })
 }
 
-pub fn rewrite(src: &str, part: &str, swaps: &[Swap]) -> String {
-    let mut map: Vec<(String, String)> =
+/// The text of a schematic file with the pins of `part` swapped wherever the file lists pins, or
+/// `None` when it lists none of them.
+pub fn rewrite(
+    src: &str,
+    schematic: &Schematic,
+    part: &str,
+    swaps: &[Swap],
+) -> Result<Option<String>, String> {
+    let mut map: HashMap<String, String> =
         swaps.iter().map(|sw| (sw.from.clone(), sw.to.clone())).collect();
     let freed: Vec<String> = swaps
         .iter()
@@ -327,12 +335,38 @@ pub fn rewrite(src: &str, part: &str, swaps: &[Swap]) -> String {
         .map(|sw| sw.to.clone())
         .collect();
     map.extend(taken.into_iter().zip(freed));
-    let mut out = src.to_string();
-    for (k, (from, _)) in map.iter().enumerate() {
-        out = out.replace(&format!("\"{part}.{from}\""), &format!("\"\u{0}{k}\u{0}\""));
+    let mut doc: DocumentMut = src.parse().map_err(|e| format!("{e}"))?;
+    let mut changed = false;
+    let mut rename = |list: Option<&mut Item>| {
+        for pin in list.and_then(Item::as_array_mut).into_iter().flat_map(|a| a.iter_mut()) {
+            let to = pin
+                .as_str()
+                .and_then(|s| s.rsplit_once('.'))
+                .filter(|(r, _)| *r == part)
+                .and_then(|(r, name)| schematic.pin_number(r, name))
+                .and_then(|number| map.get(number));
+            let Some(to) = to else { continue };
+            let decor = pin.decor().clone();
+            *pin = Value::from(format!("{part}.{to}"));
+            *pin.decor_mut() = decor;
+            changed = true;
+        }
+    };
+    rename(doc.get_mut("no_connect"));
+    rename(doc.get_mut("analog"));
+    match doc.get_mut("nets") {
+        Some(Item::ArrayOfTables(nets)) => nets.iter_mut().for_each(|n| rename(n.get_mut("pins"))),
+        Some(Item::Value(Value::Array(nets))) => {
+            for n in nets.iter_mut().filter_map(Value::as_inline_table_mut) {
+                let Some(pins) = n.get_mut("pins") else { continue };
+                let mut item = Item::Value(pins.clone());
+                rename(Some(&mut item));
+                if let Item::Value(v) = item {
+                    *pins = v;
+                }
+            }
+        }
+        _ => {}
     }
-    for (k, (_, to)) in map.iter().enumerate() {
-        out = out.replace(&format!("\"\u{0}{k}\u{0}\""), &format!("\"{part}.{to}\""));
-    }
-    out
+    Ok(changed.then(|| doc.to_string()))
 }
