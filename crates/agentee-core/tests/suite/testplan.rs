@@ -231,7 +231,6 @@ fn rich(tag: &str, xfields: &str) -> Case {
         "pins = [\"R2.2\", \"TP3.1\", \"X1.2\", \"D1.1\"]",
     );
     s = s.replace("\"U1.3\", \"U2.1\", \"TP1.1\"", "\"U1.3\", \"U2.1\", \"TP1.1\", \"R4.1\"");
-    s = s.replace("no_connect = [\"U1.2\"]", "no_connect = [\"U1.2\"]");
     std::fs::write(c.dir.join("t.sch.toml"), s).unwrap();
     c
 }

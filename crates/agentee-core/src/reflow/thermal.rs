@@ -42,7 +42,7 @@ pub struct Geometry {
 
 pub fn body_mass_g(g: &Geometry) -> f64 {
     let [l, w] = g.footprint;
-    g.mass_g.unwrap_or_else(|| match g.body {
+    g.mass_g.unwrap_or(match g.body {
         Some([l, w, h]) => l * w * h * BODY_DENSITY_G_MM3,
         None => l * w * BODY_DENSITY_G_MM3,
     })

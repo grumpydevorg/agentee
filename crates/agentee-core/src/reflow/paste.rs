@@ -169,7 +169,7 @@ pub fn resolve(f: &PasteFile) -> Result<Paste, String> {
     {
         return Err("a paste range has its minimum above its maximum".into());
     }
-    let source = f.source.clone().or_else(|| Some(d_src.to_string()).filter(|_| from_defaults));
+    let source = f.source.clone().or_else(|| from_defaults.then(|| d_src.to_string()));
     let confidence = if f.source.is_some() && assumed.is_empty() {
         Confidence::Datasheet
     } else if f.source.is_some() {

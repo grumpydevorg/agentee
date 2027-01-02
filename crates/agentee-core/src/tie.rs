@@ -251,7 +251,7 @@ fn reaches_plane(
         }
     }
     let mut out = std::collections::HashSet::new();
-    for k in 0..np {
+    for (k, &pad_ref) in pads.iter().enumerate() {
         let q = pad(k);
         let own = q.copper.first().cloned().unwrap_or_default();
         let r = j.find(k);
@@ -261,7 +261,7 @@ fn reaches_plane(
                 && j.find(np + nv + nt + ii) == r
         });
         if elsewhere {
-            out.insert(pads[k]);
+            out.insert(pad_ref);
         }
     }
     out

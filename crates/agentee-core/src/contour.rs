@@ -176,7 +176,8 @@ pub fn triangles(rings: &[Vec<P>]) -> Vec<[P; 3]> {
         let ym = 0.5 * (y0 + y1);
         let mut order: Vec<usize> = active.clone();
         order.sort_by(|a, b| x_at(&edges[*a], ym).total_cmp(&x_at(&edges[*b], ym)));
-        let pairs: Vec<(usize, usize)> = order.chunks_exact(2).map(|c| (c[0], c[1])).collect();
+        let pairs: Vec<(usize, usize)> =
+            order.as_chunks::<2>().0.iter().map(|c| (c[0], c[1])).collect();
         let closing: Vec<(usize, usize)> =
             open.keys().filter(|k| !pairs.contains(k)).copied().collect();
         for k in closing {

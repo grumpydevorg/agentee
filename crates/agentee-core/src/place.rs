@@ -3086,13 +3086,13 @@ fn place_with<'a>(
     };
 
     let mut x = ob.max[0] + 5.0;
-    for i in 0..n_parts {
-        if pl.parts[i].active && !pl.parts[i].placed {
-            if !failed.contains(&pl.parts[i].reference) {
-                failed.push(pl.parts[i].reference.clone());
+    for part in &mut pl.parts {
+        if part.active && !part.placed {
+            if !failed.contains(&part.reference) {
+                failed.push(part.reference.clone());
             }
-            let s = pl.parts[i].local.size();
-            pl.parts[i].st = St {
+            let s = part.local.size();
+            part.st = St {
                 at: snap_p([x + s[0] / 2.0, ob.min[1] + s[1] / 2.0]),
                 rot: 0.0,
                 bottom: false,

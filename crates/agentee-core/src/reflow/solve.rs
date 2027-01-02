@@ -338,7 +338,7 @@ fn search(spec: &Spec) -> Option<Candidate> {
     best.or(best_any)
 }
 
-fn nodes_of<'a>(nodes: &'a [Node]) -> Vec<&'a Node> {
+fn nodes_of(nodes: &[Node]) -> Vec<&Node> {
     nodes.iter().collect()
 }
 
