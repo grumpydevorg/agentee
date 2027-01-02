@@ -1113,33 +1113,38 @@ pub fn impedance(q: &ImpedanceQuery) -> Result<Value, String> {
     Ok(v)
 }
 
-pub fn unroute(p: &Project, name: &str, nets: &[String]) -> Result<usize, String> {
-    let r = find_as(p, &["pcb"], name)?;
-    let ItemRef::Layout(i) = r else {
-        return Err(format!("`{name}` is not a layout"));
-    };
-    let path = &p.layouts[i].path;
-    let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let mut doc: toml_edit::DocumentMut = text.parse().map_err(|e| format!("{e}"))?;
-    let mut removed = 0;
-    for key in ["tracks", "vias"] {
-        if let Some(arr) = doc.get_mut(key).and_then(|v| v.as_array_of_tables_mut()) {
-            let before = arr.len();
-            arr.retain(|t| {
-                let net = t.get("net").and_then(|v| v.as_str()).unwrap_or("");
-                !nets.iter().any(|g| agentee_core::layout::glob(g, net))
-            });
-            removed += before - arr.len();
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum OldCopper {
+    Keep,
+    Replace,
+    ReplaceAnyway,
+}
+
+impl OldCopper {
+    pub fn new(reroute: bool, allow_worse: bool) -> Self {
+        match (reroute, allow_worse) {
+            (false, _) => OldCopper::Keep,
+            (true, false) => OldCopper::Replace,
+            (true, true) => OldCopper::ReplaceAnyway,
         }
     }
-    std::fs::write(path, doc.to_string()).map_err(|e| e.to_string())?;
-    Ok(removed)
+}
+
+fn without_copper(text: &str, gone: impl Fn(&str) -> bool) -> Result<String, String> {
+    let mut doc: toml_edit::DocumentMut = text.parse().map_err(|e| format!("{e}"))?;
+    for key in ["tracks", "vias"] {
+        if let Some(arr) = doc.get_mut(key).and_then(|v| v.as_array_of_tables_mut()) {
+            arr.retain(|t| !gone(t.get("net").and_then(|v| v.as_str()).unwrap_or("")));
+        }
+    }
+    Ok(doc.to_string())
 }
 
 pub fn route(
     p: &Project,
     name: &str,
     opts: &agentee_core::route::RouteOptions,
+    old: OldCopper,
     write: bool,
 ) -> Result<Value, String> {
     let r = find_as(p, &["pcb"], name)?;
@@ -1149,19 +1154,71 @@ pub fn route(
     let entry = &p.layouts[i];
     let layout = &entry.item;
     let board = p.boards.iter().find(|b| b.name == layout.board).ok_or("board is missing")?;
-    let result = agentee_layout::autoroute::route(layout, &board.item, opts)?;
-    if write {
-        append_route(&entry.path, &format!("agentee route {}", opts.nets.join(" ")), &result)?;
-    }
-    Ok(json!({
+    let header = format!("agentee route {}", opts.nets.join(" "));
+    let mut refused = false;
+    let mut worse = Vec::new();
+    let result = match old {
+        OldCopper::Keep => {
+            let result = agentee_layout::autoroute::route(layout, &board.item, opts)?;
+            if write {
+                append_route(&entry.path, &header, &result)?;
+            }
+            result
+        }
+        OldCopper::Replace | OldCopper::ReplaceAnyway => {
+            let wanted = agentee_core::route::wanted_nets(layout, &opts.nets);
+            let gone = |net: &str| match layout.nets.iter().position(|n| n.name == net) {
+                Some(n) => wanted.contains(&n),
+                None => opts.nets.iter().any(|g| agentee_core::layout::glob(g, net)),
+            };
+            let path = &entry.path;
+            let read =
+                || std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()));
+            let before = read()?;
+            let bare = without_copper(&before, gone)?;
+            let inputs = p.layout_inputs(i)?;
+            let open = inputs.resolve(&bare)?.item;
+            let result = agentee_layout::autoroute::route(&open, &board.item, opts)?;
+            let after = bare + &route_text(&header, &result);
+            let routed = inputs.resolve(&after)?.item;
+            worse = layout
+                .nets
+                .iter()
+                .zip(&routed.nets)
+                .filter(|(was, is)| is.unrouted > was.unrouted)
+                .map(|(was, is)| {
+                    json!({ "net": is.name, "open_before": was.unrouted, "open_after": is.unrouted })
+                })
+                .collect();
+            refused = !worse.is_empty() && old == OldCopper::Replace;
+            if write && !refused {
+                if read()? != before {
+                    return Err(format!(
+                        "{} changed while its nets were routed; nothing is written",
+                        path.display()
+                    ));
+                }
+                std::fs::write(path, after).map_err(|e| format!("{}: {e}", path.display()))?;
+            }
+            result
+        }
+    };
+    let mut report = json!({
         "layout": entry.name,
-        "written": write,
+        "written": write && !refused,
         "connections": result.connections,
         "routed": result.routed,
         "tracks": result.tracks.len(),
         "vias": result.vias.len(),
         "failed": result.failed,
-    }))
+        "worse": worse,
+    });
+    if refused {
+        report["not_written"] = json!(
+            "the nets in `worse` would have more open connections than before; `--allow-worse` (MCP `allow_worse`) writes it anyway"
+        );
+    }
+    Ok(report)
 }
 
 pub fn tie(p: &Project, name: &str, nets: &[String], write: bool) -> Result<Value, String> {
@@ -1192,8 +1249,17 @@ fn append_route(
     header: &str,
     result: &agentee_core::route::RouteResult,
 ) -> Result<(), String> {
+    let mut file = std::fs::OpenOptions::new()
+        .append(true)
+        .open(path)
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    std::io::Write::write_all(&mut file, route_text(header, result).as_bytes())
+        .map_err(|e| e.to_string())
+}
+
+fn route_text(header: &str, result: &agentee_core::route::RouteResult) -> String {
     if result.tracks.is_empty() && result.vias.is_empty() {
-        return Ok(());
+        return String::new();
     }
     let f = |v: f64| {
         let s = format!("{:.4}", v);
@@ -1216,11 +1282,7 @@ fn append_route(
         text +=
             &format!("\n[[vias]]\nnet = \"{}\"\nat = {}\nvia = \"{}\"\n", v.net, pt(v.at), v.via);
     }
-    let mut file = std::fs::OpenOptions::new()
-        .append(true)
-        .open(path)
-        .map_err(|e| format!("{}: {e}", path.display()))?;
-    std::io::Write::write_all(&mut file, text.as_bytes()).map_err(|e| e.to_string())
+    text
 }
 
 pub fn tune(

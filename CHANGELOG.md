@@ -6,6 +6,18 @@ All notable changes to agentee are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `route --reroute --allow-worse` (MCP `allow_worse`) writes the board also when a net has more open
+  connections than before.
+
+### Changed
+
+- `route --reroute` writes nothing when a net would have more open connections than before, and
+  lists the nets under `worse`.
+- `route --dry-run --reroute` routes without the old copper, as the run that writes does, and ends
+  with the same exit code.
+
 ### Fixed
 
 - `check` reports boards, schematics, layouts and sims that share a name, as it does symbols and footprints. A command
@@ -13,6 +25,10 @@ All notable changes to agentee are listed here. The format follows
   So does a file that names one, such as the `board` of a cascade or the `sheets` of a schematic. One that does not
   load counts too, by the `name` in it or its file name, and the message says which file to fix.
   `view` tells them apart in the list and opens the one that is clicked.
+- `route --nets '*' --reroute` no longer deletes the tracks and vias of plane nets, which it does
+  not route again.
+- `route --reroute` no longer deletes the old tracks and vias when it stops with an error, as with a
+  mistyped via name.
 
 ## [0.7.0] - 2027-01-01
 

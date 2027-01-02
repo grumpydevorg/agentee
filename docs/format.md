@@ -1621,7 +1621,11 @@ layer, the cheapest whose span holds both layers (`--via uv-top,core` or MCP `vi
 names instead, `--via-cost` in mm of
 track, default 3, times the via's `cost`), charges `--bend-cost` mm of track for
 each 45 degree bend (default 0.1, three times that for 90), and never moves what is already there
-unless `--reroute` is given, which deletes the named nets' tracks and vias first. A connection that finds no free path rips up the routed nets
+unless `--reroute` is given, which replaces the tracks and vias of the nets it routes. The file
+changes once, when the router is done, so an error leaves it as it was. Nothing is written either
+when a net would have more open connections than before: the report has `not_written`, and `worse`
+lists the nets. A dry run reports the same and ends with the same exit code. `--allow-worse` (MCP
+`allow_worse`) writes it anyway. A connection that finds no free path rips up the routed nets
 it would cross or whose via holes it would bring within `min_hole_to_hole` of its own (holes whose
 spans share a dielectric), remembers the spot as congested, and those nets go back in the queue. The search
 steps in 45 degree directions and charges for every bend, so paths come out as straight runs with

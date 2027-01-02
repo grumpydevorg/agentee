@@ -9,7 +9,7 @@ mod spread;
 
 use agentee_core::board::Board;
 use agentee_core::geom::{self, P};
-use agentee_core::layout::{Layout, glob};
+use agentee_core::layout::Layout;
 use agentee_core::route::{RouteResult, RoutedTrack, RoutedVia, Unrouted};
 use conn::{Islands, Item, NetCopper};
 pub use grid::{Fence, Grid, Shape, ball_phase};
@@ -306,15 +306,11 @@ fn pads_of(copper: &NetCopper) -> Vec<PadRef> {
 
 impl Base {
     pub fn new(layout: &Layout, board: &Board, opts: &Options) -> Result<Base, String> {
-        let planes = agentee_core::tie::plane_nets(layout);
-        let wanted: Vec<usize> = (0..layout.nets.len())
-            .filter(|&n| {
-                let name = &layout.nets[n].name;
-                opts.nets.is_empty()
-                    || opts.nets.iter().any(|g| g == name)
-                    || (!planes.contains(&n) && opts.nets.iter().any(|g| glob(g, name)))
-            })
-            .collect();
+        let wanted = if opts.nets.is_empty() {
+            (0..layout.nets.len()).collect()
+        } else {
+            agentee_core::route::wanted_nets(layout, &opts.nets)
+        };
         if wanted.is_empty() {
             return Err("no net matches".into());
         }
