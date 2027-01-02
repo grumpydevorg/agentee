@@ -19,6 +19,7 @@ All notable changes to agentee are listed here. The format follows
   with the same exit code.
 - `route --reroute` reports `removed_tracks` and `removed_vias`, and keeps the copper of a plane
   net named exactly, so a reroute of `GND` no longer drops its stitching vias.
+- `layout` says so when routing anew deletes the old route of a net that the schematic no longer has.
 
 ### Fixed
 
@@ -35,6 +36,14 @@ All notable changes to agentee are listed here. The format follows
 - `route --reroute` no longer deletes the old tracks and vias when it stops with an error, as with a
   mistyped via name.
 - `reflow` reports an error listing both paths when two folders hold a `.reflow.toml` with the same name, instead of using whichever the search reached first.
+- `layout --from finish` keeps the vias of the route that name no `via`, and all of a `count`. It took them out and
+  routed those connections again without a word.
+- `layout --from finish` stops at a via of the route whose `via` the board does not have, and names it. It took that
+  out too.
+- `layout` keeps `count`, `pitch` and a missing `via` of the vias in one section when it writes another.
+- A via with `via = ""`, as older versions wrote it, gets the via of its net class everywhere. `check` and `view` took
+  the first via of the board.
+- A via with a `count` and no `pitch` is one via. It was drawn as many on one spot, next to the error about it.
 
 ## [0.7.0] - 2027-01-01
 
@@ -116,9 +125,6 @@ All notable changes to agentee are listed here. The format follows
 - `layout` lists the connections it left open, naming the pads.
 - `route` and `layout` no longer leave a small pad open because a track of another net lies across
   its only way out; that track moves.
-- `layout` keeps the vias of the route that name no `via`, and all of a `count`, when it does not
-  route anew. It took them out and routed those connections again without a word.
-- `layout` says so when routing anew deletes the old route of a net that the schematic no longer has.
 
 ## [0.6.0] - 2026-12-28
 

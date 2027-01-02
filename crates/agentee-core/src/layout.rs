@@ -182,10 +182,21 @@ pub struct ViaFile {
 }
 
 impl ViaFile {
+    /// The type it names. Older versions wrote "" for one that names none, which gets the via of its class.
+    pub fn type_name(&self) -> Option<&str> {
+        self.via.as_deref().filter(|n| !n.is_empty())
+    }
+
+    /// The via of the board that it gets on a net of this class.
+    pub fn type_on<'b>(&self, board: &'b Board, class: &str) -> Option<&'b crate::board::Via> {
+        board.via_for(self.type_name(), class_of(board, class), &[])
+    }
+
     /// Where its vias go: one at `at`, or `count` of them a `pitch` apart.
     pub fn spots(&self) -> impl Iterator<Item = P> {
         let ([x, y], [dx, dy]) = (self.at.to_mm(), self.pitch.unwrap_or(Point::ZERO).to_mm());
-        (0..self.count.unwrap_or(1).max(1)).map(move |k| [x + dx * k as f64, y + dy * k as f64])
+        let count = self.pitch.and(self.count).unwrap_or(1).max(1);
+        (0..count).map(move |k| [x + dx * k as f64, y + dy * k as f64])
     }
 }
 
@@ -1252,9 +1263,7 @@ impl LayoutFile {
                 d.error(&at, format!("net `{}` is not in the schematic", v.net));
                 continue;
             };
-            let Some(spec) =
-                board.via_for(v.via.as_deref(), class_of(board, &nets[net].class), &[])
-            else {
+            let Some(spec) = v.type_on(board, &nets[net].class) else {
                 d.error(&at, "the board defines no [[vias]]");
                 continue;
             };

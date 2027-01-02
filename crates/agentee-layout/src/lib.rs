@@ -481,7 +481,8 @@ impl Driver<'_, '_> {
             self.reload(model)?;
         }
         if has("finish") && !has("topo") && !has("detail") {
-            model.detail = self.doc.section(ROUTE).map(|s| route_from_section(s, model));
+            let route = self.doc.section(ROUTE).map(|s| route_from_section(s, model));
+            model.detail = route.transpose()?;
         }
         Ok(())
     }
@@ -1237,7 +1238,7 @@ pub fn route_section(tracks: &[RoutedTrack], vias: &[RoutedVia]) -> doc::Section
     s
 }
 
-fn route_from_section(s: &doc::Section, model: &Model) -> detail::DetailPlan {
+fn route_from_section(s: &doc::Section, model: &Model) -> Result<detail::DetailPlan, String> {
     let mut plan = detail::DetailPlan::default();
     for t in &s.tracks {
         plan.tracks.push(RoutedTrack {
@@ -1248,18 +1249,24 @@ fn route_from_section(s: &doc::Section, model: &Model) -> detail::DetailPlan {
         });
     }
     for v in &s.vias {
-        // One without a type gets that of its class, as in the layout. Older versions wrote such a
-        // type as "".
-        let of_class = || {
-            let class = &model.layout.nets.iter().find(|n| n.name == v.net)?.class;
-            let class = model.board.netclasses.iter().find(|c| c.name == *class);
-            model.board.via_for(None, class, &[]).map(|s| s.name.clone())
+        let class = model.layout.nets.iter().find(|n| n.name == v.net).map_or("", |n| &n.class);
+        let via = match (v.type_on(model.board, class), v.type_name()) {
+            (Some(spec), Some(n)) if spec.name != n => {
+                let have: Vec<&str> = model.board.vias.iter().map(|x| x.name.as_str()).collect();
+                Err(format!(
+                    "the board has no via `{n}`; it has {}. Correct the name, or route anew with `layout --from global`",
+                    have.join(", ")
+                ))
+            }
+            (Some(spec), _) => Ok(&spec.name),
+            (None, _) => Err("the board defines no [[vias]]".into()),
         };
-        let via = v.via.clone().filter(|n| !n.is_empty()).or_else(of_class).unwrap_or_default();
+        let via =
+            via.map_err(|why| format!("the via of {} at {}: {why}", v.net, pt(v.at.to_mm())))?;
         let one = |at| RoutedVia { net: v.net.clone(), at, via: via.clone() };
         plan.vias.extend(v.spots().map(one));
     }
-    plan
+    Ok(plan)
 }
 
 pub fn route_toml(tracks: &[RoutedTrack], vias: &[RoutedVia]) -> String {

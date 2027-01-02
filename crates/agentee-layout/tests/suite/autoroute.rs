@@ -95,36 +95,58 @@ fn a_connection_left_over_gets_another_go() {
     assert_eq!(r.routed, r.connections, "{:?}", r.failed);
 }
 
+/// The board with a second type of via, which is the first in its list and which no class asks for.
+fn with_another_via(
+    mut inputs: agentee_core::project::LayoutInputs,
+) -> agentee_core::project::LayoutInputs {
+    let mut other = inputs.board.vias[0].clone();
+    for class in &mut inputs.board.netclasses {
+        class.via = vec![other.name.clone()];
+    }
+    other.name = "other".into();
+    inputs.board.vias.insert(0, other);
+    inputs
+}
+
 /// Runs the engine on an example after `change` to the section of its route.
 fn run_with(
     example: &str,
-    from: &str,
+    stage: &str,
     change: impl Fn(&str) -> String,
-) -> agentee_layout::RunReport {
+) -> Result<agentee_layout::RunReport, String> {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples").join(example);
     let p = Project::load(&dir).unwrap();
-    let inputs = p.layout_inputs(0).unwrap();
+    let inputs = with_another_via(p.layout_inputs(0).unwrap());
     let text = std::fs::read_to_string(&p.layouts[0].path).unwrap();
     let (a, b) = (text.find("# plan route\n").unwrap(), text.find("# end plan route\n").unwrap());
     let text = format!("{}{}{}", &text[..a], change(&text[a..b]), &text[b..]);
     let run = agentee_layout::Run {
-        from: Some(from.into()),
-        to: None,
+        from: Some(stage.into()),
+        to: Some(stage.into()),
         only: None,
         watch: None,
         stop: None,
     };
-    agentee_layout::run_text(&inputs, &text, &run).unwrap()
+    agentee_layout::run_text(&inputs, &text, &run)
+}
+
+#[test]
+fn finishing_stops_at_a_via_of_an_unknown_type() {
+    let run = run_with("ladder-vcf", "finish", |s| s.replacen("\"std\"", "\"sdt\"", 1));
+    let Err(why) = run else { panic!("it took the via for another") };
+    assert!(why.contains("the board has no via `sdt`; it has other, std"), "{why}");
 }
 
 #[test]
 fn finishing_keeps_vias_of_the_route_that_name_no_type() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/ladder-vcf");
+    let inputs = with_another_via(Project::load(&dir).unwrap().layout_inputs(0).unwrap());
     let spots = |text: &str| -> Vec<(usize, [f64; 2])> {
-        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/ladder-vcf");
-        let l = Project::load(&dir).unwrap().layout_inputs(0).unwrap().resolve(text).unwrap().item;
+        let l = inputs.resolve(text).unwrap().item;
+        assert!(l.vias.iter().all(|v| v.name == "std"), "a via got another type");
         l.vias.iter().map(|v| (v.net, v.at)).collect()
     };
-    let named = run_with("ladder-vcf", "finish", |s| s.to_string());
+    let named = run_with("ladder-vcf", "finish", |s| s.to_string()).unwrap();
     let unnamed = run_with("ladder-vcf", "finish", |s| {
         // The first two vias of a net become one row, and none has a type.
         let mut doc = s.parse::<toml_edit::DocumentMut>().unwrap();
@@ -144,8 +166,15 @@ fn finishing_keeps_vias_of_the_route_that_name_no_type() {
         row["pitch"] = toml_edit::value(pitch);
         vias.remove(j);
         vias.iter_mut().for_each(|t| assert!(t.remove("via").is_some()));
-        doc.to_string()
-    });
+        // Older versions wrote no type like this.
+        vias.get_mut(i).unwrap()["via"] = toml_edit::value("");
+        let doc = doc.to_string();
+        spots(&format!(
+            "name = \"ladder-vcf\"\nboard = \"ladder-vcf\"\nschematic = \"ladder-vcf\"\n{doc}"
+        ));
+        doc
+    })
+    .unwrap();
     let (named, unnamed) = (spots(&named.text), spots(&unnamed.text));
     assert!(named.len() > 40);
     let near = |a: &(usize, [f64; 2]), b: &(usize, [f64; 2])| {
@@ -159,7 +188,7 @@ fn finishing_keeps_vias_of_the_route_that_name_no_type() {
 fn a_new_route_says_which_nets_are_gone() {
     let track =
         "\n[[tracks]]\nnet = \"GONE\"\nlayer = \"F.Cu\"\npoints = [[1.0, 1.0], [3.0, 1.0]]\n";
-    let r = run_with("preamp", "global", |s| format!("{s}{track}"));
+    let r = run_with("preamp", "global", |s| format!("{s}{track}")).unwrap();
     let notes: Vec<&String> = r.phases.iter().flat_map(|p| &p.notes).collect();
     assert!(notes.iter().any(|n| n.contains("old route of GONE is deleted")), "{notes:?}");
 }
