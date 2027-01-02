@@ -22,6 +22,7 @@ All notable changes to agentee are listed here. The format follows
 
 ### Fixed
 
+- `calc impedance` (and the MCP `impedance` tool) refuses a differential pair with a `--coplanar-gap`, as `check` does for a net class, and points at `calc field`, instead of dropping the coplanar gap from the result.
 - `check` reports boards, schematics, layouts and sims that share a name, as it does symbols and footprints. A command
   that is given such a name, such as `fab`, `route` or `edit pcb`, lists the files and no longer takes the first one.
   So does a file that names one, such as the `board` of a cascade or the `sheets` of a schematic. One that does not
