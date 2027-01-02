@@ -421,7 +421,7 @@ fn interface_demands(ifaces: &[Interface], nets: &[LayoutNet]) -> Vec<(Demand, b
                 .iter()
                 .flat_map(|&l| &members[l])
                 .fold((0.0, 0.0), |(p, m), &n| (p + nets[n].delay_ps, m + nets[n].length_mm));
-            (mm > 1e-9 && ps > 1e-9).then(|| ps / mm)
+            (mm > 1e-9 && ps > 1e-9).then_some(ps / mm)
         };
         let label = |lane: usize| f.lanes[lane].nets.join("+");
         let mut lengthen = |lanes: &[usize], ps: f64, why: String, sum: bool| {

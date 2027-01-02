@@ -210,7 +210,7 @@ fn slope_at_zero(table: &[(f64, f64)], span: f64) -> Option<f64> {
     let (num, den) = pts
         .iter()
         .fold((0.0, 0.0), |a, p| (a.0 + (p.0 - mx) * (p.1 - my), a.1 + (p.0 - mx).powi(2)));
-    (den > 0.0).then(|| num / den)
+    (den > 0.0).then_some(num / den)
 }
 
 impl Model {

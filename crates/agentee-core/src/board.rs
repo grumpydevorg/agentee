@@ -1079,7 +1079,7 @@ impl Stackup {
             let l = &self.layers[i];
             match l.kind {
                 LayerKind::Copper => {
-                    return (h > 0.0).then(|| (h, weighted / h));
+                    return (h > 0.0).then_some((h, weighted / h));
                 }
                 k if k.is_dielectric() => {
                     h += l.thickness.to_mm();
