@@ -78,11 +78,8 @@ pub fn analyse(root: &Path, name: &str) -> Result<Run, String> {
     let src = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
     let file = ReflowFile::parse(&src).map_err(|e| format!("{}: {e}", path.display()))?;
     let project = ops::load(root)?;
-    let layout = project
-        .layouts
-        .iter()
-        .find(|l| l.name == file.layout)
-        .ok_or_else(|| format!("{}: no layout named `{}`", path.display(), file.layout))?;
+    let layout =
+        project.layout(Some(&file.layout)).map_err(|why| format!("{}: {why}", path.display()))?;
     let schematic: Option<&Schematic> =
         project.schematics.iter().find(|s| s.name == layout.item.schematic).map(|s| &s.item);
     let lib = crate::library::open(Some(&project.root));

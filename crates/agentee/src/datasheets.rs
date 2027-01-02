@@ -142,18 +142,19 @@ pub fn wants(sch: &Schematic) -> Vec<Want> {
     out
 }
 
-fn design(p: &Project, name: &str) -> Option<usize> {
-    let r = ops::find(p, &format!("pcb:{name}"))
-        .or_else(|_| ops::find(p, &format!("sch:{name}")))
-        .or_else(|_| ops::find(p, name))
-        .ok()?;
-    match r {
+fn design(p: &Project, name: &str) -> Result<Option<usize>, String> {
+    let kinds = [format!("pcb:{name}"), format!("sch:{name}"), name.to_string()];
+    let Some(r) = kinds.iter().find_map(|n| p.find(n)) else { return Ok(None) };
+    if let Some(why) = p.shared_name(r) {
+        return Err(why);
+    }
+    Ok(match r {
         ItemRef::Layout(i) => {
             p.schematics.iter().position(|s| s.name == p.layouts[i].item.schematic)
         }
         ItemRef::Schematic(i) => Some(i),
         _ => None,
-    }
+    })
 }
 
 fn top_schematics(p: &Project) -> impl Iterator<Item = &Schematic> {
@@ -165,14 +166,14 @@ pub enum Target {
     One(Want),
 }
 
-pub fn target(p: Option<&Project>, name: &str) -> Target {
+pub fn target(p: Option<&Project>, name: &str) -> Result<Target, String> {
     if let Some(p) = p {
-        if let Some(i) = design(p, name) {
-            return Target::Design(wants(&p.schematics[i].item));
+        if let Some(i) = design(p, name)? {
+            return Ok(Target::Design(wants(&p.schematics[i].item)));
         }
         for sch in top_schematics(p) {
             if let Some(w) = wants(sch).into_iter().find(|w| w.refs.iter().any(|r| r == name)) {
-                return Target::One(w);
+                return Ok(Target::One(w));
             }
         }
         for sch in top_schematics(p) {
@@ -182,25 +183,25 @@ pub fn target(p: Option<&Project>, name: &str) -> Target {
                         .as_deref()
                         .is_some_and(|m| datasheet::normal(m) == datasheet::normal(name))
             }) {
-                return Target::One(w);
+                return Ok(Target::One(w));
             }
         }
         if let Some(s) = p.symbols.iter().find(|s| s.name == name) {
-            return Target::One(Want {
+            return Ok(Target::One(Want {
                 key: name.to_string(),
                 urls: url_of(&s.item.datasheet)
                     .map(|u| vec![(format!("symbol {name}"), u)])
                     .unwrap_or_default(),
                 mpn: real_mpn(name).then(|| name.to_string()),
                 ..Default::default()
-            });
+            }));
         }
     }
     let (manufacturer, mpn) = match name.trim().split_once(char::is_whitespace) {
         Some((m, n)) if real_mpn(n) => (Some(m.to_string()), n.trim().to_string()),
         _ => (None, name.trim().to_string()),
     };
-    Target::One(Want { key: mpn.clone(), manufacturer, mpn: Some(mpn), ..Default::default() })
+    Ok(Target::One(Want { key: mpn.clone(), manufacturer, mpn: Some(mpn), ..Default::default() }))
 }
 
 #[derive(Debug, Serialize)]
@@ -479,7 +480,7 @@ pub struct Fetched {
 }
 
 pub fn fetch(project: Option<&Project>, name: &str, a: &FetchArgs) -> Result<Fetched, String> {
-    let (mut wants, is_design) = match target(project, name) {
+    let (mut wants, is_design) = match target(project, name)? {
         Target::Design(w) => (w, true),
         Target::One(w) => (vec![w], false),
     };
@@ -686,7 +687,7 @@ pub fn locate(
     {
         return Ok((Want { key: name.to_string(), ..Default::default() }, e, c));
     }
-    let w = match target(project, name) {
+    let w = match target(project, name)? {
         Target::One(w) => w,
         Target::Design(_) => {
             return Err(format!("`{name}` is a design; give one part, reference or part number"));

@@ -437,6 +437,8 @@ fn timing(
 
 pub struct Measured<'a> {
     pub name: &'a str,
+    /// Why the name does not say which sim is meant, when another one has it.
+    pub shared: Option<String>,
     pub stale: bool,
     pub untracked: bool,
     pub fdtd: Option<&'a crate::sim::SimResult>,
@@ -451,6 +453,10 @@ pub fn measure(iface: &Interface, sims: &[Measured], d: &mut Diags) {
             d.error(&at, format!("no sim named `{}`", m.sim));
             continue;
         };
+        if let Some(why) = &sim.shared {
+            d.error(&at, why.clone());
+            continue;
+        }
         if sim.fdtd.is_none() && sim.channel.is_none() && sim.logic.is_none() {
             d.error(&at, format!("`{}` has not run, `agentee sim {}` runs it", m.sim, m.sim));
             continue;
@@ -877,6 +883,7 @@ mod tests {
         let run = |r: Option<&crate::logic::LogicResult>, stale: bool, m: MeasureFile| {
             let sims = [Measured {
                 name: "bus",
+                shared: None,
                 stale,
                 untracked: true,
                 fdtd: None,

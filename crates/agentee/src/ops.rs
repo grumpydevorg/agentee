@@ -36,8 +36,25 @@ pub fn load_checked(path: &Path) -> Result<Project, String> {
     Ok(p)
 }
 
+/// The item of a name, of the first of these kinds that has one. An item of any other kind has to do when no file of
+/// these may be the one, and did not load.
+pub fn find_as(p: &Project, kinds: &[&str], name: &str) -> Result<ItemRef, String> {
+    let names: Vec<String> = kinds.iter().map(|k| format!("{k}:{name}")).collect();
+    let named = names.iter().find(|n| p.find(n).is_some());
+    let named = named.or_else(|| names.iter().find(|n| p.why_unopened(n).is_some()));
+    find(p, named.map_or(name, String::as_str))
+}
+
+/// The item of a name, unless two files have it.
 pub fn find(p: &Project, name: &str) -> Result<ItemRef, String> {
-    p.find(name).ok_or_else(|| {
+    let found = p.find(name);
+    if let Some(why) = found.and_then(|r| p.shared_name(r)) {
+        return Err(why);
+    }
+    found.ok_or_else(|| {
+        if let Some(why) = p.why_unopened(name) {
+            return why;
+        }
         let mut names: Vec<&str> = p.all_refs().into_iter().map(|r| p.name_of(r)).collect();
         names.sort();
         let near: Vec<&str> = names
@@ -396,7 +413,7 @@ pub fn import_board(
 }
 
 pub fn write_fills(p: &Project, name: &str) -> Result<Value, String> {
-    let r = find(p, &format!("pcb:{name}")).or_else(|_| find(p, name))?;
+    let r = find_as(p, &["pcb"], name)?;
     let ItemRef::Layout(i) = r else {
         return Err(format!("`{name}` is not a layout"));
     };
@@ -695,7 +712,7 @@ fn thin(v: &[f64], n: usize) -> Vec<f64> {
 pub fn sparam(p: &Project, name: &str, q: &SparamQuery) -> Result<Value, String> {
     use agentee_core::rf::Cx;
     use agentee_core::sparam as sp;
-    let r = find(p, &format!("sim:{name}")).or_else(|_| find(p, name))?;
+    let r = find_as(p, &["sim"], name)?;
     let ItemRef::Sim(i) = r else { return Err(format!("`{name}` is not a simulation")) };
     let res = p.sims[i].item.result.as_ref().ok_or("not run yet")?;
     let np = res.ports.len();
@@ -815,7 +832,7 @@ pub fn export(p: &Project, name: &str, out: &std::path::Path) -> Result<Value, S
     if ext != "step" && ext != "stp" {
         return Err(format!("{}: only .step and .stp are written", out.display()));
     }
-    let r = find(p, &format!("pcb:{name}")).or_else(|_| find(p, name))?;
+    let r = find_as(p, &["pcb"], name)?;
     let ItemRef::Layout(i) = r else {
         return Err(format!("`{name}` is not a layout"));
     };
@@ -833,7 +850,7 @@ pub fn export(p: &Project, name: &str, out: &std::path::Path) -> Result<Value, S
 }
 
 pub fn fab(p: &Project, name: &str, out: &std::path::Path) -> Result<Value, String> {
-    let r = find(p, &format!("pcb:{name}")).or_else(|_| find(p, name))?;
+    let r = find_as(p, &["pcb"], name)?;
     let ItemRef::Layout(i) = r else {
         return Err(format!("`{name}` is not a layout"));
     };
@@ -890,7 +907,7 @@ pub fn fab(p: &Project, name: &str, out: &std::path::Path) -> Result<Value, Stri
 
 pub fn drc(p: &Project, name: &str, list: bool) -> Result<(String, Value), String> {
     use agentee_core::drc;
-    let r = find(p, &format!("pcb:{name}")).or_else(|_| find(p, name))?;
+    let r = find_as(p, &["pcb"], name)?;
     let (board, setup, diags) = match r {
         ItemRef::Layout(i) => {
             let e = &p.layouts[i];
@@ -1097,7 +1114,7 @@ pub fn impedance(q: &ImpedanceQuery) -> Result<Value, String> {
 }
 
 pub fn unroute(p: &Project, name: &str, nets: &[String]) -> Result<usize, String> {
-    let r = find(p, &format!("pcb:{name}")).or_else(|_| find(p, name))?;
+    let r = find_as(p, &["pcb"], name)?;
     let ItemRef::Layout(i) = r else {
         return Err(format!("`{name}` is not a layout"));
     };
@@ -1125,7 +1142,7 @@ pub fn route(
     opts: &agentee_core::route::RouteOptions,
     write: bool,
 ) -> Result<Value, String> {
-    let r = find(p, &format!("pcb:{name}")).or_else(|_| find(p, name))?;
+    let r = find_as(p, &["pcb"], name)?;
     let ItemRef::Layout(i) = r else {
         return Err(format!("`{name}` is not a layout"));
     };
@@ -1212,7 +1229,7 @@ pub fn tune(
     opts: &agentee_core::tune::TuneOptions,
     write: bool,
 ) -> Result<Value, String> {
-    let r = find(p, &format!("pcb:{name}")).or_else(|_| find(p, name))?;
+    let r = find_as(p, &["pcb"], name)?;
     let ItemRef::Layout(i) = r else {
         return Err(format!("`{name}` is not a layout"));
     };
@@ -1258,7 +1275,7 @@ pub fn neck(
     write: bool,
 ) -> Result<Value, String> {
     let mut p = agentee_core::layout::without_fills(|| load(root))?;
-    let r = find(&p, &format!("pcb:{name}")).or_else(|_| find(&p, name))?;
+    let r = find_as(&p, &["pcb"], name)?;
     let ItemRef::Layout(i) = r else {
         return Err(format!("`{name}` is not a layout"));
     };
@@ -1333,7 +1350,7 @@ pub fn silk(root: &std::path::Path, name: &str, hide: bool, write: bool) -> Resu
     let mut left: Vec<String> = Vec::new();
     for pass in 0..8 {
         let p = load(root)?;
-        let r = find(&p, &format!("pcb:{name}")).or_else(|_| find(&p, name))?;
+        let r = find_as(&p, &["pcb"], name)?;
         let ItemRef::Layout(i) = r else {
             return Err(format!("`{name}` is not a layout"));
         };
@@ -1410,13 +1427,13 @@ pub struct TestpointOptions {
 }
 
 fn layout_index(p: &Project, name: &str) -> Result<usize, String> {
-    match find(p, &format!("pcb:{name}")).or_else(|_| find(p, name))? {
+    match find_as(p, &["pcb"], name)? {
         ItemRef::Layout(i) => Ok(i),
         _ => Err(format!("`{name}` is not a layout")),
     }
 }
 
-fn design_sheets(p: &Project, root: &str) -> Vec<PathBuf> {
+fn design_sheets(p: &Project, root: &str) -> Result<Vec<PathBuf>, String> {
     let mut names = vec![root.to_string()];
     let mut k = 0;
     while k < names.len() {
@@ -1427,10 +1444,7 @@ fn design_sheets(p: &Project, root: &str) -> Vec<PathBuf> {
         }
         k += 1;
     }
-    names
-        .iter()
-        .filter_map(|n| p.schematics.iter().find(|e| &e.name == n).map(|e| e.path.clone()))
-        .collect()
+    names.iter().map(|n| p.schematic(Some(n)).map(|e| e.path.clone())).collect()
 }
 
 fn edit_toml(path: &Path) -> Result<toml_edit::DocumentMut, String> {
@@ -1644,7 +1658,7 @@ pub fn testpoints(root: &Path, name: &str, o: &TestpointOptions) -> Result<Value
         used.push(n);
         format!("TP{n}")
     };
-    let sheets = design_sheets(&p, &layout.schematic);
+    let sheets = design_sheets(&p, &layout.schematic)?;
     let mut placed = Vec::new();
     let mut failed = Vec::new();
     for s in &spots {
@@ -1900,14 +1914,30 @@ fn solve_place(root: &Path, name: &str, a: &PlaceArgs) -> Result<Solved, String>
     let g = agentee_core::project::Project::load_geometry(root)
         .map_err(|e| format!("{}: {e}", root.display()))?;
     let p = &g.project;
-    let (path, file) = g
-        .layouts
-        .iter()
-        .find(|(_, f)| f.name == name || format!("pcb:{}", f.name) == name)
-        .ok_or_else(|| {
+    let short = name.strip_prefix("pcb:").unwrap_or(name);
+    let named: Vec<&(PathBuf, _)> =
+        g.layouts.iter().filter(|(_, f)| f.name == name || f.name == short).collect();
+    let unopened = p.unopened_as(Kind::Layout, short);
+    let (path, file) = match named.as_slice() {
+        [one] if unopened.is_empty() => *one,
+        [] => {
+            if let Some(why) = p.why_unopened(&format!("pcb:{short}")) {
+                return Err(why);
+            }
             let names: Vec<&str> = g.layouts.iter().map(|(_, f)| f.name.as_str()).collect();
-            format!("no layout named `{name}`, there is {}", names.join(", "))
-        })?;
+            return Err(format!("no layout named `{name}`, there is {}", names.join(", ")));
+        }
+        many => {
+            let files = many.iter().map(|(f, _)| f.as_path());
+            return Err(agentee_core::project::shared(
+                Kind::Layout,
+                short,
+                &p.root,
+                files,
+                &unopened,
+            ));
+        }
+    };
     let mut d = agentee_core::diag::Diags::new(&file.name);
     let picked = (
         p.pick_board(file.board.as_deref(), &mut d),
@@ -2303,9 +2333,7 @@ fn parts_schematic<'a>(
     p: &'a Project,
     name: &str,
 ) -> Result<&'a agentee_core::schematic::Schematic, String> {
-    let r = find(p, &format!("pcb:{name}"))
-        .or_else(|_| find(p, &format!("sch:{name}")))
-        .or_else(|_| find(p, name))?;
+    let r = find_as(p, &["pcb", "sch"], name)?;
     match r {
         ItemRef::Layout(i) => {
             let s = &p.layouts[i].item.schematic;

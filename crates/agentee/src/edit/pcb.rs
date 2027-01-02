@@ -115,10 +115,13 @@ fn board_name(s: &Session, path: &Path) -> Result<String, String> {
     found.map(|b| b.name.clone()).map_err(|why| how_to_set(s, path, "board", why))
 }
 
-fn schematic_name(s: &Session, path: &Path) -> Result<String, String> {
+/// The name and the file of the schematic of a layout.
+fn schematic_of(s: &Session, path: &Path) -> Result<(String, PathBuf), String> {
     let named = text(s.read(path)?, "schematic");
     let found = s.project.schematic(named.as_deref());
-    found.map(|e| e.name.clone()).map_err(|why| how_to_set(s, path, "schematic", why))
+    found
+        .map(|e| (e.name.clone(), e.path.clone()))
+        .map_err(|why| how_to_set(s, path, "schematic", why))
 }
 
 fn how_to_set(s: &Session, path: &Path, key: &str, why: String) -> String {
@@ -126,33 +129,30 @@ fn how_to_set(s: &Session, path: &Path, key: &str, why: String) -> String {
 }
 
 impl Session {
-    pub(super) fn sheet_tree(&self, root: &str) -> Vec<(String, PathBuf)> {
-        let mut out = Vec::new();
-        let mut queue: Vec<String> = vec![root.to_string()];
-        let mut seen: Vec<String> = Vec::new();
-        while !queue.is_empty() {
-            let name = queue.remove(0);
-            if seen.contains(&name) {
-                continue;
+    /// The file of a schematic and those of its sheets.
+    pub(super) fn sheet_tree(&self, root: &Path) -> Result<Vec<PathBuf>, String> {
+        let mut out = vec![root.to_path_buf()];
+        let mut seen = vec![self.name_of(root)];
+        let mut next = 0;
+        while let Some(path) = out.get(next) {
+            next += 1;
+            for name in self.read(path).map(|d| texts(d, "sheets")).unwrap_or_default() {
+                if seen.contains(&name) {
+                    continue;
+                }
+                let found = self.item(Kind::Schematic, &name)?.map(|(path, _)| path);
+                out.extend(found.filter(|p| self.name_of(p) == name));
+                seen.push(name);
             }
-            seen.push(name.clone());
-            let named = self.docs.keys().find(|p| {
-                Kind::of(p) == Some(Kind::Schematic)
-                    && self.read(p).ok().and_then(|d| d.get("name")).and_then(|v| v.as_str())
-                        == Some(name.as_str())
-            });
-            let Some(path) = named.cloned() else { continue };
-            let children = self.read(&path).map(|d| texts(d, "sheets")).unwrap_or_default();
-            out.push((name, path));
-            queue.extend(children);
         }
-        out
+        Ok(out)
     }
 
-    pub fn sheet_of(&self, root: &str, reference: &str) -> Option<(String, PathBuf)> {
-        self.sheet_tree(root)
-            .into_iter()
-            .find(|(_, path)| self.read(path).is_ok_and(|d| part_index_of(d, reference)))
+    /// The name of the sheet that has a part.
+    fn sheet_of(&self, root: &Path, reference: &str) -> Result<Option<String>, String> {
+        let mut tree = self.sheet_tree(root)?.into_iter();
+        let sheet = tree.find(|p| self.read(p).is_ok_and(|d| part_index_of(d, reference)));
+        Ok(sheet.map(|p| self.name_of(&p)))
     }
 }
 
@@ -176,13 +176,10 @@ fn net_matches(
     net: &str,
     hit: impl Fn(&str) -> bool,
 ) -> Result<(), String> {
-    let schematic = schematic_name(s, path)?;
-    let tree = s.sheet_tree(&schematic);
-    if tree.is_empty() {
-        return Err(format!("no schematic named `{schematic}` in the project"));
-    }
+    let (schematic, file) = schematic_of(s, path)?;
+    let tree = s.sheet_tree(&file)?;
     let mut nets: Vec<String> = Vec::new();
-    for (_, sheet) in &tree {
+    for sheet in &tree {
         let Ok(doc) = s.read(sheet) else { continue };
         let here = doc
             .get("nets")
@@ -236,8 +233,8 @@ fn place(s: &mut Session, path: &Path, mut o: Opts) -> Result<Report, String> {
     let bottom = o.flag("bottom");
     let locked = o.flag("locked");
     o.done("place", 0)?;
-    let schematic = schematic_name(s, path)?;
-    let Some((sheet, _)) = s.sheet_of(&schematic, &reference) else {
+    let (schematic, file) = schematic_of(s, path)?;
+    let Some(sheet) = s.sheet_of(&file, &reference)? else {
         return Err(format!(
             "`{reference}` is not a part of schematic `{schematic}` or of any sheet it lists"
         ));
@@ -1145,7 +1142,7 @@ fn test(s: &mut Session, path: &Path, mut o: Opts) -> Result<Report, String> {
 fn board_ref(s: &mut Session, path: &Path, mut o: Opts) -> Result<Report, String> {
     let name = o.word("a board name")?;
     o.done("board", 0)?;
-    if s.item(Kind::Board, &name).is_none() {
+    if s.item(Kind::Board, &name)?.is_none() {
         return Err(format!("no board named `{name}` in this project"));
     }
     set(s.parsed_doc(path)?, "board", name.clone());
@@ -1155,7 +1152,7 @@ fn board_ref(s: &mut Session, path: &Path, mut o: Opts) -> Result<Report, String
 fn schematic_ref(s: &mut Session, path: &Path, mut o: Opts) -> Result<Report, String> {
     let name = o.word("a schematic name")?;
     o.done("schematic", 0)?;
-    if s.item(Kind::Schematic, &name).is_none() {
+    if s.item(Kind::Schematic, &name)?.is_none() {
         return Err(format!("no schematic named `{name}` in this project"));
     }
     set(s.parsed_doc(path)?, "schematic", name.clone());
