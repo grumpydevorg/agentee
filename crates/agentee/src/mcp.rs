@@ -1200,40 +1200,10 @@ pub fn serve(root: &Path) -> std::io::Result<()> {
 mod tests {
     use super::*;
 
+    use crate::copy::{self, copy_files, example_dir, scratch};
+
     fn demo() -> PathBuf {
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/demo")
-    }
-
-    fn example(name: &str) -> PathBuf {
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples").join(name)
-    }
-
-    fn copy_shallow_toml(from: &Path, to: &Path) {
-        for sub in ["", "symbols", "footprints"] {
-            std::fs::create_dir_all(to.join(sub)).unwrap();
-            for e in std::fs::read_dir(from.join(sub)).unwrap() {
-                let path = e.unwrap().path();
-                let name = path.file_name().unwrap().to_string_lossy().to_string();
-                if name.ends_with(".toml") && !name.ends_with(".sim.toml") {
-                    std::fs::copy(&path, to.join(sub).join(name)).unwrap();
-                }
-            }
-        }
-    }
-
-    fn copy_files(from: &Path, to: &Path, files: &[&str]) {
-        for f in files {
-            let dest = to.join(f);
-            std::fs::create_dir_all(dest.parent().unwrap()).unwrap();
-            std::fs::copy(from.join(f), &dest).unwrap();
-        }
-    }
-
-    fn scratch(name: &str, example_name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("agentee-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        copy_shallow_toml(&example(example_name), &dir);
-        dir
+        example_dir("demo")
     }
 
     #[test]
@@ -1255,7 +1225,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("agentee-mcp-edit-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         copy_files(
-            &example("lna"),
+            &example_dir("lna"),
             &dir,
             &["symbols/R.sym.toml", "footprints/R_0402_1005Metric.fp.toml"],
         );
@@ -1286,7 +1256,12 @@ mod tests {
 
     #[test]
     fn new_item_writes_a_logic_sim_that_runs_on_the_counter() {
-        let dir = scratch("new-logic", "logic");
+        let dir = scratch(
+            "mcp",
+            "new-logic",
+            "logic",
+            copy::Options { toml_only: true, skip_sim: true, shallow: true, ..Default::default() },
+        );
         let call = json!({ "jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": { "name": "new_item", "arguments": { "kind": "sim", "sim_kind": "logic", "name": "starter" } } });
         let r = handle(&dir, &call).unwrap();
         assert_eq!(r["result"]["isError"], false, "{r}");
@@ -1326,7 +1301,12 @@ mod tests {
 
     #[test]
     fn testplan_tool_writes_the_plan_and_returns_markdown() {
-        let dir = scratch("mcp-plan", "hackrf-pro");
+        let dir = scratch(
+            "mcp",
+            "mcp-plan",
+            "hackrf-pro",
+            copy::Options { toml_only: true, skip_sim: true, shallow: true, ..Default::default() },
+        );
         let call = json!({ "jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": { "name": "testplan", "arguments": { "name": "praline", "format": "md" } } });
         let r = handle(&dir, &call).unwrap();
         assert_ne!(r["result"]["isError"], true, "{r}");
@@ -1341,7 +1321,12 @@ mod tests {
 
     #[test]
     fn testpoints_adds_probed_pads_to_a_copy_of_the_lna() {
-        let dir = scratch("testpoints", "lna");
+        let dir = scratch(
+            "mcp",
+            "testpoints",
+            "lna",
+            copy::Options { toml_only: true, skip_sim: true, shallow: true, ..Default::default() },
+        );
         ops::write_fills(&ops::load(&dir).unwrap(), "lna").unwrap();
         let call = json!({ "jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": { "name": "testpoints", "arguments": { "name": "lna", "nets": "VCC,VBIAS" } } });
         let r = handle(&dir, &call).unwrap();
@@ -1384,7 +1369,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("agentee-neck-mcp-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         copy_files(
-            &example("lna"),
+            &example_dir("lna"),
             &dir,
             &["symbols/R.sym.toml", "footprints/R_0402_1005Metric.fp.toml"],
         );
