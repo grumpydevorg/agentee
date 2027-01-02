@@ -10,15 +10,16 @@ fn dir(tag: &str) -> PathBuf {
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(d.join("symbols")).unwrap();
     std::fs::create_dir_all(d.join("footprints")).unwrap();
-    let lna = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/lna");
-    for f in [
-        "symbols/R.sym.toml",
-        "symbols/C.sym.toml",
-        "footprints/R_0402_1005Metric.fp.toml",
-        "footprints/C_0402_1005Metric.fp.toml",
-    ] {
-        std::fs::copy(lna.join(f), d.join(f)).unwrap();
-    }
+    crate::copy::copy_files(
+        &crate::copy::example_dir("lna"),
+        &d,
+        &[
+            "symbols/R.sym.toml",
+            "symbols/C.sym.toml",
+            "footprints/R_0402_1005Metric.fp.toml",
+            "footprints/C_0402_1005Metric.fp.toml",
+        ],
+    );
     d
 }
 
@@ -794,20 +795,13 @@ fn list_shows_the_item() {
 
 #[test]
 fn fab_refuses_errors_in_what_the_layout_is_made_of_and_nothing_else() {
-    fn copy(from: &Path, to: &Path) {
-        std::fs::create_dir_all(to).unwrap();
-        for e in std::fs::read_dir(from).unwrap().flatten() {
-            let p = e.path();
-            if p.is_dir() {
-                copy(&p, &to.join(e.file_name()));
-            } else if p.extension().is_some_and(|x| x == "toml") {
-                std::fs::copy(&p, to.join(e.file_name())).unwrap();
-            }
-        }
-    }
     let d = std::env::temp_dir().join(format!("agentee-fab-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
-    copy(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/lna"), &d);
+    crate::copy::copy(
+        &crate::copy::example_dir("lna"),
+        &d,
+        crate::copy::Options { toml_only: true, ..Default::default() },
+    );
     let (_, err, ok) = run(&d, &["fab", "lna", "--out", "good"]);
     assert!(ok, "{err}");
 
@@ -1103,17 +1097,14 @@ fn removing_the_first_pin_leaves_the_list_tidy() {
     assert!(text.contains("no_connect = [\"R2.2\"]"), "{text}");
 }
 
-/// An example without its 3D models.
 fn example(name: &str, tag: &str) -> PathBuf {
-    let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples").join(name);
-    let d = dir(tag);
-    for sub in ["", "symbols", "footprints"] {
-        for f in std::fs::read_dir(from.join(sub)).unwrap().map(|e| e.unwrap().path()) {
-            if f.is_file() {
-                std::fs::copy(&f, d.join(sub).join(f.file_name().unwrap())).unwrap();
-            }
-        }
-    }
+    let d = std::env::temp_dir().join(format!("agentee-edit-{}-{tag}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    crate::copy::copy(
+        &crate::copy::example_dir(name),
+        &d,
+        crate::copy::Options { shallow: true, skip_3d_models: true, ..Default::default() },
+    );
     d
 }
 

@@ -1,28 +1,15 @@
 use std::path::Path;
 use std::process::Command;
 
-fn copy(from: &Path, to: &Path) {
-    std::fs::create_dir_all(to).unwrap();
-    for e in std::fs::read_dir(from).unwrap() {
-        let e = e.unwrap();
-        let name = e.file_name();
-        if name.to_string_lossy().ends_with(".result.json") {
-            continue;
-        }
-        if e.file_type().unwrap().is_dir() {
-            copy(&e.path(), &to.join(&name));
-        } else {
-            std::fs::copy(e.path(), to.join(&name)).unwrap();
-        }
-    }
-}
-
 #[test]
 fn search_branches_seeds_and_writes_the_best() {
-    let lna = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/lna");
     let dir = std::env::temp_dir().join(format!("agentee-search-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
-    copy(&lna, &dir);
+    crate::copy::copy(
+        &crate::copy::example_dir("lna"),
+        &dir,
+        crate::copy::Options { skip_result_json: true, ..Default::default() },
+    );
     let out = Command::new(env!("CARGO_BIN_EXE_agentee"))
         .args(["layout", "lna", "--search", "4", "--keep", "2", "--json"])
         .current_dir(&dir)
@@ -45,10 +32,13 @@ fn search_branches_seeds_and_writes_the_best() {
 
 #[test]
 fn a_knob_the_engine_lacks_is_refused() {
-    let lna = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/lna");
     let dir = std::env::temp_dir().join(format!("agentee-search-bad-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
-    copy(&lna, &dir);
+    crate::copy::copy(
+        &crate::copy::example_dir("lna"),
+        &dir,
+        crate::copy::Options { skip_result_json: true, ..Default::default() },
+    );
     let pcb = dir.join("lna.pcb.toml");
     let text = std::fs::read_to_string(&pcb).unwrap();
     std::fs::write(
@@ -68,10 +58,13 @@ fn a_knob_the_engine_lacks_is_refused() {
 
 #[test]
 fn layout_places_parts_that_have_no_footprint_entry_yet() {
-    let lna = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/lna");
     let dir = std::env::temp_dir().join(format!("agentee-unplaced-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
-    copy(&lna, &dir);
+    crate::copy::copy(
+        &crate::copy::example_dir("lna"),
+        &dir,
+        crate::copy::Options { skip_result_json: true, ..Default::default() },
+    );
     let pcb = dir.join("lna.pcb.toml");
     let mut doc: toml_edit::DocumentMut = std::fs::read_to_string(&pcb).unwrap().parse().unwrap();
     doc["footprints"]

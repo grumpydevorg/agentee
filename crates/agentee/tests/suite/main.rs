@@ -1,6 +1,7 @@
 #![allow(dead_code, unused_imports)]
 mod assemble;
 mod check;
+mod copy;
 mod deb_depends;
 mod edit;
 mod layout_search;
