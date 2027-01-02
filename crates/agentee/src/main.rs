@@ -1827,6 +1827,7 @@ fn edit_help(kind: Kind) -> String {
 }
 
 fn main() -> ExitCode {
+    restore_sigpipe();
     agentee_core::version::set_build(env!("CARGO_PKG_VERSION"), env!("AGENTEE_BUILD_ID"));
     match run(Cli::parse()) {
         Ok(true) => ExitCode::SUCCESS,
@@ -1837,3 +1838,18 @@ fn main() -> ExitCode {
         }
     }
 }
+
+#[cfg(unix)]
+fn restore_sigpipe() {
+    unsafe extern "C" {
+        fn signal(signum: i32, handler: usize) -> usize;
+    }
+    const SIGPIPE: i32 = 13;
+    const SIG_DFL: usize = 0;
+    unsafe {
+        signal(SIGPIPE, SIG_DFL);
+    }
+}
+
+#[cfg(not(unix))]
+fn restore_sigpipe() {}
