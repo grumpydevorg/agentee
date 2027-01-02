@@ -553,3 +553,149 @@ fn a_new_layout_comes_with_every_part_placed() {
     assert!(unplaced.is_empty(), "{unplaced:?}");
     assert!(agentee_view::newlayout::create(&p, &dir, &form).is_err(), "names stay unique");
 }
+
+/// Nets A and B leave U1 crossed, so that swapping its two pins untangles them.
+fn crossed() -> PathBuf {
+    let dir = lna();
+    for f in ["lna.sch.toml", "lna.pcb.toml", "lna.board.toml"] {
+        std::fs::remove_file(dir.join(f)).unwrap();
+    }
+    let mut symbol = String::from("name = \"IO\"\nreference = \"U\"\nfootprint = \"IO\"\n");
+    let mut footprint = String::from("name = \"IO\"\nmount = \"smd\"\n");
+    let mut sch = String::from(
+        "name = \"s\"\nboard = \"b\"\n[[parts]]\nref = \"U1\"\nsymbol = \"IO\"\nat = [10.16, 20.32]\n",
+    );
+    for (n, net, y) in [(1, "A", -2.54), (2, "B", 2.54)] {
+        symbol += &format!(
+            "[[pins]]\nnumber = \"{n}\"\nname = \"IO_L{n}P_T0_14\"\ntype = \"bidirectional\"\n\
+             at = [5.08, {y}]\nside = \"right\"\n"
+        );
+        footprint += &format!(
+            "[[pads]]\nnumber = \"{n}\"\nkind = \"smd\"\nshape = \"rect\"\nat = [0, {y}]\n\
+             size = [0.5, 0.5]\nlayers = [\"F.Cu\", \"F.Mask\"]\n"
+        );
+        sch += &format!(
+            "[[parts]]\nref = \"R{n}\"\nsymbol = \"R\"\nvalue = \"1k\"\nat = [{}, 20.32]\n\
+             [[nets]]\nname = \"{net}\"\npins = [\"U1.{n}\", \"R{n}.1\"]\n",
+            20.32 * (n + 1) as f64
+        );
+    }
+    let board = "name = \"b\"\nfab = \"jlcpcb\"\n[outline]\nsize = [30, 20]\n[stackup]\n\
+                 preset = \"jlcpcb-2l-1.6mm\"\n[[netclasses]]\nname = \"Default\"\n\
+                 track_width = \"0.2mm\"\nclearance = \"0.15mm\"\n";
+    let layout = "name = \"l\"\nboard = \"b\"\nschematic = \"s\"\n\
+                  [[footprints]]\nref = \"U1\"\nat = [10, 10]\n\
+                  [[footprints]]\nref = \"R1\"\nat = [20, 14]\n\
+                  [[footprints]]\nref = \"R2\"\nat = [20, 6]\n";
+    for (file, text) in [
+        ("symbols/IO.sym.toml", symbol.as_str()),
+        ("footprints/IO.fp.toml", &footprint),
+        ("s.sch.toml", &sch),
+        ("b.board.toml", board),
+        ("l.pcb.toml", layout),
+    ] {
+        std::fs::write(dir.join(file), text).unwrap();
+    }
+    dir
+}
+
+/// The pin swap controls of U1.
+struct Swapper {
+    ctx: egui::Context,
+    project: Project,
+    ed: agentee_view::edit::Editor,
+}
+
+impl Swapper {
+    fn frame(&mut self, events: Vec<Event>) -> Vec<(String, Pos2)> {
+        fn texts(shape: &egui::Shape, seen: &mut Vec<(String, Pos2)>) {
+            match shape {
+                egui::Shape::Text(t) => {
+                    seen.push((t.galley.text().into(), t.pos + t.galley.size() / 2.0))
+                }
+                egui::Shape::Vec(v) => v.iter().for_each(|s| texts(s, seen)),
+                _ => {}
+            }
+        }
+        let raw = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, SIZE)),
+            events,
+            ..Default::default()
+        };
+        let (project, ed) = (&self.project, &mut self.ed);
+        let mut out =
+            self.ctx.run_ui(raw, |ui| agentee_view::engine::pinswap(ui, project, 0, ed, "U1"));
+        out.textures_delta.clear();
+        let mut seen = Vec::new();
+        out.shapes.iter().for_each(|s| texts(&s.shape, &mut seen));
+        seen
+    }
+
+    fn says(&mut self, text: &str) -> bool {
+        self.frame(vec![]).iter().any(|(t, _)| t.contains(text))
+    }
+
+    fn press(&mut self, label: &str) {
+        let seen = self.frame(vec![]);
+        let at = seen.iter().find(|(t, _)| t == label).unwrap_or_else(|| panic!("{seen:?}")).1;
+        self.frame(vec![Event::PointerMoved(at)]);
+        for pressed in [true, false] {
+            let (button, modifiers) = (PointerButton::Primary, Modifiers::NONE);
+            self.frame(vec![Event::PointerButton { pos: at, button, pressed, modifiers }]);
+        }
+    }
+
+    fn found(&mut self) {
+        let start = std::time::Instant::now();
+        while !self.says("WRITE TO THE SCHEMATIC") {
+            assert!(start.elapsed() < std::time::Duration::from_secs(60), "no swap was found");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            agentee_view::engine::poll(&mut self.ed, &self.ctx, &self.project, 0);
+        }
+    }
+
+    fn reload(&mut self, dir: &Path) {
+        self.project = Project::load(dir).unwrap();
+        self.ed.sync(&self.ctx, &self.project, 0);
+    }
+}
+
+#[test]
+fn a_pin_swap_is_not_written_over_a_schematic_that_was_reloaded() {
+    for (theirs, while_searching) in [(true, true), (true, false), (false, true), (false, false)] {
+        let dir = crossed();
+        let file = dir.join("s.sch.toml");
+        let read = || std::fs::read_to_string(&file).unwrap();
+        let ctx = egui::Context::default();
+        egui_bench::install(&ctx);
+        let project = Project::load(&dir).unwrap();
+        let ed = agentee_view::edit::Editor::open(&project, 0).unwrap();
+        let mut s = Swapper { ctx, project, ed };
+        s.press("PINSWAP");
+        if !while_searching {
+            s.found();
+        }
+        // Somebody swaps the pins by hand, or saves another file.
+        let swapped = read()
+            .replace("\"U1.1\"", "\"U1.x\"")
+            .replace("\"U1.2\"", "\"U1.1\"")
+            .replace("\"U1.x\"", "\"U1.2\"");
+        if theirs {
+            std::fs::write(&file, &swapped).unwrap();
+        } else {
+            let layout = dir.join("l.pcb.toml");
+            let text = std::fs::read_to_string(&layout).unwrap();
+            std::fs::write(&layout, text + "# theirs\n").unwrap();
+        }
+        s.reload(&dir);
+        s.found();
+        s.press("WRITE TO THE SCHEMATIC");
+        assert!(
+            read() == swapped,
+            "theirs {theirs}, while searching {while_searching}: {}",
+            read()
+        );
+        assert_eq!(s.says("s.sch.toml changed since it was read"), theirs);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

@@ -301,7 +301,6 @@ impl Editor {
         self.schedule(ctx);
     }
 
-    /// What to give `finish` with the result of work that starts now.
     pub(crate) fn before(&self) -> Before {
         Before { text: self.doc.to_string(), disk: self.disk.clone() }
     }
@@ -326,15 +325,13 @@ impl Editor {
         }
     }
 
-    /// Writes the edits, unless the file has changed since it was read: that is a conflict. The
-    /// watcher may not have reported the change yet, so the file itself is asked.
+    /// The watcher may not have reported a change yet, so the file itself is asked.
     pub fn save(&mut self) -> Result<(), String> {
         if !self.dirty {
             return Ok(());
         }
         let text = self.doc.to_string();
-        if let Ok(now) = agentee_core::vfs::read_to_string(&self.path)
-            && now != self.disk
+        if let Ok(Some(now)) = agentee_core::vfs::changed(&self.path, &self.disk)
             && now != text
         {
             self.conflict = Some(now);

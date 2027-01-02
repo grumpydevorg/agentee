@@ -100,36 +100,68 @@ fn a_save_between_two_writes_is_kept_and_the_first_is_reported() {
     let _ = std::fs::remove_dir_all(&d);
 }
 
-/// Runs a command on files of which one is saved right after the command read it: the last file of the
-/// project is a pipe, on which the command waits. Gives the exit code and what it said.
+/// Runs a command, and `save` when it has read the files of the project for the `nth` time: the last file is a
+/// pipe, on which the command waits. Gives the exit code and what it said.
 #[cfg(unix)]
 pub fn saved_while_loading(
     d: &Path,
     args: &[&str],
-    file: &str,
-    text: &str,
+    nth: usize,
+    save: impl FnOnce(),
 ) -> (Option<i32>, String) {
     let pipe = d.join("zz.sym.toml");
-    assert!(Command::new("mkfifo").arg(&pipe).status().unwrap().success());
+    let make = || assert!(Command::new("mkfifo").arg(&pipe).status().unwrap().success());
+    make();
     let mut child = start(d, args);
-    let (opened, wait) = std::sync::mpsc::channel();
-    let to = pipe.clone();
-    std::thread::spawn(move || opened.send(std::fs::OpenOptions::new().write(true).open(to)));
-    let mut end = loop {
-        if let Ok(end) = wait.recv_timeout(Duration::from_millis(10)) {
-            break end.unwrap();
-        }
-        if let Some(status) = child.try_wait().unwrap() {
-            panic!("it ended before it read the project, {status}: {}", read(d, "said"));
+    let mut reached = || {
+        let (opened, wait) = std::sync::mpsc::channel();
+        let to = pipe.clone();
+        std::thread::spawn(move || opened.send(std::fs::OpenOptions::new().write(true).open(to)));
+        loop {
+            if let Ok(end) = wait.recv_timeout(Duration::from_millis(10)) {
+                return end.unwrap();
+            }
+            if let Some(status) = child.try_wait().unwrap() {
+                panic!("it ended before it read the project, {status}: {}", read(d, "said"));
+            }
         }
     };
-    std::fs::write(d.join(file), text).unwrap();
-    // The command holds the pipe open. When it reads the project again there is a plain file.
+    // The command holds the pipe open, so what is put in its place is for the next time.
+    for _ in 1..nth {
+        let mut end = reached();
+        std::fs::remove_file(&pipe).unwrap();
+        make();
+        end.write_all(b"name = \"ZZ\"\n").unwrap();
+    }
+    let mut end = reached();
+    save();
     std::fs::remove_file(&pipe).unwrap();
     std::fs::write(&pipe, "name = \"ZZ\"\n").unwrap();
     end.write_all(b"name = \"ZZ\"\n").unwrap();
     drop(end);
     (child.wait().unwrap().code(), read(d, "said"))
+}
+
+/// `edit` writes the edit, and then the zones that are stored in the layout.
+#[cfg(unix)]
+#[test]
+fn an_edit_that_is_written_is_reported_when_its_zones_are_not_filled() {
+    let d = example("ladder-vcf", "edit-fills");
+    let file = d.join("ladder-vcf.pcb.toml");
+    let mut doc: toml_edit::DocumentMut = read(&d, "ladder-vcf.pcb.toml").parse().unwrap();
+    let fills = doc.remove("fills").unwrap().into_value().unwrap();
+    doc.insert("fills", toml_edit::value(fills));
+    std::fs::write(&file, doc.to_string()).unwrap();
+    let mut theirs = String::new();
+    let args = ["edit", "pcb", "ladder-vcf", "title", "Mine v1", "--at", "20,4"];
+    let (code, said) = saved_while_loading(&d, &args, 2, || {
+        theirs = read(&d, "ladder-vcf.pcb.toml") + "\n# theirs\n";
+        std::fs::write(&file, &theirs).unwrap();
+    });
+    assert!(theirs.contains("Mine v1"), "the edit was not written yet: {said}");
+    assert!(read(&d, "ladder-vcf.pcb.toml") == theirs, "what was saved is gone: {said}");
+    assert!(code == Some(2) && said.contains("the edit of `ladder-vcf` is written"), "{said}");
+    let _ = std::fs::remove_dir_all(&d);
 }
 
 /// `neck` and `tune` know a track by its place in the file.
@@ -144,7 +176,9 @@ fn a_track_is_not_taken_for_another_after_a_save() {
     std::fs::write(d.join("lna.pcb.toml"), doc.to_string()).unwrap();
     doc["tracks"].as_array_of_tables_mut().unwrap().remove(0);
     let theirs = doc.to_string();
-    let (code, said) = saved_while_loading(&d, &["neck", "lna"], "lna.pcb.toml", &theirs);
+    let (code, said) = saved_while_loading(&d, &["neck", "lna"], 1, || {
+        std::fs::write(d.join("lna.pcb.toml"), &theirs).unwrap()
+    });
     assert!(read(&d, "lna.pcb.toml") == theirs, "another track was changed, exit {code:?}");
     assert!(code == Some(2) && said.contains("lna.pcb.toml changed since it was read"), "{said}");
     let _ = std::fs::remove_dir_all(&d);

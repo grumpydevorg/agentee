@@ -39,7 +39,8 @@ All notable changes to agentee are listed here. The format follows
   file while they ran. They stop and name the file, as `route --reroute` does. So does `testpoints` when it fills the
   zones again.
 - `edit` stops when the file it changes was saved while it ran, and writes no other file. Before, it put back the old
-  text of every file of the project that was saved meanwhile.
+  text of every file of the project that was saved meanwhile. It also no longer rewrites files that have Windows line
+  endings and that it did not change, and it says so when the edit is written but the zones are not filled again.
 - `view` asks before a save or a run of the engine replaces what somebody else has just saved in the layout, and
   a pin swap does not write over a schematic that has changed.
 

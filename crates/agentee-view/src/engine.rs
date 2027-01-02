@@ -1,6 +1,6 @@
 use crate::edit::{Before, Editor};
 use agentee_core::engine::{PHASES, default_phases};
-use agentee_core::project::Project;
+use agentee_core::project::{LayoutInputs, Project};
 use agentee_core::units::{Length, trim};
 use agentee_layout::pinswap::PinSwap;
 use agentee_layout::score::Score;
@@ -8,6 +8,7 @@ use agentee_layout::start::Reset;
 use agentee_layout::{Event, PhaseReport, Run, RunReport};
 use egui::Ui;
 use egui_bench::prelude::*;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
 use std::time::Instant;
@@ -35,7 +36,14 @@ struct Last {
     seconds: f32,
 }
 
-type Swapped = (String, Result<PinSwap, String>);
+/// A pin swap, with the project it was worked out from.
+struct Swap {
+    found: PinSwap,
+    inputs: Arc<LayoutInputs>,
+    schematics: Vec<(PathBuf, String)>,
+}
+
+type Swapped = (String, Result<Swap, String>);
 
 struct TextJob {
     what: String,
@@ -548,13 +556,14 @@ pub fn pinswap(ui: &mut Ui, project: &Project, i: usize, ed: &mut Editor, part: 
             lamp(ui, "searching", true, false);
         }
     });
-    let Some((who, r)) = &ed.engine.swap else { return };
+    let Some((who, r)) = &mut ed.engine.swap else { return };
     if who != part {
         return;
     }
     match r {
         Err(e) => status(ui, false, e),
-        Ok(s) => {
+        Ok(swap) => {
+            let s = &swap.found;
             readouts(
                 ui,
                 &[
@@ -566,13 +575,13 @@ pub fn pinswap(ui: &mut Ui, project: &Project, i: usize, ed: &mut Editor, part: 
             if !s.swaps.is_empty()
                 && ui.add(Key::new("write to the schematic").solid(READOUT)).clicked()
             {
-                let swaps = s.swaps.clone();
-                let note = ed
-                    .inputs(project, i)
-                    .and_then(|x| write_swaps(project, &x.schematic, part, &swaps))
-                    .unwrap_or_else(|e| e);
-                ed.engine.swap_note = Some(note);
-                ed.engine.swap = None;
+                match write_swaps(swap, part) {
+                    Ok(note) => {
+                        ed.engine.swap_note = Some(note);
+                        ed.engine.swap = None;
+                    }
+                    Err(e) => *r = Err(e),
+                }
             }
         }
     }
@@ -591,6 +600,11 @@ fn start_swap(ed: &mut Editor, project: &Project, i: usize, part: &str, ctx: &eg
     };
     let layout = ed.layout(project, i).clone();
     let text = ed.text();
+    let schematics = project.schematics.iter().map(|s| {
+        let text = project.text(&s.path)?;
+        Ok((s.path.clone(), text.to_string()))
+    });
+    let schematics = schematics.collect::<Result<Vec<_>, String>>();
     let part = part.to_string();
     let (tx, rx) = mpsc::channel();
     let wake = ctx.clone();
@@ -606,7 +620,8 @@ fn start_swap(ed: &mut Editor, project: &Project, i: usize, part: &str, ctx: &eg
                     &part,
                     1,
                 )
-            });
+            })
+            .and_then(|found| Ok(Swap { found, inputs, schematics: schematics? }));
         let _ = tx.send((part, r));
         wake.request_repaint();
     });
@@ -615,19 +630,18 @@ fn start_swap(ed: &mut Editor, project: &Project, i: usize, part: &str, ctx: &eg
     ed.engine.swap_note = None;
 }
 
-fn write_swaps(
-    project: &Project,
-    schematic: &agentee_core::schematic::Schematic,
-    part: &str,
-    swaps: &[agentee_layout::pinswap::Swap],
-) -> Result<String, String> {
+fn write_swaps(swap: &Swap, part: &str) -> Result<String, String> {
+    let (swaps, schematic) = (&swap.found.swaps, &swap.inputs.schematic);
     let mut edited = Vec::new();
-    for s in &project.schematics {
-        let at = |e: String| format!("{}: {e}", s.path.display());
-        let src = project.text(&s.path)?;
-        let out = agentee_layout::pinswap::rewrite(src, schematic, part, swaps).map_err(at)?;
-        edited.extend(out.map(|out| (s.path.as_path(), out)));
+    for (path, before) in &swap.schematics {
+        let out = agentee_layout::pinswap::rewrite(before, schematic, part, swaps)
+            .map_err(|e| format!("{}: {e}", path.display()))?;
+        edited.extend(out.map(|out| (path, before, out)));
     }
-    project.rewrite(&edited)?;
+    let files: Vec<_> = edited
+        .iter()
+        .map(|(p, before, out)| (p.as_path(), before.as_str(), out.as_str()))
+        .collect();
+    agentee_core::vfs::rewrite(&files)?;
     Ok(format!("{} swaps written into {} schematic files", swaps.len(), edited.len()))
 }

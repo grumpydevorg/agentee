@@ -127,8 +127,7 @@ pub struct Project {
     pub failures: Vec<Diagnostic>,
     /// The names in the files that are not valid, as far as they can be read.
     names: std::collections::HashMap<PathBuf, String>,
-    /// The text each file was read as.
-    texts: std::collections::HashMap<PathBuf, std::sync::Arc<str>>,
+    texts: std::collections::BTreeMap<PathBuf, std::sync::Arc<str>>,
 }
 
 static GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
@@ -1443,14 +1442,16 @@ impl Project {
         self.diagnostics().iter().filter(|d| d.severity == s).count()
     }
 
-    /// The text that a file of the project was read as. A change worked out from the project goes into this text, and
-    /// not into what the file holds by then.
+    pub fn texts(&self) -> impl Iterator<Item = (&Path, &str)> {
+        self.texts.iter().map(|(path, text)| (path.as_path(), &**text))
+    }
+
+    /// A change worked out from the project goes into this text, and not into what the file holds by then.
     pub fn text(&self, path: &Path) -> Result<&str, String> {
         let text = self.texts.get(path).map(|t| &**t);
         text.ok_or_else(|| format!("{} is not in the project", path.display()))
     }
 
-    /// Writes new text over files of the project, or over none of them when one was saved since the project was read.
     pub fn rewrite(&self, files: &[(&Path, String)]) -> Result<(), String> {
         let files: Result<Vec<_>, String> = files
             .iter()

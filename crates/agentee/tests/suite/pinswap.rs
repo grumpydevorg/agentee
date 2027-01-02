@@ -17,7 +17,6 @@ fn schematic(name: &str) -> String {
     t
 }
 
-/// A project with the schematic `mine` and a layout of it.
 fn project(case: &str, mine: &str) -> PathBuf {
     let d = std::env::temp_dir().join(format!("agentee-pinswap-{case}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
@@ -122,8 +121,9 @@ fn a_pin_swap_keeps_a_schematic_that_was_saved_meanwhile() {
         .replace("\"U1.2\"", "\"U1.1\"")
         .replace("\"U1.x\"", "\"U1.2\"");
     let args = ["pinswap", "l", "--part", "U1", "--write"];
-    let (code, said) =
-        crate::saved_meanwhile::saved_while_loading(&d, &args, "mine.sch.toml", &theirs);
+    let (code, said) = crate::saved_meanwhile::saved_while_loading(&d, &args, 1, || {
+        std::fs::write(d.join("mine.sch.toml"), &theirs).unwrap()
+    });
     let text = std::fs::read_to_string(d.join("mine.sch.toml")).unwrap();
     let _ = std::fs::remove_dir_all(&d);
     assert!(text == theirs, "the pins were swapped back, exit {code:?}: {text}");
