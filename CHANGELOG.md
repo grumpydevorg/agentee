@@ -35,6 +35,13 @@ All notable changes to agentee are listed here. The format follows
 - `route --reroute` no longer deletes the old tracks and vias when it stops with an error, as with a
   mistyped via name.
 - `reflow` reports an error listing both paths when two folders hold a `.reflow.toml` with the same name, instead of using whichever the search reached first.
+- `layout`, `place`, `fit`, `fill`, `neck`, `tune` and `pinswap` no longer write over what somebody else saved in the
+  file while they ran. They stop and name the file, as `route --reroute` does. So does `testpoints` when it fills the
+  zones again.
+- `edit` stops when the file it changes was saved while it ran, and writes no other file. Before, it put back the old
+  text of every file of the project that was saved meanwhile.
+- `view` asks before a save or a run of the engine replaces what somebody else has just saved in the layout, and
+  a pin swap does not write over a schematic that has changed.
 
 ## [0.7.0] - 2027-01-01
 

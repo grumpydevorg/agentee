@@ -1,4 +1,4 @@
-use crate::edit::Editor;
+use crate::edit::{Before, Editor};
 use agentee_core::engine::{PHASES, default_phases};
 use agentee_core::project::Project;
 use agentee_core::units::{Length, trim};
@@ -25,7 +25,7 @@ struct Job {
     started: Instant,
     phase: Option<(String, Instant)>,
     done: Vec<PhaseReport>,
-    base: String,
+    before: Before,
 }
 
 struct Last {
@@ -36,7 +36,13 @@ struct Last {
 }
 
 type Swapped = (String, Result<PinSwap, String>);
-type TextJob = (String, Instant, mpsc::Receiver<Result<String, String>>);
+
+struct TextJob {
+    what: String,
+    started: Instant,
+    rx: mpsc::Receiver<Result<String, String>>,
+    before: Before,
+}
 
 #[derive(Default)]
 pub struct Panel {
@@ -114,6 +120,7 @@ pub fn reset(ed: &mut Editor, ctx: &egui::Context, project: &Project, i: usize, 
             return;
         }
     };
+    let before = ed.before();
     let (tx, rx) = mpsc::channel();
     let wake = ctx.clone();
     std::thread::spawn(move || {
@@ -123,7 +130,8 @@ pub fn reset(ed: &mut Editor, ctx: &egui::Context, project: &Project, i: usize, 
         wake.request_repaint();
     });
     ed.engine.error = None;
-    ed.engine.text_job = Some(("placing".into(), Instant::now(), rx));
+    ed.engine.text_job =
+        Some(TextJob { what: "placing".into(), started: Instant::now(), rx, before });
 }
 
 pub fn reset_dialog(ui: &mut Ui, project: &Project, i: usize, ed: &mut Editor) {
@@ -181,12 +189,12 @@ pub fn start(
             return;
         }
     };
-    let text = ed.text();
+    let before = ed.before();
+    let text = before.text.clone();
     let (tx, rx) = mpsc::channel();
     let stop = Arc::new(AtomicBool::new(false));
     let halt = stop.clone();
     let wake = ctx.clone();
-    let base = text.clone();
     std::thread::spawn(move || {
         let send = |m: Msg| {
             let _ = tx.send(m);
@@ -201,23 +209,19 @@ pub fn start(
     });
     ed.engine.error = None;
     ed.engine.job =
-        Some(Job { rx, stop, started: Instant::now(), phase: None, done: Vec::new(), base });
+        Some(Job { rx, stop, started: Instant::now(), phase: None, done: Vec::new(), before });
 }
 
 pub fn poll(ed: &mut Editor, ctx: &egui::Context, project: &Project, i: usize) {
-    if let Some((_, _, rx)) = &ed.engine.text_job {
-        match rx.try_recv() {
-            Ok(r) => {
-                ed.engine.text_job = None;
-                match r {
-                    Ok(t) => ed.replace_text(ctx, project, i, &t),
-                    Err(e) => ed.engine.error = Some(e),
-                }
-            }
+    if let Some(job) = ed.engine.text_job.take() {
+        match job.rx.try_recv() {
+            Ok(Ok(t)) => ed.finish(ctx, project, i, job.before, &t),
+            Ok(Err(e)) => ed.engine.error = Some(e),
             Err(mpsc::TryRecvError::Empty) => {
+                ed.engine.text_job = Some(job);
                 ctx.request_repaint_after(std::time::Duration::from_millis(250));
             }
-            Err(mpsc::TryRecvError::Disconnected) => ed.engine.text_job = None,
+            Err(mpsc::TryRecvError::Disconnected) => {}
         }
     }
     if let Some(rx) = &ed.engine.swap_job
@@ -246,8 +250,8 @@ pub fn poll(ed: &mut Editor, ctx: &egui::Context, project: &Project, i: usize) {
     let Some(job) = ed.engine.job.take() else { return };
     match r {
         Ok(r) => {
-            if r.text != job.base {
-                ed.replace_text(ctx, project, i, &r.text);
+            if r.text != job.before.text {
+                ed.finish(ctx, project, i, job.before, &r.text);
             }
             ed.engine.last = Some(Last {
                 phases: r.phases,
@@ -328,11 +332,9 @@ pub fn panel(ui: &mut Ui, project: &Project, i: usize, ed: &mut Editor) {
             );
             phase_table(ui, &job.done);
         }
-        if let Some((what, t, _)) = &ed.engine.text_job {
-            readouts(
-                ui,
-                &[(what.as_str(), format!("{:.0} s", t.elapsed().as_secs_f32()), READOUT)],
-            );
+        if let Some(job) = &ed.engine.text_job {
+            let time = format!("{:.0} s", job.started.elapsed().as_secs_f32());
+            readouts(ui, &[(job.what.as_str(), time, READOUT)]);
         }
         if let Some(e) = &ed.engine.error {
             status(ui, false, e);
@@ -622,12 +624,10 @@ fn write_swaps(
     let mut edited = Vec::new();
     for s in &project.schematics {
         let at = |e: String| format!("{}: {e}", s.path.display());
-        let src = agentee_core::vfs::read_to_string(&s.path).map_err(|e| at(e.to_string()))?;
-        let out = agentee_layout::pinswap::rewrite(&src, schematic, part, swaps).map_err(at)?;
-        edited.extend(out.map(|out| (&s.path, out)));
+        let src = project.text(&s.path)?;
+        let out = agentee_layout::pinswap::rewrite(src, schematic, part, swaps).map_err(at)?;
+        edited.extend(out.map(|out| (s.path.as_path(), out)));
     }
-    for (path, out) in &edited {
-        agentee_core::vfs::write(path, out).map_err(|e| format!("{}: {e}", path.display()))?;
-    }
+    project.rewrite(&edited)?;
     Ok(format!("{} swaps written into {} schematic files", swaps.len(), edited.len()))
 }

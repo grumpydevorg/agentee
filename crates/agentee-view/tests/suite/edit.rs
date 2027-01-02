@@ -300,6 +300,119 @@ fn a_file_change_under_unsaved_edits_is_a_conflict() {
 }
 
 #[test]
+fn saving_does_not_overwrite_a_change_the_watcher_has_not_reported() {
+    let dir = lna();
+    let mut h = Harness::new(&dir);
+    h.ed_mut().sel = Some(Sel::Part("C1".into()));
+    h.key(Key::R, Modifiers::NONE);
+    h.settle();
+    let mine = h.ed().text();
+    let theirs = format!("# theirs\n{}", h.file());
+    std::fs::write(&h.path, &theirs).unwrap();
+    for _ in 0..2 {
+        h.key(Key::S, Modifiers::COMMAND);
+        assert_eq!(h.file(), theirs);
+        assert!(h.ed().dirty && h.ed().conflict.is_some());
+    }
+    h.ed_mut().keep_mine();
+    h.key(Key::S, Modifiers::COMMAND);
+    assert_eq!(h.file(), mine);
+    assert!(!h.ed().dirty && h.ed().conflict.is_none());
+}
+
+#[test]
+fn keeping_mine_after_undoing_every_edit_can_still_be_saved() {
+    let dir = lna();
+    let mut h = Harness::new(&dir);
+    let first = h.file();
+    h.ed_mut().sel = Some(Sel::Part("C1".into()));
+    h.key(Key::R, Modifiers::NONE);
+    h.settle();
+    std::fs::write(&h.path, format!("# theirs\n{first}")).unwrap();
+    h.key(Key::S, Modifiers::COMMAND);
+    h.key(Key::Z, Modifiers::COMMAND);
+    h.settle();
+    h.ed_mut().keep_mine();
+    h.key(Key::S, Modifiers::COMMAND);
+    assert_eq!(h.file(), first);
+}
+
+#[test]
+fn a_file_that_does_not_parse_cannot_be_taken_over_unsaved_edits() {
+    let dir = lna();
+    let mut h = Harness::new(&dir);
+    h.ed_mut().sel = Some(Sel::Part("C1".into()));
+    h.key(Key::R, Modifiers::NONE);
+    h.settle();
+    let mine = h.ed().text();
+    std::fs::write(&h.path, "[broken\n").unwrap();
+    h.key(Key::S, Modifiers::COMMAND);
+    let ctx = h.ctx.clone();
+    h.ed_mut().take_theirs(&ctx);
+    assert_eq!(h.ed().text(), mine);
+    assert!(h.ed().dirty && h.ed().conflict.is_some() && h.ed().error.is_some());
+}
+
+#[test]
+fn keeping_mine_while_the_engine_runs_is_asked_once() {
+    use agentee_view::engine;
+    let dir = lna();
+    let mut h = Harness::new(&dir);
+    let ctx = h.ctx.clone();
+    h.ed_mut().sel = Some(Sel::Part("C1".into()));
+    h.key(Key::R, Modifiers::NONE);
+    h.settle();
+    let project = Project::load(&dir).unwrap();
+    let form = engine::ResetForm { place: true, ..Default::default() };
+    engine::reset(h.ed_mut(), &ctx, &project, 0, form);
+    std::fs::write(&h.path, format!("# theirs\n{}", h.file())).unwrap();
+    h.project = Project::load(&dir).unwrap();
+    h.st.sync(&ctx, &h.project);
+    assert!(h.ed().conflict.is_some());
+    h.ed_mut().keep_mine();
+    h.settle();
+    assert!(h.ed().dirty && h.ed().conflict.is_none());
+    h.key(Key::S, Modifiers::COMMAND);
+    assert!(h.file() == h.ed().text());
+}
+
+#[test]
+fn what_the_engine_worked_out_is_a_conflict_with_a_file_saved_meanwhile() {
+    use agentee_layout::start::Reset;
+    use agentee_view::engine;
+    let what = Reset { routing: true, ..Default::default() };
+    for place in [true, false] {
+        let dir = lna();
+        let file = dir.join("lna.pcb.toml");
+        let bare =
+            agentee_layout::start::reset(&std::fs::read_to_string(&file).unwrap(), &what).unwrap();
+        std::fs::write(&file, &bare).unwrap();
+        let mut h = Harness::new(&dir);
+        let ctx = h.ctx.clone();
+        let project = Project::load(&dir).unwrap();
+        if place {
+            let form = engine::ResetForm { what, place, seed: 3 };
+            engine::reset(h.ed_mut(), &ctx, &project, 0, form);
+        } else {
+            engine::start(h.ed_mut(), &ctx, &project, 0, None, None, None);
+        }
+        let theirs = format!("# theirs\n{bare}");
+        std::fs::write(&file, &theirs).unwrap();
+        h.project = Project::load(&dir).unwrap();
+        h.st.sync(&ctx, &h.project);
+        h.settle();
+        let mine = h.ed().text();
+        assert!(mine != theirs && mine != bare, "the engine changed nothing");
+        h.key(Key::S, Modifiers::COMMAND);
+        assert!(h.file() == theirs, "what was saved is gone, place {place}");
+        assert!(h.ed().dirty && h.ed().conflict.as_ref() == Some(&theirs));
+        h.ed_mut().keep_mine();
+        h.key(Key::S, Modifiers::COMMAND);
+        assert!(h.file() == mine);
+    }
+}
+
+#[test]
 fn dragging_a_fanout_via_takes_it_out_of_the_rule() {
     use agentee_core::geom::dist;
     use agentee_core::layout::ViaSource;

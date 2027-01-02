@@ -96,6 +96,21 @@ pub fn stamp(path: &Path) -> Option<(std::time::SystemTime, u64)> {
     }
 }
 
+/// Writes new text over files: each is its path, the text it was read as, and the new text. When somebody saved
+/// one of them since, none is written.
+pub fn rewrite(files: &[(&Path, &str, &str)]) -> Result<(), String> {
+    let at = |path: &Path, e: io::Error| format!("{}: {e}", path.display());
+    for (path, before, _) in files {
+        if read_to_string(path).map_err(|e| at(path, e))? != *before {
+            return Err(format!(
+                "{} changed since it was read, so it is left as it is",
+                path.display()
+            ));
+        }
+    }
+    files.iter().try_for_each(|(path, _, after)| write(path, after).map_err(|e| at(path, e)))
+}
+
 pub fn write(path: &Path, contents: impl AsRef<[u8]>) -> io::Result<()> {
     if frozen(path) {
         return Err(io::Error::new(
