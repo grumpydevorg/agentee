@@ -1237,9 +1237,92 @@ impl Project {
                 let own = e.diags.iter().filter(|d| d.at != "footprint");
                 own.for_each(|d| add(&mut out, &format!("symbol {}", e.name), d));
             }
+            for name in used {
+                let short = name.rsplit(':').next().unwrap_or(name);
+                let unopened = self.unopened_as(Kind::Symbol, short);
+                if !unopened.is_empty() {
+                    out.push(shared(
+                        Kind::Symbol,
+                        short,
+                        &self.root,
+                        self.symbols.iter().filter(|e| e.name == short).map(|e| e.path.as_path()),
+                        &unopened,
+                    ));
+                }
+            }
+        }
+        for (kind, loaded) in [
+            (
+                Kind::Symbol,
+                self.symbols
+                    .iter()
+                    .map(|e| (e.name.as_str(), e.path.as_path()))
+                    .collect::<Vec<_>>(),
+            ),
+            (
+                Kind::Footprint,
+                self.footprints
+                    .iter()
+                    .map(|e| (e.item.name.as_str(), e.path.as_path()))
+                    .collect::<Vec<_>>(),
+            ),
+        ] {
+            let mut files: Vec<&Path> = self
+                .failures
+                .iter()
+                .filter_map(|d| d.file.as_deref().filter(|f| Kind::of(f) == Some(kind)))
+                .collect();
+            files.sort();
+            files.dedup();
+            for file in files {
+                let Some(name) = self.names.get(file) else { continue };
+                let short = name.rsplit(':').next().unwrap_or(name);
+                let unopened = self.unopened_as(kind, short);
+                if unopened.is_empty() {
+                    continue;
+                }
+                let already = l
+                    .diags
+                    .iter()
+                    .chain(self.schematics.iter().flat_map(|s| s.diags.iter()))
+                    .any(|d| {
+                        d.severity == Severity::Error
+                            && (d.message.contains(&format!("`{name}` is not in this project"))
+                                || d.message.contains(&format!("`{short}` is not in this project")))
+                    });
+                if !already {
+                    continue;
+                }
+                let msg = shared(
+                    kind,
+                    short,
+                    &self.root,
+                    loaded.iter().filter(|(n, _)| *n == short).map(|(_, p)| *p),
+                    &unopened,
+                );
+                if !out.contains(&msg) {
+                    out.push(msg);
+                }
+            }
         }
         let used: std::collections::BTreeSet<&str> =
             l.item.parts.iter().map(|p| p.footprint_name.as_str()).collect();
+        for name in used.iter() {
+            let short = name.rsplit(':').next().unwrap_or(name);
+            let unopened = self.unopened_as(Kind::Footprint, short);
+            if !unopened.is_empty() {
+                out.push(shared(
+                    Kind::Footprint,
+                    short,
+                    &self.root,
+                    self.footprints
+                        .iter()
+                        .filter(|e| e.item.name == short)
+                        .map(|e| e.path.as_path()),
+                    &unopened,
+                ));
+            }
+        }
         for f in used.into_iter().filter_map(|n| self.footprint(n)) {
             let under = |rules: &Rules| {
                 let mut d = Diags::new(&f.name);
@@ -1310,13 +1393,10 @@ impl Project {
         pick(&|n| n == name).or_else(|| pick(&|n| n.eq_ignore_ascii_case(name)))
     }
 
-    /// Why the name of an item does not say which file is meant, when another board, schematic, layout or sim has it,
+    /// Why the name of an item does not say which file is meant, when another item of the same kind has it,
     /// or may have it and did not load.
     pub fn shared_name(&self, r: ItemRef) -> Option<String> {
         let (kind, name) = (r.kind(), self.name_of(r));
-        if matches!(kind, Kind::Symbol | Kind::Footprint) {
-            return None;
-        }
         let all = self.all_refs();
         let named = all.iter().filter(|o| o.kind() == kind && self.name_of(**o) == name);
         let unopened = self.unopened_as(kind, name);
