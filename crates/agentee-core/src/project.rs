@@ -1237,7 +1237,11 @@ impl Project {
                 let own = e.diags.iter().filter(|d| d.at != "footprint");
                 own.for_each(|d| add(&mut out, &format!("symbol {}", e.name), d));
             }
-            for name in used {
+            let mut asked_symbols: Vec<&str> =
+                s.item.asked_symbols.iter().map(String::as_str).collect();
+            asked_symbols.sort_unstable();
+            asked_symbols.dedup();
+            for name in asked_symbols {
                 let short = name.rsplit(':').next().unwrap_or(name);
                 let unopened = self.unopened_as(Kind::Symbol, short);
                 if !unopened.is_empty() {
@@ -1250,58 +1254,24 @@ impl Project {
                     ));
                 }
             }
-        }
-        for (kind, loaded) in [
-            (
-                Kind::Symbol,
-                self.symbols
-                    .iter()
-                    .map(|e| (e.name.as_str(), e.path.as_path()))
-                    .collect::<Vec<_>>(),
-            ),
-            (
-                Kind::Footprint,
-                self.footprints
-                    .iter()
-                    .map(|e| (e.item.name.as_str(), e.path.as_path()))
-                    .collect::<Vec<_>>(),
-            ),
-        ] {
-            let mut files: Vec<&Path> = self
-                .failures
-                .iter()
-                .filter_map(|d| d.file.as_deref().filter(|f| Kind::of(f) == Some(kind)))
-                .collect();
-            files.sort();
-            files.dedup();
-            for file in files {
-                let Some(name) = self.names.get(file) else { continue };
+            let mut asked_footprints: Vec<&str> =
+                s.item.asked_footprints.iter().map(String::as_str).collect();
+            asked_footprints.sort_unstable();
+            asked_footprints.dedup();
+            for name in asked_footprints {
                 let short = name.rsplit(':').next().unwrap_or(name);
-                let unopened = self.unopened_as(kind, short);
-                if unopened.is_empty() {
-                    continue;
-                }
-                let already = l
-                    .diags
-                    .iter()
-                    .chain(self.schematics.iter().flat_map(|s| s.diags.iter()))
-                    .any(|d| {
-                        d.severity == Severity::Error
-                            && (d.message.contains(&format!("`{name}` is not in this project"))
-                                || d.message.contains(&format!("`{short}` is not in this project")))
-                    });
-                if !already {
-                    continue;
-                }
-                let msg = shared(
-                    kind,
-                    short,
-                    &self.root,
-                    loaded.iter().filter(|(n, _)| *n == short).map(|(_, p)| *p),
-                    &unopened,
-                );
-                if !out.contains(&msg) {
-                    out.push(msg);
+                let unopened = self.unopened_as(Kind::Footprint, short);
+                if !unopened.is_empty() {
+                    out.push(shared(
+                        Kind::Footprint,
+                        short,
+                        &self.root,
+                        self.footprints
+                            .iter()
+                            .filter(|e| e.item.name == short)
+                            .map(|e| e.path.as_path()),
+                        &unopened,
+                    ));
                 }
             }
         }

@@ -198,6 +198,10 @@ pub struct Schematic {
     pub parent: Option<String>,
     pub rails: BTreeMap<String, [f64; 2]>,
     pub analog: Vec<PinRef>,
+    #[serde(skip)]
+    pub asked_symbols: Vec<String>,
+    #[serde(skip)]
+    pub asked_footprints: Vec<String>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -437,6 +441,8 @@ impl SchematicFile {
             parent: None,
             rails,
             analog,
+            asked_symbols: self.parts.iter().map(|p| p.symbol.clone()).collect(),
+            asked_footprints: self.parts.iter().filter_map(|p| p.footprint.clone()).collect(),
         }
     }
 }

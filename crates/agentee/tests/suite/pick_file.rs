@@ -949,6 +949,36 @@ fn a_name_lookup_stops_on_a_broken_copy_of_a_used_footprint() {
     );
 }
 
+fn fab_names_the_only_file_of_a_used_symbol_or_footprint_that_did_not_load(kind: Kind, own: &str) {
+    let dir = project(Kind::Board, Files::Own, Name::Own);
+    edit(&dir.join(own), |s| s + "\n[broken\n");
+    let said = run(&dir, &["fab", "preamp", "--out", "out"]);
+    assert!(
+        !said.works && said.text.contains(own) && said.text.contains("did not load"),
+        "{}: {}",
+        kind.name(),
+        said.text
+    );
+    assert!(!dir.join("out").exists(), "{} wrote files", kind.name());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn fab_names_the_only_file_of_a_used_symbol_that_did_not_load() {
+    fab_names_the_only_file_of_a_used_symbol_or_footprint_that_did_not_load(
+        Kind::Symbol,
+        "symbols/MFR-25FBF52-100K.sym.toml",
+    );
+}
+
+#[test]
+fn fab_names_the_only_file_of_a_used_footprint_that_did_not_load() {
+    fab_names_the_only_file_of_a_used_symbol_or_footprint_that_did_not_load(
+        Kind::Footprint,
+        "footprints/CP_Radial_D5.0mm_P2.00mm.fp.toml",
+    );
+}
+
 #[test]
 fn fab_stops_on_a_broken_copy_of_a_used_symbol() {
     fab_stops_on_a_broken_copy_of_a_used_symbol_or_footprint(
