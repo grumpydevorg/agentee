@@ -151,53 +151,6 @@ pub fn file_stem(name: &str) -> String {
     name.chars().map(|c| if c.is_alphanumeric() || "-_.+".contains(c) { c } else { '_' }).collect()
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use agentee_core::diag::Diags;
-
-    #[test]
-    fn specs_split() {
-        assert_eq!(split_spec("Device:R", ".kicad_sym"), ("Device".into(), Some("R".into())));
-        assert_eq!(
-            split_spec("/x/y.kicad_sym:R", ".kicad_sym"),
-            ("/x/y.kicad_sym".into(), Some("R".into()))
-        );
-    }
-
-    #[test]
-    fn installed_libraries_round_trip() {
-        if symbol_dirs().is_empty() || footprint_dirs().is_empty() {
-            return;
-        }
-        let rules = agentee_core::board::fab_rules("generic").unwrap();
-        for spec in
-            ["Amplifier_Operational:LM358", "Device:R", "MCU_ST_STM32F1:STM32F103C8Tx", "power:GND"]
-        {
-            let s = import_symbol(spec).unwrap();
-            let text = toml::to_string(&s).unwrap();
-            let back: SymbolFile = toml::from_str(&text).unwrap();
-            let mut d = Diags::new(spec);
-            back.resolve(&mut d).check(&mut d);
-            assert!(!d.has_errors(), "{spec}: {:?}", d.list);
-        }
-        for spec in [
-            "Package_SO:SOIC-8_3.9x4.9mm_P1.27mm",
-            "Package_QFP:LQFP-48_7x7mm_P0.5mm",
-            "Resistor_SMD:R_0603_1608Metric",
-            "Connector_PinHeader_2.54mm:PinHeader_1x04_P2.54mm_Vertical",
-            "Package_DFN_QFN:QFN-32-1EP_5x5mm_P0.5mm_EP3.45x3.45mm",
-        ] {
-            let f = import_footprint(spec).unwrap();
-            let text = toml::to_string(&f).unwrap();
-            let back: FootprintFile = toml::from_str(&text).unwrap();
-            let mut d = Diags::new(spec);
-            back.resolve(&mut d).check(&rules, &mut d);
-            assert!(!d.has_errors(), "{spec}: {:?}", d.list);
-        }
-    }
-}
-
 #[derive(Clone, Debug, serde::Serialize)]
 pub struct Hit {
     pub library: String,
@@ -428,5 +381,52 @@ impl agentee_core::source::AssetSource for KicadLibraries {
         }
         hits.dedup_by(|a, b| a.id == b.id);
         Ok(rank(hits, limit))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use agentee_core::diag::Diags;
+
+    #[test]
+    fn specs_split() {
+        assert_eq!(split_spec("Device:R", ".kicad_sym"), ("Device".into(), Some("R".into())));
+        assert_eq!(
+            split_spec("/x/y.kicad_sym:R", ".kicad_sym"),
+            ("/x/y.kicad_sym".into(), Some("R".into()))
+        );
+    }
+
+    #[test]
+    fn installed_libraries_round_trip() {
+        if symbol_dirs().is_empty() || footprint_dirs().is_empty() {
+            return;
+        }
+        let rules = agentee_core::board::fab_rules("generic").unwrap();
+        for spec in
+            ["Amplifier_Operational:LM358", "Device:R", "MCU_ST_STM32F1:STM32F103C8Tx", "power:GND"]
+        {
+            let s = import_symbol(spec).unwrap();
+            let text = toml::to_string(&s).unwrap();
+            let back: SymbolFile = toml::from_str(&text).unwrap();
+            let mut d = Diags::new(spec);
+            back.resolve(&mut d).check(&mut d);
+            assert!(!d.has_errors(), "{spec}: {:?}", d.list);
+        }
+        for spec in [
+            "Package_SO:SOIC-8_3.9x4.9mm_P1.27mm",
+            "Package_QFP:LQFP-48_7x7mm_P0.5mm",
+            "Resistor_SMD:R_0603_1608Metric",
+            "Connector_PinHeader_2.54mm:PinHeader_1x04_P2.54mm_Vertical",
+            "Package_DFN_QFN:QFN-32-1EP_5x5mm_P0.5mm_EP3.45x3.45mm",
+        ] {
+            let f = import_footprint(spec).unwrap();
+            let text = toml::to_string(&f).unwrap();
+            let back: FootprintFile = toml::from_str(&text).unwrap();
+            let mut d = Diags::new(spec);
+            back.resolve(&mut d).check(&rules, &mut d);
+            assert!(!d.has_errors(), "{spec}: {:?}", d.list);
+        }
     }
 }

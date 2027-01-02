@@ -470,8 +470,8 @@ fn run_channel(
             .find(|q| q.name == r.ports[ids[0]])
             .map(|q| q.impedance)
             .unwrap_or(50.0);
-        let tx = cs.tx.as_ref().map(&load_model).transpose()?;
-        let rx = cs.rx.as_ref().map(&load_model).transpose()?;
+        let tx = cs.tx.as_ref().map(load_model).transpose()?;
+        let rx = cs.rx.as_ref().map(load_model).transpose()?;
         let driver = match &tx {
             Some((m, pkg)) => {
                 let r_out =
