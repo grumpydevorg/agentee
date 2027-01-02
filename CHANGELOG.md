@@ -29,6 +29,7 @@ All notable changes to agentee are listed here. The format follows
   not route again.
 - `route --reroute` no longer deletes the old tracks and vias when it stops with an error, as with a
   mistyped via name.
+- `reflow` reports an error listing both paths when two folders hold a `.reflow.toml` with the same name, instead of using whichever the search reached first.
 
 ## [0.7.0] - 2027-01-01
 

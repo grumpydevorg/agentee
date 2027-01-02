@@ -15,6 +15,7 @@ pub fn find_file(root: &Path, name: &str) -> Result<PathBuf, String> {
     }
     let want = format!("{name}{}", reflow::EXT);
     let mut stack = vec![root.to_path_buf()];
+    let mut matches = Vec::new();
     let mut all = Vec::new();
     while let Some(dir) = stack.pop() {
         let Ok(rd) = std::fs::read_dir(&dir) else { continue };
@@ -27,11 +28,23 @@ pub fn find_file(root: &Path, name: &str) -> Result<PathBuf, String> {
                 }
             } else if n.ends_with(reflow::EXT) {
                 if n == want {
-                    return Ok(p);
+                    matches.push(p);
+                } else {
+                    all.push(n.trim_end_matches(reflow::EXT).to_string());
                 }
-                all.push(n.trim_end_matches(reflow::EXT).to_string());
             }
         }
+    }
+    matches.sort();
+    if matches.len() == 1 {
+        return Ok(matches.into_iter().next().unwrap());
+    }
+    if matches.len() > 1 {
+        return Err(format!(
+            "multiple {want} under {}: {}",
+            root.display(),
+            matches.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(", ")
+        ));
     }
     all.sort();
     Err(format!(
@@ -277,4 +290,39 @@ pub fn render(r: &Report) -> String {
     }
     let _ = writeln!(s, "\n{}", if r.ok { "ok" } else { "failed" });
     s
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn make_root(suffix: &str, folders: &[&str]) -> PathBuf {
+        let root = std::env::temp_dir()
+            .join(format!("agentee-reflow-find-{suffix}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        for folder in folders {
+            let dir = root.join(folder);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("oven.reflow.toml"), "").unwrap();
+        }
+        root
+    }
+
+    #[test]
+    fn duplicate_reflow_files_are_an_error_listing_both_paths() {
+        let root = make_root("duplicate", &["a", "b"]);
+        let err = find_file(&root, "oven").unwrap_err();
+        assert!(err.contains(&root.join("a/oven.reflow.toml").display().to_string()), "{err}");
+        assert!(err.contains(&root.join("b/oven.reflow.toml").display().to_string()), "{err}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn single_reflow_file_is_found_and_direct_path_still_works() {
+        let root = make_root("single", &["a"]);
+        assert_eq!(find_file(&root, "oven").unwrap(), root.join("a/oven.reflow.toml"));
+        let direct = root.join("a/oven.reflow.toml");
+        assert_eq!(find_file(&root, &direct.to_string_lossy()).unwrap(), direct);
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }
