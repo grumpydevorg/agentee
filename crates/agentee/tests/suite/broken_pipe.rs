@@ -1,6 +1,8 @@
 use std::path::Path;
 
 #[cfg(unix)]
+use std::os::unix::process::ExitStatusExt;
+#[cfg(unix)]
 use std::process::{Child, Command, Stdio};
 
 #[cfg(unix)]
@@ -36,7 +38,12 @@ fn printing_commands_die_quietly_on_a_closed_pipe() {
             .spawn()
             .unwrap_or_else(|e| panic!("spawn {args:?}: {e}"));
         let (status, stderr) = close_stdout_and_wait(child);
-        assert_ne!(status.code(), Some(101), "{args:?} panicked: {}", String::from_utf8_lossy(&stderr));
+        assert_ne!(
+            status.code(),
+            Some(101),
+            "{args:?} panicked: {}",
+            String::from_utf8_lossy(&stderr)
+        );
         assert!(
             !String::from_utf8_lossy(&stderr).contains("panicked"),
             "{args:?} panicked: {}",
