@@ -25,6 +25,9 @@ All notable changes to agentee are listed here. The format follows
   So does a file that names one, such as the `board` of a cascade or the `sheets` of a schematic. One that does not
   load counts too, by the `name` in it or its file name, and the message says which file to fix.
   `view` tells them apart in the list and opens the one that is clicked.
+- `fab` stops when a symbol or footprint a part uses has a file that did not load with the same
+  name, as with a board, schematic, layout or sim. A broken file with an unrelated name still does
+  not get in the way. A name lookup does the same for symbols and footprints.
 - `route --nets '*' --reroute` no longer deletes the tracks and vias of plane nets, which it does
   not route again.
 - `route --reroute` no longer deletes the old tracks and vias when it stops with an error, as with a
