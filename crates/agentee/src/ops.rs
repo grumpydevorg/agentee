@@ -1155,7 +1155,7 @@ pub fn route(
     let layout = &entry.item;
     let board = p.boards.iter().find(|b| b.name == layout.board).ok_or("board is missing")?;
     let header = format!("agentee route {}", opts.nets.join(" "));
-    let mut written = write;
+    let mut refused = false;
     let mut worse = Vec::new();
     let result = match old {
         OldCopper::Keep => {
@@ -1190,8 +1190,8 @@ pub fn route(
                     json!({ "net": is.name, "open_before": was.unrouted, "open_after": is.unrouted })
                 })
                 .collect();
-            written &= worse.is_empty() || old == OldCopper::ReplaceAnyway;
-            if written {
+            refused = !worse.is_empty() && old == OldCopper::Replace;
+            if write && !refused {
                 if read()? != before {
                     return Err(format!(
                         "{} changed while its nets were routed; nothing is written",
@@ -1205,7 +1205,7 @@ pub fn route(
     };
     let mut report = json!({
         "layout": entry.name,
-        "written": written,
+        "written": write && !refused,
         "connections": result.connections,
         "routed": result.routed,
         "tracks": result.tracks.len(),
@@ -1213,7 +1213,7 @@ pub fn route(
         "failed": result.failed,
         "worse": worse,
     });
-    if write && !written {
+    if refused {
         report["not_written"] = json!(
             "the nets in `worse` would have more open connections than before; `--allow-worse` (MCP `allow_worse`) writes it anyway"
         );

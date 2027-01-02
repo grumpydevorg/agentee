@@ -1624,7 +1624,8 @@ each 45 degree bend (default 0.1, three times that for 90), and never moves what
 unless `--reroute` is given, which replaces the tracks and vias of the nets it routes. The file
 changes once, when the router is done, so an error leaves it as it was. Nothing is written either
 when a net would have more open connections than before: the report has `not_written`, and `worse`
-lists the nets. `--allow-worse` (MCP `allow_worse`) writes it anyway. A connection that finds no free path rips up the routed nets
+lists the nets. A dry run reports the same and ends with the same exit code. `--allow-worse` (MCP
+`allow_worse`) writes it anyway. A connection that finds no free path rips up the routed nets
 it would cross or whose via holes it would bring within `min_hole_to_hole` of its own (holes whose
 spans share a dielectric), remembers the spot as congested, and those nets go back in the queue. The search
 steps in 45 degree directions and charges for every bend, so paths come out as straight runs with

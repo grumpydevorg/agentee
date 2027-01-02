@@ -15,7 +15,8 @@ All notable changes to agentee are listed here. The format follows
 
 - `route --reroute` writes nothing when a net would have more open connections than before, and
   lists the nets under `worse`.
-- `route --dry-run --reroute` routes without the old copper, as the run that writes does.
+- `route --dry-run --reroute` routes without the old copper, as the run that writes does, and ends
+  with the same exit code.
 
 ### Fixed
 

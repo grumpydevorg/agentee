@@ -1103,11 +1103,12 @@ fn removing_the_first_pin_leaves_the_list_tidy() {
     assert!(text.contains("no_connect = [\"R2.2\"]"), "{text}");
 }
 
-fn lna_copy(tag: &str) -> PathBuf {
-    let lna = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/lna");
+/// An example without its 3D models.
+fn example(name: &str, tag: &str) -> PathBuf {
+    let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples").join(name);
     let d = dir(tag);
     for sub in ["", "symbols", "footprints"] {
-        for f in std::fs::read_dir(lna.join(sub)).unwrap().map(|e| e.unwrap().path()) {
+        for f in std::fs::read_dir(from.join(sub)).unwrap().map(|e| e.unwrap().path()) {
             if f.is_file() {
                 std::fs::copy(&f, d.join(sub).join(f.file_name().unwrap())).unwrap();
             }
@@ -1118,7 +1119,7 @@ fn lna_copy(tag: &str) -> PathBuf {
 
 #[test]
 fn a_reroute_that_fails_leaves_the_file_alone() {
-    let d = lna_copy("reroutefails");
+    let d = example("lna", "reroutefails");
     let before = sch(&d, "lna.pcb.toml");
     let (out, err, ok) = run(&d, &["route", "lna", "--nets", "*", "--reroute", "--via", "typo"]);
     assert!(!ok && err.contains("`typo` is not a via"), "{out}{err}");
@@ -1127,7 +1128,7 @@ fn a_reroute_that_fails_leaves_the_file_alone() {
 
 #[test]
 fn a_reroute_writes_a_worse_board_only_when_told_to() {
-    let d = lna_copy("rerouteworse");
+    let d = example("lna", "rerouteworse");
     let before = sch(&d, "lna.pcb.toml");
     let worse = ["route", "lna", "--nets", "*", "--reroute", "--layers", "F.Cu"];
     let (out, err, ok) = run(&d, &worse);
@@ -1145,8 +1146,32 @@ fn a_reroute_writes_a_worse_board_only_when_told_to() {
 }
 
 #[test]
+fn a_dry_run_of_a_reroute_ends_as_the_run_that_writes() {
+    let d = example("preamp", "reroutedry");
+    let before = sch(&d, "preamp.pcb.toml");
+    // The track of SK1 finds a way on the bottom, and cuts the ground there in two.
+    let args = ["route", "preamp", "--nets", "SK1", "--reroute", "--layers", "B.Cu"];
+    for (more, ends_well) in [(&[][..], false), (&["--allow-worse"][..], true)] {
+        let args = [&args[..], more].concat();
+        let (dry, err, dry_ok) = run(&d, &[&args[..], &["--dry-run"]].concat());
+        assert!(sch(&d, "preamp.pcb.toml") == before, "a dry run changed the file");
+        let (real, _, real_ok) = run(&d, &args);
+        let mut dry: serde_json::Value =
+            serde_json::from_str(&dry).unwrap_or_else(|e| panic!("{e}: {err}"));
+        let mut real: serde_json::Value = serde_json::from_str(&real).unwrap();
+        assert_eq!(real["failed"], serde_json::json!([]));
+        assert_eq!(real["worse"][0]["net"], "GND", "{real}");
+        assert_eq!((dry_ok, real_ok), (ends_well, ends_well), "{args:?}: {dry}");
+        assert_eq!((&dry["written"], &real["written"]), (&false.into(), &ends_well.into()));
+        dry["written"] = true.into();
+        real["written"] = true.into();
+        assert_eq!(dry, real);
+    }
+}
+
+#[test]
 fn a_reroute_does_not_trade_one_open_net_for_another() {
-    let d = lna_copy("reroutetrade");
+    let d = example("lna", "reroutetrade");
     let mut doc: toml_edit::DocumentMut = sch(&d, "lna.pcb.toml").parse().unwrap();
     let tracks = doc["tracks"].as_array_of_tables_mut().unwrap();
     tracks.retain(|t| t.get("net").and_then(|v| v.as_str()) != Some("LED_A"));
@@ -1165,7 +1190,7 @@ fn a_reroute_does_not_trade_one_open_net_for_another() {
 
 #[test]
 fn a_reroute_replaces_the_nets_it_routes_and_no_plane_net() {
-    let d = lna_copy("rerouteplane");
+    let d = example("lna", "rerouteplane");
     let stray =
         "\n[[tracks]]\nnet = \"RENAMED\"\nlayer = \"F.Cu\"\npoints = [[1.0, 1.0], [2.0, 1.0]]\n";
     std::fs::write(d.join("lna.pcb.toml"), sch(&d, "lna.pcb.toml") + stray).unwrap();
