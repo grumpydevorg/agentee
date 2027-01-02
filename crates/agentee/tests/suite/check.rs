@@ -36,23 +36,8 @@ fn case(kind: Kind) -> Case {
     Case { example, file, from, to, error }
 }
 
-pub fn copy(from: &Path, to: &Path) {
-    std::fs::create_dir_all(to).unwrap();
-    for e in std::fs::read_dir(from).unwrap() {
-        let e = e.unwrap();
-        if e.file_type().unwrap().is_dir() {
-            copy(&e.path(), &to.join(e.file_name()));
-        } else {
-            std::fs::copy(e.path(), to.join(e.file_name())).unwrap();
-        }
-    }
-}
-
 fn scratch(name: &str, example: &str) -> PathBuf {
-    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("check").join(name);
-    let _ = std::fs::remove_dir_all(&dir);
-    copy(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples").join(example), &dir);
-    dir
+    crate::copy::scratch("check", name, example, crate::copy::Options::default())
 }
 
 fn check(cwd: &Path, args: &[&str]) -> (i32, String) {

@@ -1,5 +1,8 @@
 #![recursion_limit = "256"]
 
+#[cfg(test)]
+#[path = "../tests/suite/copy.rs"]
+mod copy;
 mod datasheets;
 mod edit;
 mod library;

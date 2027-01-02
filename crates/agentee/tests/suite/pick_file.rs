@@ -105,7 +105,7 @@ fn project(kind: Kind, files: Files, name: Name) -> PathBuf {
     let k = N.fetch_add(1, Ordering::SeqCst);
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("pick-{k}"));
     let _ = std::fs::remove_dir_all(&dir);
-    crate::check::copy(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/preamp"), &dir);
+    crate::copy::copy(&crate::copy::example_dir("preamp"), &dir, crate::copy::Options::default());
     std::fs::write(dir.join("field.sim.toml"), FIELD).unwrap();
 
     let key = format!("{} = ", kind.name());

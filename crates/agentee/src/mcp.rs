@@ -1200,8 +1200,10 @@ pub fn serve(root: &Path) -> std::io::Result<()> {
 mod tests {
     use super::*;
 
+    use crate::copy::{self, copy_files, example_dir, scratch};
+
     fn demo() -> PathBuf {
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/demo")
+        example_dir("demo")
     }
 
     #[test]
@@ -1220,14 +1222,13 @@ mod tests {
 
     #[test]
     fn edit_runs_a_batch_on_a_named_schematic() {
-        let lna = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/lna");
         let dir = std::env::temp_dir().join(format!("agentee-mcp-edit-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(dir.join("symbols")).unwrap();
-        std::fs::create_dir_all(dir.join("footprints")).unwrap();
-        for f in ["symbols/R.sym.toml", "footprints/R_0402_1005Metric.fp.toml"] {
-            std::fs::copy(lna.join(f), dir.join(f)).unwrap();
-        }
+        copy_files(
+            &example_dir("lna"),
+            &dir,
+            &["symbols/R.sym.toml", "footprints/R_0402_1005Metric.fp.toml"],
+        );
         std::fs::write(dir.join("a.sch.toml"), "name = \"a\"\n").unwrap();
         std::fs::write(dir.join("b.sch.toml"), "name = \"b\"\n").unwrap();
         let edit = |args: Value| {
@@ -1255,19 +1256,12 @@ mod tests {
 
     #[test]
     fn new_item_writes_a_logic_sim_that_runs_on_the_counter() {
-        let logic = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/logic");
-        let dir = std::env::temp_dir().join(format!("agentee-new-logic-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        for sub in ["", "symbols", "footprints"] {
-            std::fs::create_dir_all(dir.join(sub)).unwrap();
-            for e in std::fs::read_dir(logic.join(sub)).unwrap() {
-                let path = e.unwrap().path();
-                let name = path.file_name().unwrap().to_string_lossy().to_string();
-                if name.ends_with(".toml") && !name.ends_with(".sim.toml") {
-                    std::fs::copy(&path, dir.join(sub).join(name)).unwrap();
-                }
-            }
-        }
+        let dir = scratch(
+            "mcp",
+            "new-logic",
+            "logic",
+            copy::Options { toml_only: true, skip_sim: true, shallow: true, ..Default::default() },
+        );
         let call = json!({ "jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": { "name": "new_item", "arguments": { "kind": "sim", "sim_kind": "logic", "name": "starter" } } });
         let r = handle(&dir, &call).unwrap();
         assert_eq!(r["result"]["isError"], false, "{r}");
@@ -1307,19 +1301,12 @@ mod tests {
 
     #[test]
     fn testplan_tool_writes_the_plan_and_returns_markdown() {
-        let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/hackrf-pro");
-        let dir = std::env::temp_dir().join(format!("agentee-mcp-plan-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        for sub in ["", "symbols", "footprints"] {
-            std::fs::create_dir_all(dir.join(sub)).unwrap();
-            for e in std::fs::read_dir(from.join(sub)).unwrap() {
-                let path = e.unwrap().path();
-                let name = path.file_name().unwrap().to_string_lossy().to_string();
-                if name.ends_with(".toml") && !name.ends_with(".sim.toml") {
-                    std::fs::copy(&path, dir.join(sub).join(name)).unwrap();
-                }
-            }
-        }
+        let dir = scratch(
+            "mcp",
+            "mcp-plan",
+            "hackrf-pro",
+            copy::Options { toml_only: true, skip_sim: true, shallow: true, ..Default::default() },
+        );
         let call = json!({ "jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": { "name": "testplan", "arguments": { "name": "praline", "format": "md" } } });
         let r = handle(&dir, &call).unwrap();
         assert_ne!(r["result"]["isError"], true, "{r}");
@@ -1334,19 +1321,12 @@ mod tests {
 
     #[test]
     fn testpoints_adds_probed_pads_to_a_copy_of_the_lna() {
-        let lna = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/lna");
-        let dir = std::env::temp_dir().join(format!("agentee-testpoints-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        for sub in ["", "symbols", "footprints"] {
-            std::fs::create_dir_all(dir.join(sub)).unwrap();
-            for e in std::fs::read_dir(lna.join(sub)).unwrap() {
-                let path = e.unwrap().path();
-                let name = path.file_name().unwrap().to_string_lossy().to_string();
-                if name.ends_with(".toml") && !name.ends_with(".sim.toml") {
-                    std::fs::copy(&path, dir.join(sub).join(name)).unwrap();
-                }
-            }
-        }
+        let dir = scratch(
+            "mcp",
+            "testpoints",
+            "lna",
+            copy::Options { toml_only: true, skip_sim: true, shallow: true, ..Default::default() },
+        );
         ops::write_fills(&ops::load(&dir).unwrap(), "lna").unwrap();
         let call = json!({ "jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": { "name": "testpoints", "arguments": { "name": "lna", "nets": "VCC,VBIAS" } } });
         let r = handle(&dir, &call).unwrap();
@@ -1386,13 +1366,13 @@ mod tests {
 
     #[test]
     fn neck_rewrites_wide_track_ends_and_refreshes_fills() {
-        let lna = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/lna");
         let dir = std::env::temp_dir().join(format!("agentee-neck-mcp-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        for f in ["symbols/R.sym.toml", "footprints/R_0402_1005Metric.fp.toml"] {
-            std::fs::create_dir_all(dir.join(f).parent().unwrap()).unwrap();
-            std::fs::copy(lna.join(f), dir.join(f)).unwrap();
-        }
+        copy_files(
+            &example_dir("lna"),
+            &dir,
+            &["symbols/R.sym.toml", "footprints/R_0402_1005Metric.fp.toml"],
+        );
         std::fs::write(
             dir.join("t.board.toml"),
             "name = \"t\"\nfab = \"jlcpcb\"\n[outline]\nsize = [20, 10]\n[stackup]\npreset = \"jlcpcb-2l-1.6mm\"\n[[netclasses]]\nname = \"Default\"\ntrack_width = \"0.2mm\"\nclearance = \"0.15mm\"\n[[netclasses]]\nname = \"Power\"\ntrack_width = \"0.8mm\"\nclearance = \"0.15mm\"\n",

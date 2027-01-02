@@ -2,20 +2,17 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn copy_praline(tag: &str) -> PathBuf {
-    let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/hackrf-pro");
-    let dir = std::env::temp_dir().join(format!("agentee-cli-plan-{}-{tag}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    for sub in ["", "symbols", "footprints"] {
-        std::fs::create_dir_all(dir.join(sub)).unwrap();
-        for e in std::fs::read_dir(from.join(sub)).unwrap() {
-            let path = e.unwrap().path();
-            let name = path.file_name().unwrap().to_string_lossy().to_string();
-            if name.ends_with(".toml") && !name.ends_with(".sim.toml") {
-                std::fs::copy(&path, dir.join(sub).join(name)).unwrap();
-            }
-        }
-    }
-    dir
+    crate::copy::scratch(
+        &format!("agentee-cli-plan-{}", std::process::id()),
+        tag,
+        "hackrf-pro",
+        crate::copy::Options {
+            toml_only: true,
+            skip_sim: true,
+            shallow: true,
+            ..Default::default()
+        },
+    )
 }
 
 fn agentee(dir: &Path, args: &[&str]) -> std::process::Output {

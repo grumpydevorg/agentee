@@ -1,28 +1,16 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-fn copy(from: &Path, to: &Path) {
-    std::fs::create_dir_all(to).unwrap();
-    for e in std::fs::read_dir(from).unwrap() {
-        let e = e.unwrap();
-        let name = e.file_name();
-        let name = name.to_string_lossy();
-        if e.file_type().unwrap().is_dir() {
-            if name == "symbols" || name == "footprints" {
-                copy(&e.path(), &to.join(&*name));
-            }
-        } else if name.ends_with(".toml") {
-            std::fs::copy(e.path(), to.join(&*name)).unwrap();
-        }
-    }
-}
-
 fn setup(tag: &str) -> (PathBuf, PathBuf) {
     let root = std::env::temp_dir().join(format!("agentee-assemble-{}-{tag}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
-    let lna = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/lna");
+    let lna = crate::copy::example_dir("lna");
     let project = root.join("lna");
-    copy(&lna, &project);
+    crate::copy::copy(
+        &lna,
+        &project,
+        crate::copy::Options { toml_only: true, shallow: true, ..Default::default() },
+    );
     let part = root.join("lib/GRM155");
     std::fs::create_dir_all(&part).unwrap();
     std::fs::copy(lna.join("symbols/C.sym.toml"), part.join("C.sym.toml")).unwrap();
