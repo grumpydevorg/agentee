@@ -127,6 +127,7 @@ pub fn run(root: &Path, name: &str, o: &Options) -> Result<(Report, Value), Stri
     Ok((r.report, v))
 }
 
+#[allow(dead_code)]
 pub fn diagnostics(r: &Run) -> Vec<Diagnostic> {
     r.report
         .findings

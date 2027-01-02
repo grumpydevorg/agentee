@@ -42,7 +42,6 @@ serde.workspace = true
 serde_json.workspace = true
 toml.workspace = true
 toml_edit.workspace = true
-anyhow.workspace = true
 clap = { version = "4", features = ["derive"] }
 base64 = "0.22"
 zip = { version = "8", default-features = false, features = ["deflate-flate2"] }

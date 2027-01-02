@@ -294,7 +294,9 @@ fn mesh_triangles(mesh: &Mesh, m: &Affine) -> Triangles {
         .map(|part| {
             let tris = part
                 .positions
-                .chunks_exact(3)
+                .as_chunks::<3>()
+                .0
+                .iter()
                 .map(|t| [0, 1, 2].map(|k| apply(m, t[k].map(|v| v as f64))))
                 .collect();
             (part.colour, tris)

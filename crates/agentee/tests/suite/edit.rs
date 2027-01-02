@@ -591,7 +591,7 @@ fn a_class_is_allowed_before_the_board_exists() {
          [[netclasses]]\nname = \"Default\"\ntrack_width = \"0.2mm\"\nclearance = \"0.15mm\"\n",
     )
     .unwrap();
-    let (out, err, ok) = run(&d, &["edit", "sch", "t", "net", "VCC", "R1.1", "--class", "Nope"]);
+    let (_out, err, ok) = run(&d, &["edit", "sch", "t", "net", "VCC", "R1.1", "--class", "Nope"]);
     assert!(!ok, "a class the board does not have must be refused");
     assert!(err.contains("Nope"), "{err}");
 }

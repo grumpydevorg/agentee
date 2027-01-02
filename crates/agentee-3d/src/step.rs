@@ -497,7 +497,7 @@ pub fn parse(text: &str) -> Result<Mesh, String> {
             colours.get(&owner).or_else(|| colours.get(&shell)).copied().unwrap_or([0.6, 0.6, 0.6]);
         for (face, verts) in faces {
             let colour = face.and_then(|f| colours.get(&f)).copied().unwrap_or(base);
-            for v in verts.chunks_exact(3) {
+            for v in verts.as_chunks::<3>().0 {
                 let tri = [0, 1, 2].map(|k| {
                     let [p, n] = v[k];
                     let pw = [0, 1, 2]

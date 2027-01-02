@@ -290,7 +290,7 @@ fn side(ui: &mut Ui, row: &Row) {
                 }
                 Expect::Logic(l) => {
                     chip(ui, "logic level", OK, true);
-                    ui.add(egui::Label::new(legend(&l.text())).wrap());
+                    ui.add(egui::Label::new(legend(l.text())).wrap());
                     reading(ui, "basis", l.basis.clone());
                 }
                 Expect::Unknown(why) if why == agentee_core::testplan::FIRMWARE => {

@@ -126,8 +126,12 @@ pub fn parse(text: &str) -> Mesh {
                 }
                 "point" => {
                     let (v, next) = numbers(&t, k + 1);
-                    points =
-                        v.chunks_exact(3).map(|c| [c[0], c[1], c[2]]).collect::<Vec<[f32; 3]>>();
+                    points = v
+                        .as_chunks::<3>()
+                        .0
+                        .iter()
+                        .map(|c| [c[0], c[1], c[2]])
+                        .collect::<Vec<[f32; 3]>>();
                     k = next;
                 }
                 _ => k += 1,

@@ -34,7 +34,9 @@ struct Ball {
     clock: Option<&'static str>,
 }
 
-fn parse(name: &str) -> Option<(String, Option<(u32, bool)>, Option<&'static str>)> {
+type ParsedPin = (String, Option<(u32, bool)>, Option<&'static str>);
+
+fn parse(name: &str) -> Option<ParsedPin> {
     if !name.starts_with("IO_") {
         return None;
     }

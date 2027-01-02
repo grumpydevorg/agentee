@@ -373,7 +373,7 @@ fn faces(
     let idx = earcutr::earcut(&coords, &starts, 2).unwrap_or_default();
     let mut s = Surface { texture: Some(texture), ..Default::default() };
     let [x0, y0, w, h] = bounds;
-    for t in idx.chunks_exact(3) {
+    for t in idx.as_chunks::<3>().0 {
         let order = if up { [t[0], t[1], t[2]] } else { [t[0], t[2], t[1]] };
         let pts: Vec<P> = order.iter().map(|&i| [coords[2 * i], coords[2 * i + 1]]).collect();
         let area = (pts[1][0] - pts[0][0]) * (pts[2][1] - pts[0][1])
@@ -879,7 +879,7 @@ mod tests {
         let scene = build(&p.layouts[0].item, &p.boards[0].item, &dir, Fetch::Blocking);
         let top = &scene.mesh.surfaces[0];
         let mut area = 0.0;
-        for t in top.positions.chunks_exact(3) {
+        for t in top.positions.as_chunks::<3>().0 {
             let c = [(t[0][0] + t[1][0] + t[2][0]) / 3.0, -(t[0][1] + t[1][1] + t[2][1]) / 3.0];
             assert!(
                 !(c[0] > 8.0 && c[0] < 12.0 && c[1] > 3.0 && c[1] < 7.0),
@@ -919,7 +919,9 @@ mod tests {
         let scene = build(l, board, &dir, Fetch::Blocking);
         let area = |s: &Surface| {
             s.positions
-                .chunks_exact(3)
+                .as_chunks::<3>()
+                .0
+                .iter()
                 .map(|t| {
                     let (u, v) = (
                         [t[1][0] - t[0][0], t[1][1] - t[0][1]],
@@ -963,7 +965,9 @@ mod tests {
         let scene = build(l, board, &dir, Fetch::Blocking);
         let area = |s: &Surface| {
             s.positions
-                .chunks_exact(3)
+                .as_chunks::<3>()
+                .0
+                .iter()
                 .map(|t| {
                     let (u, v) = (
                         [t[1][0] - t[0][0], t[1][1] - t[0][1]],

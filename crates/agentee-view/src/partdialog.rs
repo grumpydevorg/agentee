@@ -569,16 +569,18 @@ fn drain(job: &mut Option<Job>) -> Option<Result<Vec<Value>, String>> {
     Some(r)
 }
 
-fn asset_row(
-    ui: &mut Ui,
-    label: &str,
+struct AssetRow<'a> {
+    label: &'a str,
     asset: &'static str,
-    text: &mut String,
-    hint: &str,
-    fallback: &str,
-    search: &mut AssetSearch,
-    root: &Path,
-) {
+    text: &'a mut String,
+    hint: &'a str,
+    fallback: &'a str,
+    search: &'a mut AssetSearch,
+    root: &'a Path,
+}
+
+fn asset_row(ui: &mut Ui, row: AssetRow<'_>) {
+    let AssetRow { label, asset, text, hint, fallback, search, root } = row;
     let query =
         if text.trim().is_empty() { fallback.trim().to_string() } else { text.trim().to_string() };
     let busy = search.job.is_some();
@@ -799,43 +801,51 @@ pub fn add_part(ctx: &egui::Context, root: &Path, roles: &[String], f: &mut AddP
         let [sym, fp, model, sheet] = &mut f.assets;
         asset_row(
             ui,
-            "symbol",
-            ASSETS[0],
-            &mut f.symbol,
-            "search symbols, or a .sym.toml file, required",
-            &role,
-            sym,
-            root,
+            AssetRow {
+                label: "symbol",
+                asset: ASSETS[0],
+                text: &mut f.symbol,
+                hint: "search symbols, or a .sym.toml file, required",
+                fallback: &role,
+                search: sym,
+                root,
+            },
         );
         asset_row(
             ui,
-            "footprint",
-            ASSETS[1],
-            &mut f.footprint,
-            "blank: the symbol's. Search footprints",
-            &role,
-            fp,
-            root,
+            AssetRow {
+                label: "footprint",
+                asset: ASSETS[1],
+                text: &mut f.footprint,
+                hint: "blank: the symbol's. Search footprints",
+                fallback: &role,
+                search: fp,
+                root,
+            },
         );
         asset_row(
             ui,
-            "3d model",
-            ASSETS[2],
-            &mut f.model,
-            "blank: the footprint's. Search models, or a STEP file, URL or ZIP",
-            &mpn,
-            model,
-            root,
+            AssetRow {
+                label: "3d model",
+                asset: ASSETS[2],
+                text: &mut f.model,
+                hint: "blank: the footprint's. Search models, or a STEP file, URL or ZIP",
+                fallback: &mpn,
+                search: model,
+                root,
+            },
         );
         asset_row(
             ui,
-            "datasheet",
-            ASSETS[3],
-            &mut f.datasheet,
-            "blank: the distributors'. Search datasheets, or a URL or PDF",
-            &mpn,
-            sheet,
-            root,
+            AssetRow {
+                label: "datasheet",
+                asset: ASSETS[3],
+                text: &mut f.datasheet,
+                hint: "blank: the distributors'. Search datasheets, or a URL or PDF",
+                fallback: &mpn,
+                search: sheet,
+                root,
+            },
         );
         ui.add_space(4.0);
         egui::CollapsingHeader::new(legend("value, rating, notes and library name"))

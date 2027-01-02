@@ -159,7 +159,7 @@ fn package(data: &Value) -> Result<Package, String> {
             .split_whitespace()
             .filter_map(num)
             .collect();
-        outline.extend(v.chunks_exact(2).map(|p| at(p[0], p[1])));
+        outline.extend(v.as_chunks::<2>().0.iter().map(|p| at(p[0], p[1])));
     }
     Ok(Package {
         pads,
@@ -293,46 +293,6 @@ pub fn find_code(lcsc: &str) -> Result<Found, String> {
     Ok(Found { lcsc, model, footprint })
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_footprint_and_model_frame_come_from_the_shape_list() {
-        let data: Value = serde_json::json!({
-            "head": { "x": 4000, "y": 3000 },
-            "shape": [
-                "PAD~RECT~3992.126~2988.445~3.7402~6.4961~1~~4~0~~0~gge20",
-                "PAD~RECT~4007.874~3011.555~3.7402~6.4961~1~~2~0~~0~gge10",
-                "SVGNODE~{\"attrs\":{\"c_etype\":\"outline3D\",\"uuid\":\"abc\",\"c_rotation\":\"0,0,90\",\"z\":\"0\"},\"childNodes\":[{\"attrs\":{\"points\":\"3990 2990 4010 2990 4010 3010\"}}]}"
-            ]
-        });
-        let p = package(&data).unwrap();
-        assert_eq!(p.uuid, "abc");
-        assert_eq!(p.rotate, [0.0, 0.0, 90.0]);
-        assert_eq!(p.pads.len(), 2);
-        assert_eq!(p.pads[0].0, "4");
-        assert!((p.pads[0].1[0] + 2.0).abs() < 1e-3 && (p.pads[0].1[1] + 2.935).abs() < 1e-3);
-        assert!((p.outline[1][0] - 2.54).abs() < 1e-9 && (p.outline[1][1] + 2.54).abs() < 1e-9);
-    }
-
-    #[test]
-    fn a_turned_model_is_placed_by_its_outline() {
-        let mut b = crate::MeshBuilder::default();
-        let tri = |p: [[f32; 3]; 3]| p;
-        b.push_flat([1.0; 3], tri([[0.0, 0.0, 0.0], [4.0, 0.0, 0.0], [0.0, 1.0, 0.0]]));
-        let mesh = b.finish();
-        let outline: Vec<P> = vec![[5.0, 1.0], [5.0, 5.0], [6.0, 1.0]];
-        let (rot, shift, miss) = place(&mesh, &outline, [0.0, 0.0], &[-90.0, 90.0]).unwrap();
-        assert!(miss < 1e-6 && rot[2] == 90.0, "{rot:?} {shift:?} {miss}");
-        let r = crate::export::rotation(rot);
-        let m = [4.0, 0.0, 0.0];
-        let q = [0, 1].map(|i| (0..3).map(|k| r[i][k] * m[k]).sum::<f64>());
-        let at = [q[0] + shift[0], -q[1] + shift[1]];
-        assert!(outline.iter().any(|o| agentee_core::geom::dist(*o, at) < 1e-6), "{at:?}");
-    }
-}
-
 pub struct EasyEda;
 
 impl agentee_core::source::AssetSource for EasyEda {
@@ -378,5 +338,45 @@ impl agentee_core::source::AssetSource for EasyEda {
                 })
             })
             .collect())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_footprint_and_model_frame_come_from_the_shape_list() {
+        let data: Value = serde_json::json!({
+            "head": { "x": 4000, "y": 3000 },
+            "shape": [
+                "PAD~RECT~3992.126~2988.445~3.7402~6.4961~1~~4~0~~0~gge20",
+                "PAD~RECT~4007.874~3011.555~3.7402~6.4961~1~~2~0~~0~gge10",
+                "SVGNODE~{\"attrs\":{\"c_etype\":\"outline3D\",\"uuid\":\"abc\",\"c_rotation\":\"0,0,90\",\"z\":\"0\"},\"childNodes\":[{\"attrs\":{\"points\":\"3990 2990 4010 2990 4010 3010\"}}]}"
+            ]
+        });
+        let p = package(&data).unwrap();
+        assert_eq!(p.uuid, "abc");
+        assert_eq!(p.rotate, [0.0, 0.0, 90.0]);
+        assert_eq!(p.pads.len(), 2);
+        assert_eq!(p.pads[0].0, "4");
+        assert!((p.pads[0].1[0] + 2.0).abs() < 1e-3 && (p.pads[0].1[1] + 2.935).abs() < 1e-3);
+        assert!((p.outline[1][0] - 2.54).abs() < 1e-9 && (p.outline[1][1] + 2.54).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_turned_model_is_placed_by_its_outline() {
+        let mut b = crate::MeshBuilder::default();
+        let tri = |p: [[f32; 3]; 3]| p;
+        b.push_flat([1.0; 3], tri([[0.0, 0.0, 0.0], [4.0, 0.0, 0.0], [0.0, 1.0, 0.0]]));
+        let mesh = b.finish();
+        let outline: Vec<P> = vec![[5.0, 1.0], [5.0, 5.0], [6.0, 1.0]];
+        let (rot, shift, miss) = place(&mesh, &outline, [0.0, 0.0], &[-90.0, 90.0]).unwrap();
+        assert!(miss < 1e-6 && rot[2] == 90.0, "{rot:?} {shift:?} {miss}");
+        let r = crate::export::rotation(rot);
+        let m = [4.0, 0.0, 0.0];
+        let q = [0, 1].map(|i| (0..3).map(|k| r[i][k] * m[k]).sum::<f64>());
+        let at = [q[0] + shift[0], -q[1] + shift[1]];
+        assert!(outline.iter().any(|o| agentee_core::geom::dist(*o, at) < 1e-6), "{at:?}");
     }
 }

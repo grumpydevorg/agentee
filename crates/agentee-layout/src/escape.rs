@@ -686,10 +686,8 @@ fn escape_part(
                             if let Some(first) = pts.first_mut() {
                                 *first = balls[bi].at;
                             }
-                        } else if in_pad {
-                            if let Some(first) = pts.first_mut() {
-                                *first = balls[bi].at;
-                            }
+                        } else if in_pad && let Some(first) = pts.first_mut() {
+                            *first = balls[bi].at;
                         }
                         let pts = straighten(pts);
                         let (w, _) = neck_of(balls[bi].net);
@@ -699,16 +697,14 @@ fn escape_part(
                             width: w,
                             points: pts,
                         });
-                        if !top {
-                            if !pre_site.contains_key(&bi) {
-                                place_at(
-                                    &balls[bi],
-                                    src_cell(bi),
-                                    &mut via_cells,
-                                    &mut stub_cells,
-                                    plan,
-                                );
-                            }
+                        if !top && !pre_site.contains_key(&bi) {
+                            place_at(
+                                &balls[bi],
+                                src_cell(bi),
+                                &mut via_cells,
+                                &mut stub_cells,
+                                plan,
+                            );
                         }
                         escaped.push(bi);
                     }

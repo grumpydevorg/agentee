@@ -278,8 +278,8 @@ pub fn dc(layout: &Layout, board: &Board, spec: &Sim, hash: u64) -> Result<MapRe
         join(&mut parent, a, b);
     }
     let mut level = std::collections::HashMap::new();
-    for n in 0..len {
-        if let Some(v) = p.fixed[n] {
+    for (n, &fixed) in p.fixed.iter().enumerate() {
+        if let Some(v) = fixed {
             let rt = root(&mut parent, n);
             level.entry(rt).or_insert(v);
         }

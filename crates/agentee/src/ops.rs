@@ -2638,50 +2638,6 @@ pub fn bom_cost(
     Ok(agentee_parts::cost::of(name, &counts, &r))
 }
 
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn a_plan_end_marker_before_the_fills_survives_a_refill() {
-        let text = "name = \"x\"\n\n# plan route\n[[tracks]]\nnet = \"A\"\nlayer = \"F.Cu\"\npoints = [[0, 0], [1, 0]]\n# end plan route\n\n[[fills]]\nzone = 0\nlayer = \"B.Cu\"\nhash = \"0\"\nrings = []\n";
-        let doc: toml_edit::DocumentMut = text.parse().unwrap();
-        assert_eq!(super::leading_comments(&doc), "# end plan route\n");
-    }
-
-    #[test]
-    fn a_new_test_point_takes_a_free_spot_in_the_column() {
-        let dir = std::env::temp_dir().join(format!("agentee-tp-sheet-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("mcu.sch.toml");
-        let tp = |r: &str, y: f64| {
-            format!(
-                "\n[[parts]]\nref = \"{r}\"\nsymbol = \"TestPoint\"\nvalue = \"TP\"\nat = [22.86, {y}]\n"
-            )
-        };
-        let text = format!(
-            "name = \"mcu\"\n\n[[parts]]\nref = \"R1\"\nsymbol = \"R\"\nvalue = \"1k\"\nat = [10.16, 10.16]\n{}{}\n[[nets]]\nname = \"A\"\npins = [\"R1.1\"]\n",
-            tp("TP1", 10.16),
-            tp("TP2", 25.4)
-        );
-        std::fs::write(&path, text).unwrap();
-        assert!(super::add_to_sheet(&path, "TP3", "A").unwrap());
-        assert!(super::add_to_sheet(&path, "TP4", "A").unwrap());
-        let doc: toml_edit::DocumentMut = std::fs::read_to_string(&path).unwrap().parse().unwrap();
-        let at = |r: &str| {
-            let t = doc["parts"]
-                .as_array_of_tables()
-                .unwrap()
-                .iter()
-                .find(|t| t["ref"].as_str() == Some(r))
-                .unwrap();
-            let a = t["at"].as_array().unwrap();
-            [a.get(0).unwrap().as_float().unwrap(), a.get(1).unwrap().as_float().unwrap()]
-        };
-        assert_eq!(at("TP3"), [22.86, 17.78]);
-        assert_eq!(at("TP4"), [22.86, 33.02]);
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
-}
-
 pub struct AssembleArgs {
     pub built: Option<u32>,
     pub images: Option<PathBuf>,
@@ -2876,4 +2832,48 @@ pub fn testplan_measured(
     let csv =
         std::fs::read_to_string(measured).map_err(|e| format!("{}: {e}", measured.display()))?;
     Ok(plan.compare(&tp::parse_measured(&csv)?))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_plan_end_marker_before_the_fills_survives_a_refill() {
+        let text = "name = \"x\"\n\n# plan route\n[[tracks]]\nnet = \"A\"\nlayer = \"F.Cu\"\npoints = [[0, 0], [1, 0]]\n# end plan route\n\n[[fills]]\nzone = 0\nlayer = \"B.Cu\"\nhash = \"0\"\nrings = []\n";
+        let doc: toml_edit::DocumentMut = text.parse().unwrap();
+        assert_eq!(super::leading_comments(&doc), "# end plan route\n");
+    }
+
+    #[test]
+    fn a_new_test_point_takes_a_free_spot_in_the_column() {
+        let dir = std::env::temp_dir().join(format!("agentee-tp-sheet-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("mcu.sch.toml");
+        let tp = |r: &str, y: f64| {
+            format!(
+                "\n[[parts]]\nref = \"{r}\"\nsymbol = \"TestPoint\"\nvalue = \"TP\"\nat = [22.86, {y}]\n"
+            )
+        };
+        let text = format!(
+            "name = \"mcu\"\n\n[[parts]]\nref = \"R1\"\nsymbol = \"R\"\nvalue = \"1k\"\nat = [10.16, 10.16]\n{}{}\n[[nets]]\nname = \"A\"\npins = [\"R1.1\"]\n",
+            tp("TP1", 10.16),
+            tp("TP2", 25.4)
+        );
+        std::fs::write(&path, text).unwrap();
+        assert!(super::add_to_sheet(&path, "TP3", "A").unwrap());
+        assert!(super::add_to_sheet(&path, "TP4", "A").unwrap());
+        let doc: toml_edit::DocumentMut = std::fs::read_to_string(&path).unwrap().parse().unwrap();
+        let at = |r: &str| {
+            let t = doc["parts"]
+                .as_array_of_tables()
+                .unwrap()
+                .iter()
+                .find(|t| t["ref"].as_str() == Some(r))
+                .unwrap();
+            let a = t["at"].as_array().unwrap();
+            [a.get(0).unwrap().as_float().unwrap(), a.get(1).unwrap().as_float().unwrap()]
+        };
+        assert_eq!(at("TP3"), [22.86, 17.78]);
+        assert_eq!(at("TP4"), [22.86, 33.02]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }

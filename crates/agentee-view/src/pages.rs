@@ -287,7 +287,7 @@ pub fn diagnostics(ui: &mut Ui, diags: &[Diagnostic], interactive: bool) {
     ui.add_space(4.0);
     scroll(ui, interactive, "diags", |ui| {
         let mut sorted: Vec<&Diagnostic> = diags.iter().collect();
-        sorted.sort_by(|a, b| b.severity.cmp(&a.severity));
+        sorted.sort_by_key(|d| std::cmp::Reverse(d.severity));
         for d in sorted {
             ui.horizontal(|ui| {
                 let (rect, _) = ui.allocate_exact_size(Vec2::new(10.0, 16.0), Sense::hover());
