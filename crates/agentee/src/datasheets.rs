@@ -423,7 +423,7 @@ fn makers_to_try<'a>(
         return (ours, note);
     }
     let mut all = with_urls;
-    all.sort_by(|a, b| b.offers.cmp(&a.offers));
+    all.sort_by_key(|g| std::cmp::Reverse(g.offers));
     let note = (all.len() > 1).then(|| {
         let names: Vec<String> =
             all.iter().map(|g| format!("{} ({} offers)", g.maker, g.offers)).collect();

@@ -437,7 +437,7 @@ impl Driver<'_, '_> {
                 .filter(|n| n.unrouted > 0)
                 .map(|n| (n.unrouted, n.name.as_str()))
                 .collect();
-            worst.sort_by(|a, b| b.0.cmp(&a.0));
+            worst.sort_by_key(|w| std::cmp::Reverse(w.0));
             let total: usize = worst.iter().map(|w| w.0).sum();
             eprintln!(
                 "write at {site}: {total} unrouted, dropped by rules: {:?}, worst {:?}",

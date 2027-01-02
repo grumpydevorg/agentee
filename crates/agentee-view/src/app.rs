@@ -1058,6 +1058,30 @@ impl eframe::App for App {
     }
 }
 
+pub fn run(
+    path: PathBuf,
+    select: Option<String>,
+    view_3d: bool,
+    assemble: bool,
+) -> eframe::Result<()> {
+    let title = format!("agentee - {}", path.display());
+    let opts = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_inner_size([1500.0, 950.0])
+            .with_title(title.clone())
+            .with_icon(
+                eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon-256.png"))
+                    .unwrap_or_default(),
+            ),
+        ..Default::default()
+    };
+    eframe::run_native(
+        &title,
+        opts,
+        Box::new(move |cc| Ok(Box::new(App::new(cc, path, select, view_3d, assemble)))),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1419,7 +1443,7 @@ mod tests {
             assert_eq!(app.assembly_layout().ok(), None, "{select}");
         }
         let app = App::new(&cc, gone.clone(), Some("sch:preamp".into()), false, true);
-        let i = app.assembly_layout().ok().expect("its only layout");
+        let i = app.assembly_layout().expect("its only layout");
         assert_eq!(app.project.layouts[i].name, "other");
         let _ = std::fs::remove_dir_all(&gone);
         let app = App::new(&cc, dir.clone(), Some("pcb:OTHER".into()), false, true);
@@ -1733,28 +1757,4 @@ mod tests {
             }
         }
     }
-}
-
-pub fn run(
-    path: PathBuf,
-    select: Option<String>,
-    view_3d: bool,
-    assemble: bool,
-) -> eframe::Result<()> {
-    let title = format!("agentee - {}", path.display());
-    let opts = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_inner_size([1500.0, 950.0])
-            .with_title(title.clone())
-            .with_icon(
-                eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon-256.png"))
-                    .unwrap_or_default(),
-            ),
-        ..Default::default()
-    };
-    eframe::run_native(
-        &title,
-        opts,
-        Box::new(move |cc| Ok(Box::new(App::new(cc, path, select, view_3d, assemble)))),
-    )
 }

@@ -217,30 +217,6 @@ fn apply_layers(layers: &mut crate::paint::Layers, show: &[String], hide: &[Stri
     layers.hidden.extend(hide.iter().cloned());
 }
 
-#[cfg(test)]
-mod layer_tests {
-    use super::*;
-
-    fn shown(show: &[&str], hide: &[&str]) -> Vec<&'static str> {
-        let mut l = crate::pcb::default_layers();
-        let s: Vec<String> = show.iter().map(|x| x.to_string()).collect();
-        let h: Vec<String> = hide.iter().map(|x| x.to_string()).collect();
-        apply_layers(&mut l, &s, &h);
-        ["F.Cu", "In1.Cu", "B.Cu", "F.SilkS"].into_iter().filter(|x| l.shows(x)).collect()
-    }
-
-    #[test]
-    fn hiding_the_top_copper_shows_the_rest() {
-        assert_eq!(shown(&[], &["F.Cu"]), ["In1.Cu", "B.Cu", "F.SilkS"]);
-    }
-
-    #[test]
-    fn named_copper_in_show_wins() {
-        assert_eq!(shown(&["In1.Cu"], &["F.Cu"]), ["In1.Cu", "F.SilkS"]);
-        assert_eq!(shown(&[], &["F.SilkS"]), ["F.Cu"]);
-    }
-}
-
 pub fn render_test_plan_png(project: &Project, opts: &RenderOptions) -> Result<Vec<u8>, String> {
     let ctx = egui::Context::default();
     egui_bench::install(&ctx);
@@ -269,4 +245,28 @@ pub fn render_test_plan_png(project: &Project, opts: &RenderOptions) -> Result<V
     canvas.rgba.fill(CHASSIS.to_array().map(|c| c as f32 / 255.0));
     canvas.draw(&prims, &textures, out.pixels_per_point);
     Ok(encode_png(pw, ph, &canvas.to_rgba8()))
+}
+
+#[cfg(test)]
+mod layer_tests {
+    use super::*;
+
+    fn shown(show: &[&str], hide: &[&str]) -> Vec<&'static str> {
+        let mut l = crate::pcb::default_layers();
+        let s: Vec<String> = show.iter().map(|x| x.to_string()).collect();
+        let h: Vec<String> = hide.iter().map(|x| x.to_string()).collect();
+        apply_layers(&mut l, &s, &h);
+        ["F.Cu", "In1.Cu", "B.Cu", "F.SilkS"].into_iter().filter(|x| l.shows(x)).collect()
+    }
+
+    #[test]
+    fn hiding_the_top_copper_shows_the_rest() {
+        assert_eq!(shown(&[], &["F.Cu"]), ["In1.Cu", "B.Cu", "F.SilkS"]);
+    }
+
+    #[test]
+    fn named_copper_in_show_wins() {
+        assert_eq!(shown(&["In1.Cu"], &["F.Cu"]), ["In1.Cu", "F.SilkS"]);
+        assert_eq!(shown(&[], &["F.SilkS"]), ["F.Cu"]);
+    }
 }

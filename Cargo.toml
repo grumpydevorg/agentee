@@ -29,7 +29,6 @@ serde_json = "1"
 toml = "0.9"
 toml_edit = "0.25"
 thiserror = "2"
-anyhow = "1"
 egui = "0.37"
 eframe = { version = "0.37", default-features = false, features = ["default_fonts", "wgpu", "wayland", "clipboard", "links", "x11"] }
 egui_bench = { git = "https://github.com/v0l/egui_bench", rev = "63a1a32b72e46fd86d4da6d5ce746b72b4487d84" }

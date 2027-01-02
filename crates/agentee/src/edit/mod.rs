@@ -74,7 +74,9 @@ const ENUMS: &[(&str, &[&str])] = &[
     ("drill_kind", &["mechanical", "laser", "controlled_depth"]),
 ];
 
-fn quantity(key: &str) -> Option<fn(&str) -> Result<(), String>> {
+type QuantityFn = fn(&str) -> Result<(), String>;
+
+fn quantity(key: &str) -> Option<QuantityFn> {
     use agentee_core::units::{Amps, Kelvin, Ohms, Percent};
     Some(match key {
         "current" => |s: &str| Amps::parse(s).map(|_| ()),
@@ -704,7 +706,7 @@ pub fn stem(kind: Kind) -> &'static str {
     }
 }
 
-fn handler<'a>(kind: Kind, cmd: &str) -> Option<Cmd> {
+fn handler(kind: Kind, cmd: &str) -> Option<Cmd> {
     match kind {
         Kind::Schematic => sch::command(cmd),
         Kind::Layout => pcb::command(cmd),

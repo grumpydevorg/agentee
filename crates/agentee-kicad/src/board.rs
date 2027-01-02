@@ -210,10 +210,10 @@ fn shape_points(n: &Node) -> Option<Vec<P>> {
     let head = n.head()?;
     Some(match head.trim_start_matches("gr_").trim_start_matches("fp_") {
         "line" => vec![n.xy("start")?, n.xy("end")?],
-        "arc" => match n.xy("mid") {
-            Some(mid) => arc_points(n.xy("start")?, mid, n.xy("end")?),
-            None => return None,
-        },
+        "arc" => {
+            let mid = n.xy("mid")?;
+            arc_points(n.xy("start")?, mid, n.xy("end")?)
+        }
         "rect" => {
             let (a, b) = (n.xy("start")?, n.xy("end")?);
             vec![a, [b[0], a[1]], b, [a[0], b[1]], a]
@@ -1027,7 +1027,7 @@ pub fn import_board(text: &str, project: Option<&str>, name: &str) -> Result<Boa
     }
     let board: BoardFile = serde_json::from_value(json!({
         "name": name,
-        "description": format!("imported from KiCad"),
+        "description": "imported from KiCad",
         "outline": {
             "points": outline.iter().map(|p| pt(shift(*p))).collect::<Vec<_>>(),
             "cutouts": board_cutouts,

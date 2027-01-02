@@ -442,8 +442,8 @@ mod tests {
     fn delay(r: &SimResult, k: usize) -> f64 {
         let mut unwrapped = 0.0f64;
         let mut last = 0.0f64;
-        for i in 0..=k {
-            let ph = r.s[1][0][i][1].atan2(r.s[1][0][i][0]);
+        for point in r.s[1][0].iter().take(k + 1) {
+            let ph = point[1].atan2(point[0]);
             let mut d = ph - last;
             while d > std::f64::consts::PI {
                 d -= 2.0 * std::f64::consts::PI;

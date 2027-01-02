@@ -13,7 +13,6 @@ sims-logic.workspace = true
 sims-rf.workspace = true
 serde_json.workspace = true
 toml.workspace = true
-thiserror.workspace = true
 usvg = { version = "0.45", default-features = false }
 i_overlay = "9"
 

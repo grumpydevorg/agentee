@@ -82,9 +82,9 @@ pub fn run(
 ) -> Result<SimResult, String> {
     let started = std::time::Instant::now();
     let nb = board.ports.len();
-    for p in 0..nb {
+    for (p, port) in board.ports.iter().enumerate() {
         if !sinks.contains(&p) && !parts.iter().any(|x| x.port == p) {
-            return Err(format!("port {} is neither a sink nor carries a part", board.ports[p]));
+            return Err(format!("port {} is neither a sink nor carries a part", port));
         }
     }
     let mut kept = Vec::new();

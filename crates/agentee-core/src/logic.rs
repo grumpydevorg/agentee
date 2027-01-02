@@ -1164,13 +1164,13 @@ pub fn resolve(file: &SimFile, sch: &Schematic, d: &mut Diags) -> LogicSpec {
     let mut compact: HashMap<usize, usize> = HashMap::new();
     let mut names: Vec<String> = Vec::new();
     let mut alias: Vec<(String, usize)> = Vec::new();
-    for i in 0..n {
+    for (i, net) in sch.nets.iter().enumerate() {
         let root = uf.find(i);
         let id = *compact.entry(root).or_insert_with(|| {
-            names.push(sch.nets[i].name.clone());
+            names.push(net.name.clone());
             names.len() - 1
         });
-        alias.push((sch.nets[i].name.clone(), id));
+        alias.push((net.name.clone(), id));
     }
     let map = |uf: &mut UnionFind, net: usize| compact[&uf.find(net)];
     let mut rail_level_of: BTreeMap<usize, (Level, String)> = BTreeMap::new();

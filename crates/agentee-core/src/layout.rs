@@ -2898,7 +2898,7 @@ fn silk_issues(
             *k != t.part
                 && close(*k)
                 && idx.bodies[*k][usize::from(side == "B")].as_ref().is_some_and(|b| {
-                    near(&mut b.iter().copied(), 0.0) && geom::polygon_distance(&b, bx) <= 0.0
+                    near(&mut b.iter().copied(), 0.0) && geom::polygon_distance(b, bx) <= 0.0
                 })
         })
         .map(|(_, p)| p.reference.as_str())

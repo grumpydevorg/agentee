@@ -306,8 +306,8 @@ impl Query<'_> {
                 let (x, y) = (c as usize % grid.w, c as usize / grid.w);
                 w.contains(x, y).then(|| (y - w.y0) * ww + (x - w.x0))
             };
-            for l in 0..nl {
-                let Some(b) = self.rule.bucket[l] else { continue };
+            for (l, &b) in self.rule.bucket.iter().enumerate() {
+                let Some(b) = b else { continue };
                 for k2 in fp.0[b].iter().filter_map(at) {
                     set_flag(flags, epoch, l * area + k2, OLD);
                 }
@@ -323,8 +323,8 @@ impl Query<'_> {
                 let (x, y) = (c as usize % grid.w, c as usize / grid.w);
                 w.contains(x, y).then(|| (y - w.y0) * ww + (x - w.x0))
             };
-            for l in 0..nl {
-                let Some(b) = self.rule.bucket[l] else { continue };
+            for (l, &b) in self.rule.bucket.iter().enumerate() {
+                let Some(b) = b else { continue };
                 for k2 in fp.0[b].iter().filter_map(at) {
                     set_flag(flags, epoch, l * area + k2, PARTNER);
                 }

@@ -193,11 +193,11 @@ fn a_moved_part_is_judged_where_it_lands() {
         rotation: l.parts[i].rotation,
         bottom: l.parts[i].bottom,
     };
-    for i in 0..l.parts.len() {
+    for (i, part) in l.parts.iter().enumerate() {
         let mut out = Vec::new();
         let plan = rules::Plan { parts: vec![stay(i)], ..Default::default() };
         rules::check(&Planned::after(&base, &rules::Plan::default(), plan), &mut out);
-        assert!(out.len() <= alone.len(), "{}: {:?}", l.parts[i].reference, out);
+        assert!(out.len() <= alone.len(), "{}: {:?}", part.reference, out);
     }
     let (u, r) = (at("U1"), at("R1"));
     let onto = rules::Move { at: l.parts[r].at.to_mm(), ..stay(u) };

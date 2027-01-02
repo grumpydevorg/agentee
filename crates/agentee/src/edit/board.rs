@@ -108,7 +108,7 @@ fn class(s: &mut Session, path: &Path, mut o: Opts) -> Result<Report, String> {
         if let Some(v) = o.take(flag) {
             if key == "voltage" || key == "own_voltage" {
                 agentee_core::insulation::Voltage::parse(&v)?;
-                found.push((key, toml_edit::Value::from(v).into()));
+                found.push((key, toml_edit::Value::from(v)));
                 continue;
             }
             found.push((key, value(key, &v)?));
@@ -419,11 +419,11 @@ fn stackup(s: &mut Session, path: &Path, mut o: Opts) -> Result<Report, String> 
                 .into(),
         );
     }
-    if let Some(p) = &preset {
-        if agentee_core::board::stackup_preset(p).is_none() {
-            let near = agentee_core::stackups::suggest_stackup_presets(p, 5);
-            return Err(format!("no stackup preset `{p}`; close: {}", near.join(", ")));
-        }
+    if let Some(p) = &preset
+        && agentee_core::board::stackup_preset(p).is_none()
+    {
+        let near = agentee_core::stackups::suggest_stackup_presets(p, 5);
+        return Err(format!("no stackup preset `{p}`; close: {}", near.join(", ")));
     }
     let mut t = table_of(s.doc(path)?.get("stackup"))?;
     if let Some(p) = preset {

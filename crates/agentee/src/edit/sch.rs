@@ -99,7 +99,7 @@ fn next_ref(doc: &DocumentMut, symbol: &str) -> String {
     let prefix = if prefix.is_empty() { "U".to_string() } else { prefix };
     let used: Vec<u32> = refs(doc)
         .iter()
-        .filter_map(|r| r.strip_prefix(&prefix).map(|n| n.parse::<u32>().ok()).flatten())
+        .filter_map(|r| r.strip_prefix(&prefix).and_then(|n| n.parse::<u32>().ok()))
         .collect();
     format!("{prefix}{}", (1..).find(|n| !used.contains(n)).unwrap_or(1))
 }

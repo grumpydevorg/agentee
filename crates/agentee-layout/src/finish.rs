@@ -732,7 +732,7 @@ pub fn close_joints(model: &mut Model, cfg: &EngineFile, report: &mut PhaseRepor
                     .iter()
                     .filter(|v| {
                         v.net == net
-                            && v.layers.iter().any(|c| *c == ta.layer)
+                            && v.layers.contains(&ta.layer)
                             && geom::dist(v.at, e) <= ha + v.diameter / 2.0 + 1e-6
                     })
                     .map(|v| v.at)
@@ -743,7 +743,7 @@ pub fn close_joints(model: &mut Model, cfg: &EngineFile, report: &mut PhaseRepor
                         .flat_map(|p| &p.pads)
                         .filter(|q| {
                             q.net == Some(net)
-                                && q.copper.iter().any(|c| *c == ta.layer)
+                                && q.copper.contains(&ta.layer)
                                 && q.outlines.iter().any(|o| {
                                     geom::point_in_polygon(e, o)
                                         || geom::polyline_polygon_distance(&[e, e], o) <= ha + 1e-6
@@ -766,7 +766,7 @@ pub fn close_joints(model: &mut Model, cfg: &EngineFile, report: &mut PhaseRepor
                 let on_fixed = targets.iter().any(|c| geom::dist(*c, e) < 1e-3);
                 let in_pad = l.parts.iter().flat_map(|p| &p.pads).any(|q| {
                     q.net == Some(net)
-                        && q.copper.iter().any(|c| *c == ta.layer)
+                        && q.copper.contains(&ta.layer)
                         && q.outlines.iter().any(|o| {
                             geom::point_in_polygon(e, o)
                                 && (0..o.len())
@@ -997,7 +997,7 @@ pub fn sink_into_pours(model: &mut Model, cfg: &EngineFile, report: &mut PhaseRe
                 l.vias.iter().any(|v| v.net == net && geom::dist(v.at, e) <= h + v.diameter / 2.0)
                     || l.parts.iter().flat_map(|p| &p.pads).any(|q| {
                         q.net == Some(net)
-                            && q.copper.iter().any(|c| *c == ta.layer)
+                            && q.copper.contains(&ta.layer)
                             && q.outlines.iter().any(|o| {
                                 geom::point_in_polygon(e, o)
                                     || geom::polyline_polygon_distance(&[e, e], o) <= h

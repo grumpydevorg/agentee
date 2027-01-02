@@ -1,10 +1,10 @@
 use crate::ops;
+use agentee_core::Severity;
 use agentee_core::project::Project;
 use agentee_core::reflow::inputs::{self, PartInput};
 use agentee_core::reflow::solve::{self, Board3, Report};
-use agentee_core::reflow::{self, Finding, LimitsFile, ReflowFile, export};
+use agentee_core::reflow::{self, LimitsFile, ReflowFile, export};
 use agentee_core::schematic::Schematic;
-use agentee_core::{Diagnostic, Severity};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
@@ -125,21 +125,6 @@ pub fn run(root: &Path, name: &str, o: &Options) -> Result<(Report, Value), Stri
     v["file"] = json!(r.file);
     v["written"] = json!(written);
     Ok((r.report, v))
-}
-
-pub fn diagnostics(r: &Run) -> Vec<Diagnostic> {
-    r.report
-        .findings
-        .iter()
-        .map(|f: &Finding| Diagnostic {
-            severity: f.severity,
-            file: Some(r.file.clone()),
-            item: r.report.reflow.clone(),
-            at: f.at.clone(),
-            message: f.message.clone(),
-            rule: Some(f.rule.clone()),
-        })
-        .collect()
 }
 
 pub fn render(r: &Report) -> String {

@@ -574,7 +574,9 @@ impl LayerMap {
         let bytes = unbase64(&self.data);
         let span = self.max - self.min;
         bytes
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .map(|b| {
                 let q = u16::from_le_bytes([b[0], b[1]]);
                 if q == 0 { f32::NAN } else { self.min + (q - 1) as f32 / 65534.0 * span }
@@ -1430,7 +1432,7 @@ impl SimFile {
             .filter_map(|(i, m)| {
                 let at = format!("mounts[{i}] {}", m.reference);
                 let part = part_of(&m.reference, d, &at)?;
-                if !(m.theta > 0.0) {
+                if m.theta.partial_cmp(&0.0) != Some(std::cmp::Ordering::Greater) {
                     d.error(&at, "theta is the mount's thermal resistance to ambient in C/W and must be above 0");
                     return None;
                 }
