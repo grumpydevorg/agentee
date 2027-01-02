@@ -17,6 +17,8 @@ All notable changes to agentee are listed here. The format follows
   lists the nets under `worse`.
 - `route --dry-run --reroute` routes without the old copper, as the run that writes does, and ends
   with the same exit code.
+- `route --reroute` reports `removed_tracks` and `removed_vias`, and keeps the copper of a plane
+  net named exactly, so a reroute of `GND` no longer drops its stitching vias.
 
 ### Fixed
 

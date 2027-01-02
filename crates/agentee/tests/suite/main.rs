@@ -9,6 +9,7 @@ mod manifest;
 mod pick_file;
 mod pinswap;
 mod reflow;
+mod route_plane;
 mod show;
 mod sim_polarity;
 mod testplan;

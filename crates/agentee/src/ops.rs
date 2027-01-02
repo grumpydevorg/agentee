@@ -1157,6 +1157,9 @@ pub fn route(
     let header = format!("agentee route {}", opts.nets.join(" "));
     let mut refused = false;
     let mut worse = Vec::new();
+    let mut removed_tracks = 0;
+    let mut removed_vias = 0;
+    let mut actual_written = write;
     let result = match old {
         OldCopper::Keep => {
             let result = agentee_layout::autoroute::route(layout, &board.item, opts)?;
@@ -1166,7 +1169,13 @@ pub fn route(
             result
         }
         OldCopper::Replace | OldCopper::ReplaceAnyway => {
-            let wanted = agentee_core::route::wanted_nets(layout, &opts.nets);
+            let planes = agentee_core::tie::plane_nets(layout);
+            let wanted = agentee_core::route::wanted_nets(layout, &opts.nets)
+                .into_iter()
+                .filter(|n| !planes.contains(n))
+                .collect::<Vec<_>>();
+            removed_tracks = layout.tracks.iter().filter(|t| wanted.contains(&t.net)).count();
+            removed_vias = layout.vias.iter().filter(|v| wanted.contains(&v.net)).count();
             let gone = |net: &str| match layout.nets.iter().position(|n| n.name == net) {
                 Some(n) => wanted.contains(&n),
                 None => opts.nets.iter().any(|g| agentee_core::layout::glob(g, net)),
@@ -1191,21 +1200,24 @@ pub fn route(
                 })
                 .collect();
             refused = !worse.is_empty() && old == OldCopper::Replace;
-            if write && !refused {
+            if write && !refused && after != before {
                 if read()? != before {
                     return Err(format!(
                         "{} changed while its nets were routed; nothing is written",
                         path.display()
                     ));
                 }
-                std::fs::write(path, after).map_err(|e| format!("{}: {e}", path.display()))?;
+                std::fs::write(path, &after).map_err(|e| format!("{}: {e}", path.display()))?;
             }
+            actual_written = write && !refused && after != before;
             result
         }
     };
     let mut report = json!({
         "layout": entry.name,
-        "written": write && !refused,
+        "written": actual_written,
+        "removed_tracks": removed_tracks,
+        "removed_vias": removed_vias,
         "connections": result.connections,
         "routed": result.routed,
         "tracks": result.tracks.len(),

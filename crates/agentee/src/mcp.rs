@@ -1446,6 +1446,51 @@ mod tests {
     }
 
     #[test]
+    fn route_reroute_of_an_exactly_named_plane_keeps_its_stitching_vias() {
+        let lna = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/lna");
+        let dir =
+            std::env::temp_dir().join(format!("agentee-route-plane-mcp-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for sub in ["", "symbols", "footprints"] {
+            std::fs::create_dir_all(dir.join(sub)).unwrap();
+            for e in std::fs::read_dir(lna.join(sub)).unwrap() {
+                let path = e.unwrap().path();
+                let name = path.file_name().unwrap().to_string_lossy().to_string();
+                if name.ends_with(".toml") && !name.ends_with(".sim.toml") {
+                    std::fs::copy(&path, dir.join(sub).join(name)).unwrap();
+                }
+            }
+        }
+        let before = std::fs::read_to_string(dir.join("lna.pcb.toml")).unwrap();
+        let gnd = |text: &str| {
+            let doc: toml::Value = toml::from_str(text).unwrap();
+            let count = |key: &str| {
+                doc.get(key)
+                    .and_then(|v| v.as_array())
+                    .map(|arr| {
+                        arr.iter()
+                            .filter(|t| t.get("net").and_then(|n| n.as_str()) == Some("GND"))
+                            .count()
+                    })
+                    .unwrap_or(0)
+            };
+            (count("tracks"), count("vias"))
+        };
+        let before_gnd = gnd(&before);
+        let call = json!({ "jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": { "name": "route", "arguments": { "name": "lna", "nets": "GND", "reroute": true } } });
+        let r = handle(&dir, &call).unwrap();
+        assert_ne!(r["result"]["isError"], true, "{r}");
+        let v: Value =
+            serde_json::from_str(r["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+        assert_eq!(v["removed_tracks"], 0, "{v}");
+        assert_eq!(v["removed_vias"], 0, "{v}");
+        assert_eq!(v["worse"], json!([]), "{v}");
+        let after = std::fs::read_to_string(dir.join("lna.pcb.toml")).unwrap();
+        assert_eq!(gnd(&after), before_gnd, "plane copper must survive a reroute of its own net");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn check_passes_on_the_demo() {
         let (_, v, ok) = ops::check_report(&ops::load(&demo()).unwrap(), None, Severity::Warning);
         assert!(ok, "{v}");
